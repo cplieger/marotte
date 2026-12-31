@@ -404,7 +404,7 @@ describe("selecting a profile", () => {
 // A selection REPLACES the policy across three files, and the server serializes nothing: two
 // overlapping POSTs each snapshot both writable files before writing, so the second's snapshot can
 // hold the first's rules and a failure in it then restores the FIRST profile's rules under a
-// config.json naming the second.
+// setting naming the second.
 describe("a selection in flight", () => {
   /** A dispatch that stays pending until the returned function is called. */
   function pendingProfileWrite(): () => void {

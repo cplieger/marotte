@@ -1362,11 +1362,8 @@ export interface EditContextResult {
 }
 
 /**
- * EffectiveSettings is what GET /api/settings answers: every marotte-owned preference the client
- * renders, resolved against config.json rather than echoed from it. The PATCH body is its partial.
- * NO FIELD CARRIES omitempty: wiregen then emits a REQUIRED TypeScript field, so the client cannot
- * keep a fallback default of its own. Field order is fieldalignment's (strings, then the slice,
- * then non-pointers), not topical.
+ * EffectiveSettings is what GET /api/settings answers: the settings, and what the page needs beside them. The PATCH
+ * body is the settings, Theme and LastMergeMethod, as many as change.
  */
 export interface EffectiveSettings {
   /**
@@ -1385,10 +1382,13 @@ export interface EffectiveSettings {
   memory: DeviceMemory | null;
   /**
    * AdditionalDirectoriesRefused maps each AdditionalDirectories entry that
-   * settings.AgentDirs.Assess refuses at this GET to its reason; it is never stored, and an
-   * entry absent from it is granted.
+   * settings.AgentDirs.Assess refuses at this GET to its reason; an entry absent from it is granted.
    */
   additional_directories_refused: { [key: string]: string };
+  /** RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself. */
+  rejected_values: { [key: string]: string };
+  /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
+  model_picker: ModelPicker | null;
   /**
    * Theme is "", "dark", "light" or "system". The empty string is a REAL value
    * meaning nothing has been chosen, which the client resolves to the OS
@@ -1403,14 +1403,18 @@ export interface EffectiveSettings {
    * means nothing picked yet.
    */
   last_merge_method: string;
-  /** InterruptMode is the composer's default beside a running turn, steer unless queue was chosen. */
-  interrupt_mode: InterruptMode;
-  /** SpecPlanning is "off", "quick" or "full"; default off, matching kiro-cli. */
+  /** RejectedKeys are the stored keys whose value no longer passes, each served as its default. */
+  rejected_keys: string[];
+  /** ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view. */
+  model_fallbacks: ModelFallback[];
+  /** HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending. */
+  history_window_choices: number[];
+  /** SpecPlanning is "off", "quick" or "full". */
   spec_planning: string;
   /**
-   * WorkValidation, DefaultV2, CloudFormationSafetyCheck, AutoRouting and AutoDelegation
-   * are "", "on" or "off", and CloudFormationSafetyCheck also "enforce". The empty
-   * string is a real value: marotte sends nothing and kiro-cli decides.
+   * WorkValidation, DefaultV2, CloudFormationSafetyCheck, AutoRouting and AutoDelegation are "" (kiro-cli
+   * decides), "on" or "off"; CloudFormationSafetyCheck also takes "enforce", which blocks a change that breaks a
+   * rule until the user allows it.
    */
   work_validation: string;
   default_v2: string;
@@ -1418,200 +1422,127 @@ export interface EffectiveSettings {
   auto_routing: string;
   auto_delegation: string;
   /**
-   * OutputStyle is a KAS output style id (GET /api/config-template output_styles);
-   * "default" is never sent.
+   * OutputStyle is an id of GET /api/config-template output_styles; "default" is never sent, and kiro-cli reads one
+   * it does not serve as default.
    */
   output_style: string;
   /**
-   * WorkflowLaunch is "when-asked", "large-tasks" or "delegate-all", KAS's workflowLaunch
-   * values; it applies only while WorkflowsEnabled is on.
+   * WorkflowLaunch is "when-asked", "large-tasks" or "delegate-all". It and WorkflowCreatorEffort apply only while
+   * WorkflowsEnabled is on.
    */
   workflow_launch: string;
-  /**
-   * WorkflowCreatorEffort is "" (KAS's creator agent decides) or a KAS effort level for the step that drafts a
-   * workflow from a prose request; it applies only while WorkflowsEnabled is on.
-   */
+  /** WorkflowCreatorEffort is the effort of the step that drafts a workflow from a request, "" for kiro-cli's own. */
   workflow_creator_effort: string;
-  /**
-   * CodeReviewLaunch is "when-asked", "before-pr" or "autofix", KAS's codeReviewLaunch values; it applies only
-   * while CodeReviewEnabled is on.
-   */
+  /** CodeReviewLaunch is "when-asked", "before-pr" or "autofix"; it applies only while CodeReviewEnabled is on. */
   code_review_launch: string;
-  /**
-   * KnowledgeIndexType is "" (kiro-cli's own, semantic unless its legacy knowledge.json says fast), "fast" or
-   * "best": the index a knowledge base added from now on is built as.
-   */
-  knowledge_index_type: string;
-  /**
-   * WorkspaceTrust is the stored engine trust, "trusted" (kiro-cli's default) or "untrusted"; the running engine's
-   * own is EngineStatus.Untrusted.
-   */
-  workspace_trust: string;
-  /**
-   * CompactionInstructions is what every summary of a chat must follow, "" for none; a stored value
-   * CompactInstructionsValid refuses reads as "" and is listed in RejectedKeys.
-   */
-  compaction_instructions: string;
-  /**
-   * KnowledgeIncludePatterns and KnowledgeExcludePatterns are glob lists matched against a file's path inside the
-   * indexed folder; empty is kiro-cli's own (every file of a type it indexes, and no exclusion).
-   */
-  knowledge_include_patterns: string[];
-  knowledge_exclude_patterns: string[];
-  /**
-   * AgentIgnoreFiles is the ignore-FILE basename list marotte sends kiro-cli,
-   * which is what enforces it; marotte runs no matcher of its own. The default is
-   * EMPTY (settings.DefaultAgentIgnoreFiles), and an absent key must still not
-   * read as the zero value: the panel row is authoritative on write, so a client
-   * falling back to an empty list persists that emptiness on the next edit.
-   */
+  /** AgentIgnoreFiles are the names of the ignore files kiro-cli enforces beside .kiroignore. */
   agent_ignore_files: string[];
-  /**
-   * AdditionalDirectories is the stored list of directories beyond the workspace that agents
-   * may read and write, default EMPTY. An entry that settings.AgentDirs.Assess refuses stays
-   * listed, grants nothing, and is a key of AdditionalDirectoriesRefused.
-   */
-  additional_directories: string[];
-  /** RejectedKeys are the stored keys whose value did not fit, each served as its default; never stored. */
-  rejected_keys: string[];
-  /**
-   * RejectedValues maps each of RejectedKeys to why its stored value was refused, never the
-   * value itself; never stored.
-   */
-  rejected_values: { [key: string]: string };
-  /** ModelFallbacks is kiro-cli's fallback for each model it serves, empty until the engine reported a view. */
-  model_fallbacks: ModelFallback[];
-  /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
-  model_picker: ModelPicker | null;
-  /** HistoryWindowChoices are the hours HistoryWindowHours accepts, ascending; never stored. */
-  history_window_choices: number[];
-  /**
-   * ChatRetentionDays is -1 (keep forever), 0 (delete on close) or a day count.
-   * Zero is the most destructive value in the document, so absent must never
-   * resolve to it.
-   */
-  chat_retention_days: number;
-  /** HistoryWindowHours is the stored choice, served uncapped; Days kept caps it where it is used. */
-  history_window_hours: number;
-  /**
-   * AutoCompactPct is inside AutoCompactPctRange; a stored value outside it reads as
-   * settings.DefaultAutoCompactPct and is listed in RejectedKeys.
-   */
-  auto_compact_pct: number;
-  /** AutoCompactPctRange is settings.AutoCompactPctRange; never stored. */
-  auto_compact_pct_range: PctRange;
-  /** CompactionInstructionsMax is MaxCompactInstructionUnits; never stored. */
-  compaction_instructions_max: number;
-  /**
-   * TerminalCommandTimeoutMs is the shell tool's default timeout in ms; 0 is
-   * unset (kiro-cli's 120 s).
-   */
+  /** TerminalCommandTimeoutMs is the shell tool's default timeout, 0 for kiro-cli's 120 s. */
   terminal_command_timeout_ms: number;
-  /** EngineHeapMiB is the agent engine's JavaScript heap limit in MiB; 0 is kiro-cli's default. */
-  engine_heap_mib: number;
-  /** AgentCommandMemoryMiB is the data size limit in MiB on each process of an agent command; 0 is off. */
-  agent_command_memory_mib: number;
-  /** AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored; never stored. */
-  agent_command_memory_default_mib: number;
-  /**
-   * ChatMessageDeliveryLimit caps one agent-to-agent exchange between two chats, 1 to 500, default 50
-   * (settings.DefaultChatMessageDeliveryLimit, kiro-cli's own).
-   */
+  /** ChatMessageDeliveryLimit caps one agent-to-agent exchange between two chats. */
   chat_message_delivery_limit: number;
-  /**
-   * KnowledgeMaxFiles caps the files one knowledge base indexes, default 10000, and KnowledgeChunking is its
-   * passage shape, default 512 and 128 (settings.DefaultKnowledgeMaxFiles and its siblings, kiro-cli's own).
-   */
-  knowledge_max_files: number;
-  knowledge_chunking: KnowledgeChunking;
-  /**
-   * SettingsEpoch and SettingsRevision are config.json's version (settings.KeySettingsEpoch and
-   * KeySettingsRevision), both 0 before the first write and compared epoch first. A config.json
-   * written without these keys or restored with lower ones is rewritten at a later version by
-   * the next outside-write check that reads it, and a removed one when two consecutive checks
-   * find it absent.
-   */
-  settings_epoch: number;
-  settings_revision: number;
-  /**
-   * AutoCompactionEnabled defaults TRUE: off means nothing compacts a chat
-   * until the reader presses Compact.
-   */
-  auto_compaction_enabled: boolean;
-  /**
-   * KnowledgeEnabled defaults TRUE, so it is the other key whose zero value is
-   * the wrong answer: the index, its REST surface and its UI all predate the
-   * switch, so an absent key read as false takes the knowledge tool away from
-   * every existing install.
-   */
-  knowledge_enabled: boolean;
-  /**
-   * ContentCollection is the stored content-collection choice, default on
-   * (settings.DefaultContentCollectionEnabled). An organization's lock
-   * overrides what marotte sends, not this value.
-   */
-  content_collection_enabled: boolean;
-  /**
-   * GuardPayloadLinks defaults to settings.defaultGuardPayloadLinks; no server path
-   * reads it.
-   */
-  guard_payload_links: boolean;
-  /**
-   * PruneStepLogs defaults to settings.DefaultPruneStepLogs: the step-log prune may remove the oldest finished
-   * runs' step sessions while the engine's index writes are slow.
-   */
-  prune_step_logs: boolean;
-  /** NightlyBackup makes a backup of the chats each night, default on. */
-  nightly_backup: boolean;
-  /**
-   * MCPWaitForReady renders waitForReady on every server in KAS's MCP file, so
-   * a prompt waits for the servers to settle. Default off.
-   */
-  mcp_wait_for_ready: boolean;
-  /**
-   * NotificationsEnabled is the push master switch, default off. The per-kind
-   * switches below take their defaults from settings.Default*, and those are not
-   * uniform either: pr_status and bot_rule are OFF where their siblings are ON. That
-   * asymmetry is why the client must not guess any of them.
-   */
-  notifications_enabled: boolean;
-  notify_agent_finished: boolean;
-  notify_pr_status: boolean;
-  notify_run_outcome: boolean;
-  notify_sign_in: boolean;
-  notify_bot_rule: boolean;
-  /**
-   * SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
-   * its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst,
-   * SteeringReminders, CodeAnalysis, CodeReviewEnabled, ChatMessaging, ChatAwareness and ChatLocalSessions default
-   * off, as in kiro-cli; BackgroundJobs, BackgroundJobsAutoMove and CodeIntelligence default on, as kiro-cli's own
-   * client's do. WorkflowsEnabled defaults ON (user's choice, where the TUI's default is off).
-   */
   spec_planning_ask_first: boolean;
   steering_reminders_enabled: boolean;
   code_analysis_enabled: boolean;
   code_intelligence_enabled: boolean;
   code_review_enabled: boolean;
   background_jobs: boolean;
+  /** BackgroundJobsAutoMove is read only while BackgroundJobs is on. */
   background_jobs_auto_move: boolean;
   workflows_enabled: boolean;
   chat_messaging_enabled: boolean;
   chat_awareness_enabled: boolean;
   chat_local_sessions_enabled: boolean;
-  supervised_default: boolean;
-  bot_auto_approve: boolean;
-  debug_logs: boolean;
-  /** HighThroughput starts the agent engine with the high throughput Node.js flags, default on. */
-  high_throughput_optimizations: boolean;
   /**
-   * ModelFallback defaults on, matching kiro-cli: on, KAS may retry a turn its model refused or
-   * could not serve on the next model of its fallback chain, or record why it declined to, except a
-   * refusal on Auto, which the withheld KIRO_FEATURE_MODEL_FALLBACK_AUTO_REFUSAL_ENABLED row leaves
-   * to kiro-cli's experiment default.
+   * ModelFallback lets kiro-cli retry a turn that its model refused or could not serve on the next model of its
+   * fallback chain, except a refusal on Auto, which stays kiro-cli's.
    */
   model_fallback_enabled: boolean;
-  /** RateLimitRetry lets marotte continue a chat turn that failed on a model throttle by itself, default on. */
+  /** RateLimitRetry lets marotte continue a chat turn that failed on a model throttle by itself. */
   rate_limit_retry_enabled: boolean;
+  /**
+   * MCPWaitForReady holds each prompt until every enabled MCP server has settled. It reaches kiro-cli through the
+   * rendered MCP file, so a change holds at the next prompt of every open chat.
+   */
+  mcp_wait_for_ready: boolean;
+  /** KnowledgeIndexType is "fast", "best" or "" for kiro-cli's own: what a base added from now on is built as. */
+  knowledge_index_type: string;
+  /** KnowledgeIncludePatterns and KnowledgeExcludePatterns are globs over a file's path inside the indexed folder. */
+  knowledge_include_patterns: string[];
+  knowledge_exclude_patterns: string[];
+  knowledge_chunking: KnowledgeChunking;
+  /** KnowledgeMaxFiles caps the files one base indexes. */
+  knowledge_max_files: number;
+  knowledge_enabled: boolean;
+  /**
+   * WorkspaceTrust is "trusted" or "untrusted": whether repository .kiro content, ignore files and workspace MCP
+   * servers load into the engine. It applies when the engine restarts; the running engine's own is
+   * EngineStatus.Untrusted.
+   */
+  workspace_trust: string;
+  /**
+   * AdditionalDirectories are the folders beyond the workspace that agents may read and write. One that
+   * settings.AgentDirs.Assess refuses stays listed and grants nothing.
+   */
+  additional_directories: string[];
+  /** SupervisedDefault starts a new chat with its review gate on. */
+  supervised_default: boolean;
+  /** BotAutoApprove approves an automatic Bot turn's tool request once, instead of refusing it after its wait. */
+  bot_auto_approve: boolean;
+  /** CompactionInstructions is what every summary of a chat must follow, "" for none. */
+  compaction_instructions: string;
+  /** AutoCompactPct is inside EffectiveSettings.AutoCompactPctRange. */
+  auto_compact_pct: number;
+  /** ChatRetentionDays is -1 (keep forever), 0 (delete on close) or a day count. */
+  chat_retention_days: number;
+  /**
+   * HistoryWindowHours is how long a closed chat stays in the sidebar's History, as chosen; Days kept caps it where
+   * it is used.
+   */
+  history_window_hours: number;
+  /** AutoCompactionEnabled off means nothing compacts a chat until the reader presses Compact. */
+  auto_compaction_enabled: boolean;
+  /**
+   * PruneStepLogs lets the step-log prune remove the oldest finished runs' step sessions while the engine's index
+   * writes are slow. Days kept does not gate it.
+   */
+  prune_step_logs: boolean;
+  /** NightlyBackup makes a backup of the chats each night. */
+  nightly_backup: boolean;
+  /** InterruptMode is what a message sent while a turn runs does, for a send that names no mode of its own. */
+  interrupt_mode: InterruptMode;
+  /** GuardPayloadLinks asks before a link that carries data is opened. No server path reads it. */
+  guard_payload_links: boolean;
+  /**
+   * ContentCollection lets AWS use model requests for service improvement. An organization's lock overrides what
+   * marotte sends, not this value.
+   */
+  content_collection_enabled: boolean;
+  debug_logs: boolean;
+  /** EngineHeapMiB is the engine's JavaScript heap limit, 0 for kiro-cli's own. */
+  engine_heap_mib: number;
+  /** HighThroughput starts the engine on kiro-cli's bundled Node.js with internal/kasnode's flags. */
+  high_throughput_optimizations: boolean;
+  /** AutoCompactPctRange is what AutoCompactPct accepts. */
+  auto_compact_pct_range: PctRange;
+  /** CompactionInstructionsMax is MaxCompactInstructionUnits. */
+  compaction_instructions_max: number;
+  /** AgentCommandMemoryMiB takes the place of the one in EngineSettings: the limit in force. */
+  agent_command_memory_mib: number;
+  /** AgentCommandMemoryDefaultMiB is the limit this machine gets when none is stored. */
+  agent_command_memory_default_mib: number;
+  /**
+   * SettingsEpoch and SettingsRevision are the version of the settings, compared epoch first: when marotte started,
+   * in milliseconds, and how many saves there have been since.
+   */
+  settings_epoch: number;
+  settings_revision: number;
+  notifications_enabled: boolean;
+  notify_agent_finished: boolean;
+  notify_pr_status: boolean;
+  notify_run_outcome: boolean;
+  notify_sign_in: boolean;
+  notify_bot_rule: boolean;
   /**
    * HookStatusShown is kiro-cli's hooks.showStatus as its settings file holds it, default on,
    * which the transcript applies when it draws hook cards. Read-only here: the Experimental
@@ -1751,11 +1682,6 @@ export interface EngineExit {
 export interface EngineRestart {
   reasons: string[];
   pending: boolean;
-  /**
-   * ConfigUnreadable: config.json could not be read at the last look, so no queued reason applies until it can;
-   * Reasons stay queued.
-   */
-  config_unreadable: boolean;
 }
 
 /** EngineStatus is GET /api/engine's answer and the engine_status event's payload. */
@@ -4187,10 +4113,7 @@ export interface PolicyView {
    */
   load_errors: PolicyErrorItem[];
   available: boolean;
-  /**
-   * ProfileSaved is false while no readable generation of config.json names a known
-   * profile; Profile is then the default.
-   */
+  /** ProfileSaved is false while no known profile is chosen; Profile is then the default. */
   profile_saved: boolean;
 }
 
@@ -5837,10 +5760,9 @@ export interface SettingLock {
 }
 
 /**
- * SettingsUpdatedPayload is the payload for type="settings_updated": config.json's version
+ * SettingsUpdatedPayload is the payload for type="settings_updated": the settings' version
  * (EffectiveSettings.SettingsEpoch and SettingsRevision) once the change it announces is stored.
- * settings.Update's events leave in version order; settings.Announce reports the version stored
- * now, which a config.json restored from outside can lower, so a client refuses a lower one.
+ * The events leave in version order. An announcement of a change beside the settings carries the version there is.
  */
 export interface SettingsUpdatedPayload {
   settings_epoch: number;

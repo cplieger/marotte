@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/preview"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -89,8 +90,10 @@ type Server struct {
 	// serves its config dir.
 	onListen   func()
 	listenAddr string
-	configDir  string
-	workDir    string
+	// settings is what people set.
+	settings  *settings.Store
+	configDir string
+	workDir   string
 	// kasNode resolves the node binary KAS runs on; nil or "" means it cannot be located.
 	kasNode func() string
 	// sensitive is the file browser's deny list; the zero value is the one rooted at /config.
@@ -255,7 +258,10 @@ func WithKiroRescan(rescan func(context.Context) (bool, error)) Option {
 // WithListenAddr sets the net.Listen address ListenAndServe binds. ListenAndServe refuses an empty one.
 func WithListenAddr(addr string) Option { return func(s *Server) { s.listenAddr = addr } }
 
-// WithConfigDir sets the configuration directory path used for chat files and settings.
+// WithSettings gives what people set; without it the defaults hold.
+func WithSettings(st *settings.Store) Option { return func(s *Server) { s.settings = st } }
+
+// WithConfigDir sets the configuration directory, which the page names.
 func WithConfigDir(d string) Option { return func(s *Server) { s.configDir = d } }
 
 // WithSensitive sets the deny list the `.kiro` docs scan refuses, the same value
@@ -329,6 +335,7 @@ func New(opts ...Option) *Server {
 	s := &Server{
 		cliTimeouts: defaultCLITimeouts(),
 		kiroDocs:    &docsCache{},
+		settings:    settings.InMemory(settings.AgentDirs{}),
 	}
 	for _, opt := range opts {
 		opt(s)

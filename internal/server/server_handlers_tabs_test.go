@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -18,7 +18,7 @@ import (
 // property is the store's own.
 func newTabsServer(t *testing.T) (*Server, *tabs.Store) {
 	t.Helper()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), 24*time.Hour)
 	if err != nil {
 		t.Fatalf("open tab store: %v", err)
 	}

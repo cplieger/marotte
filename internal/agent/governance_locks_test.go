@@ -3,13 +3,11 @@ package agent
 import (
 	"context"
 	"maps"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func enterpriseProfile() *marotte.GovernanceStatePayload {
@@ -266,62 +264,35 @@ func TestPolicyChanged_FatalAdministrationErrorFailsClosed(t *testing.T) {
 	})
 }
 
-func writeSettings(t *testing.T, body string) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, settings.Filename), []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 func TestResolveContentCollection(t *testing.T) {
 	t.Parallel()
 	pinned := map[string]marotte.GovernanceLock{marotte.LockContentCollection: {Value: false}}
 	allowed := map[string]marotte.GovernanceLock{marotte.LockContentCollection: {Value: true}}
-	on := marotte.ContentCollection{Enabled: true, OptIn: true}
-	tests := []struct {
-		locks        map[string]marotte.GovernanceLock
-		name         string
-		body         string
-		want         marotte.ContentCollection
-		wantReadable bool
+	for name, tc := range map[string]struct {
+		locks  map[string]marotte.GovernanceLock
+		stored bool
+		want   marotte.ContentCollection
 	}{
-		{name: "absent_follows_kiro_cli_on", body: `{}`, want: on, wantReadable: true},
-		{name: "lock_wins_over_the_default", body: `{}`, locks: pinned, wantReadable: true},
-		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: on, wantReadable: true},
-		{name: "stored_off", body: `{"content_collection_enabled":false}`, wantReadable: true},
-		{name: "mistyped_reads_the_default", body: `{"content_collection_enabled":"yes"}`, want: on, wantReadable: true},
-		{name: "lock_wins_over_stored_on", body: `{"content_collection_enabled":true}`, locks: pinned, wantReadable: true},
-		{
-			name: "an_organization_that_allows_it_is_no_individual_opt_in", body: `{"content_collection_enabled":true}`,
-			locks: allowed, want: marotte.ContentCollection{Enabled: true}, wantReadable: true,
-		},
-		{name: "lock_answers_over_an_unreadable_document", body: `{`, locks: pinned, wantReadable: true},
-		{name: "unreadable_reads_the_default_and_no_answer", body: `{`, want: on},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var l lastReadable
-			doc, src := l.read(t.Context(), writeSettings(t, tc.body), readConfigDocument)
-			got, readable := resolveContentCollection(doc.engine.contentCollection, src == fromDocument, tc.locks)
-			if got != tc.want || readable != tc.wantReadable {
-				t.Errorf("resolveContentCollection(%s, %v) = (%+v, readable %v), want (%+v, readable %v)",
-					tc.body, tc.locks, got, readable, tc.want, tc.wantReadable)
-			}
-		})
+		"on":                                {stored: true, want: marotte.ContentCollection{Enabled: true, OptIn: true}},
+		"off":                               {},
+		"a lock wins over on":               {stored: true, locks: pinned},
+		"a lock that allows opts nobody in": {stored: true, locks: allowed, want: marotte.ContentCollection{Enabled: true}},
+	} {
+		if got := resolveContentCollection(tc.stored, tc.locks); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
+		}
 	}
 }
 
 func TestAgentFeatures_SubagentLockWins(t *testing.T) {
 	t.Parallel()
-	dir := writeSettings(t, `{"workflows_enabled":true}`)
-	h := reopenFixtureIn(t, dir, nil)
-	if got := h.readSessionSettings(t.Context()).Features; !got.Workflows {
+	set := testsupport.Settings(t, `{"workflows_enabled":true}`)
+	h := reopenFixtureIn(t, set, nil)
+	if got := h.readSessionSettings().Features; !got.Workflows {
 		t.Error("a door's features (stored on, no lock) = workflows off, want on")
 	}
 	h.config.publishGovernance(t.Context(), h.config.governance.setAdmin(reduceAdminRules([]marotte.PolicyRule{adminRule("subagent", "deny")})))
-	if got := h.readSessionSettings(t.Context()).Features; got.Workflows || got.WorkflowLaunch != "" {
+	if got := h.readSessionSettings().Features; got.Workflows || got.WorkflowLaunch != "" {
 		t.Errorf("a door's features (stored on, subagent denied) = workflows %v, workflow use %q; want off and none",
 			got.Workflows, got.WorkflowLaunch)
 	}

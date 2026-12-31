@@ -24,8 +24,7 @@ func FuzzVAPIDHeader(f *testing.F) {
 	f.Add("file:///etc/passwd")
 	f.Add("https://example.com/path?query=1#frag")
 
-	dir := f.TempDir()
-	s := newService(f.Context(), f, dir)
+	s := newService(f.Context(), f)
 
 	f.Fuzz(func(t *testing.T, endpoint string) {
 		hdr, err := s.vapidHeader(endpoint)

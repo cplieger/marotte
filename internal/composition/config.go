@@ -218,12 +218,8 @@ const (
 	toolsDirVar  = "MAROTTE_TOOLS_DIR"
 )
 
-// additionalDirRoots labels each granted additional directory by its position in the stored list;
-// an unreadable config.json mounts none.
-func additionalDirRoots(granted []string, positions []int, err error) []filebrowse.Root {
-	if err != nil {
-		return nil
-	}
+// additionalDirRoots labels each granted additional directory by its position in the stored list.
+func additionalDirRoots(granted []string, positions []int, _ map[string]string) []filebrowse.Root {
 	roots := make([]filebrowse.Root, len(granted))
 	for i, dir := range granted {
 		roots[i] = filebrowse.Root{Dir: dir, Label: fmt.Sprintf("%s entry %d", settings.KeyAdditionalDirectories, positions[i])}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type seedStoreCLI struct {
@@ -90,7 +91,7 @@ var wantKiroSeeds = map[string]string{
 // kiro-cli's own default for telemetry.enabled is on, and marotte follows it rather than writing it.
 func TestSeedKiroSettings_LeavesTelemetryToKiroCLIsDefault(t *testing.T) {
 	cli := &seedStoreCLI{store: map[string]string{"unrelated.key": "1"}}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 
 	s.SeedKiroSettings(t.Context())
 
@@ -111,7 +112,7 @@ func TestSeedKiroSettings_KeepsAUserValueOppositeToTheSeed(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			user := opposite(seed)
 			cli := &seedStoreCLI{store: map[string]string{key: user}}
-			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 
 			s.SeedKiroSettings(t.Context())
 
@@ -127,7 +128,7 @@ func TestSeedKiroSettings_KeepsAUserValueOppositeToTheSeed(t *testing.T) {
 
 func TestSeedKiroSettings_SeedsEveryAbsentKey(t *testing.T) {
 	cli := &seedStoreCLI{store: map[string]string{"unrelated.key": "1"}}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 
 	s.SeedKiroSettings(t.Context())
 
@@ -143,7 +144,7 @@ func TestSeedKiroSettings_SeedsEveryAbsentKey(t *testing.T) {
 
 func TestSeedKiroSettings_SeedsNothingWhenTheListFails(t *testing.T) {
 	cli := &seedStoreCLI{listFails: true, store: map[string]string{"hooks.showStatus": "false"}}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 
 	s.SeedKiroSettings(t.Context())
 
@@ -157,7 +158,7 @@ func TestSeedKiroSettings_LeavesALockedKeyToItsLock(t *testing.T) {
 	lock := fakeLocks{marotte.LockTelemetry: {Value: true, Source: marotte.LockSourceOrganization}}
 	t.Run("seed_under_a_standing_lock", func(t *testing.T) {
 		cli := &seedStoreCLI{}
-		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), governance: lock}
+		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: lock}
 
 		s.SeedKiroSettings(t.Context())
 		if cli.wrote(key) {
@@ -170,7 +171,7 @@ func TestSeedKiroSettings_LeavesALockedKeyToItsLock(t *testing.T) {
 	})
 	t.Run("lock_then_seed", func(t *testing.T) {
 		cli := &seedStoreCLI{}
-		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), governance: lock}
+		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: lock}
 
 		s.ApplyGovernanceLocks(t.Context())
 		s.SeedKiroSettings(t.Context())
@@ -181,7 +182,7 @@ func TestSeedKiroSettings_LeavesALockedKeyToItsLock(t *testing.T) {
 	t.Run("lock_over_an_unset_value_unsets_it_on_lift", func(t *testing.T) {
 		cli := &seedStoreCLI{}
 		gov := &liveLocks{}
-		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), governance: gov}
+		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 
 		s.SeedKiroSettings(t.Context())
 		gov.set(lock)
@@ -198,7 +199,7 @@ func TestSeedKiroSettings_LeavesALockedKeyToItsLock(t *testing.T) {
 	t.Run("lock_over_a_stored_off_restores_it_on_lift", func(t *testing.T) {
 		cli := &seedStoreCLI{store: map[string]string{key: "false"}}
 		gov := &liveLocks{}
-		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), governance: gov}
+		s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 
 		s.SeedKiroSettings(t.Context())
 		gov.set(lock)
@@ -215,7 +216,7 @@ func TestSeedKiroSettings_ReconcilesOnlyAfterAWrite(t *testing.T) {
 	generation := 0
 	eng := &fakeEngine{sessionSettings: func(context.Context) string { return fmt.Sprint(generation) }}
 	cli := &seedStoreCLI{}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), agent: eng}
+	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), agent: eng}
 
 	generation = 1
 	s.SeedKiroSettings(t.Context())

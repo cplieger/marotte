@@ -26,7 +26,7 @@ func filteredService(t *testing.T, h http.Handler) (*Service, *presenceClock) {
 	presence := newPresenceAt(clock)
 	srv := httptest.NewTestServer(t, h)
 	client := srv.Client()
-	s := newService(context.Background(), t, t.TempDir(), WithPresence(presence))
+	s := newService(context.Background(), t, WithPresence(presence))
 	t.Cleanup(s.Close)
 	s.client = client
 	s.Subscribe(pushSubscriptionWithValidKeys(t, presentEP))

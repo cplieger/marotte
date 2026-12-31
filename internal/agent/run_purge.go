@@ -15,7 +15,7 @@ import (
 // RunRetention is how the retention side passes treat runs and run logs, read from chat_retention_days.
 type RunRetention struct {
 	Window  time.Duration
-	Enabled bool // false under Keep forever and for a config.json that cannot be read
+	Enabled bool // false under Keep forever and while the settings are not known
 }
 
 // RunPurgeResult reports one retention side pass over runs or run logs; NextDeadline is when the earliest keep that

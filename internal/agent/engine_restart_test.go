@@ -13,6 +13,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -24,18 +26,18 @@ import (
 // quietWindow is how long a test watches for a restart that must not happen.
 const quietWindow = 50 * time.Millisecond
 
-// restartFixture is a runtime over a config directory whose engine is ready and whose boot work drained.
-func restartFixture(t *testing.T) (*Runtime, string, *fakeEngineSource) {
+// restartFixture is a runtime whose engine is ready and whose boot work drained.
+func restartFixture(t *testing.T) (*Runtime, *settings.Store, *fakeEngineSource) {
 	t.Helper()
-	h, dir := reopenFixture(t, WithStore(testsupport.SetupDB(t, secretstore.Part)))
+	h, set := reopenFixture(t, WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	awaitBoot(h)
-	return h, dir, fakeSourceOf(t, h)
+	return h, set, fakeSourceOf(t, h)
 }
 
 // pendRestart moves an engine-door setting, so a restart is pending.
-func pendRestart(t *testing.T, h *Runtime, dir string, heapMiB int) {
+func pendRestart(t *testing.T, h *Runtime, set *settings.Store, heapMiB int) {
 	t.Helper()
-	writeSetting(t, dir, settings.KeyEngineHeapMiB, heapMiB)
+	writeSetting(t, set, settings.KeyEngineHeapMiB, heapMiB)
 	h.ReconcileSessionSettings(t.Context())
 }
 
@@ -67,12 +69,12 @@ func executingLease(t *testing.T, h *Runtime, wf string) {
 // KAS reads its log level only from the spawn environment, so a Debug logs move reaches it at the next engine.
 func TestSettings_DebugLogsMoveIsAnEngineRestartReason(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	if off := h.resolveEngine(t.Context(), "/fake/kiro-cli").opts; off.DebugLogs {
 		t.Fatal("EngineOpts.DebugLogs = true with no debug_logs saved, want false")
 	}
 	executingLease(t, h, "wf_1")
-	writeSetting(t, dir, settings.KeyDebugLogs, true)
+	writeSetting(t, set, settings.KeyDebugLogs, true)
 	h.ReconcileSessionSettings(t.Context())
 	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, []marotte.EngineReason{"debug_logs"}) {
 		t.Errorf("status = %+v, want a restart pending for debug_logs", st.Restart)
@@ -91,12 +93,12 @@ func TestSettings_DebugLogsMoveIsAnEngineRestartReason(t *testing.T) {
 // at the restart.
 func TestSettings_WorkspaceTrustMoveAppliesOnlyAtTheRestart(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	if h.resolveEngine(t.Context(), "/fake/kiro-cli").opts.Untrusted || h.engine.untrustedNow() {
 		t.Fatal("untrusted with no workspace_trust saved, want trusted")
 	}
 	executingLease(t, h, "wf_1")
-	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	writeSetting(t, set, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
 	h.ReconcileSessionSettings(t.Context())
 	st := h.engine.status()
 	if !slices.Equal(st.Restart.Reasons, []marotte.EngineReason{"workspace_trust"}) {
@@ -112,7 +114,7 @@ func TestSettings_WorkspaceTrustMoveAppliesOnlyAtTheRestart(t *testing.T) {
 	if got := engineInterruptCause(&restartCause{Reasons: st.Restart.Reasons}); got != "The agent engine restarted to apply: Workspace trust" {
 		t.Errorf("interrupt cause = %q, want it to name the Workspace trust row", got)
 	}
-	if err := h.engine.confirmRestart(t.Context()); err != nil {
+	if err := h.engine.confirmRestart(); err != nil {
 		t.Fatalf("confirmRestart: %v", err)
 	}
 	waitGenerations(t, src, 2)
@@ -131,8 +133,8 @@ func TestEngineInterruptCause_NamesKiroReviewer(t *testing.T) {
 
 func TestEngineRestart_FiresAtQuiescence(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
-	pendRestart(t, h, dir, 1024)
+	h, set, src := restartFixture(t)
+	pendRestart(t, h, set, 1024)
 	assertOneRestart(t, h, src)
 	if h.engine.restartPending() {
 		t.Error("restart still pending on the engine spawned with the new value")
@@ -148,15 +150,15 @@ func TestEngineRestart_WaitsForASessionOpenToFinish(t *testing.T) {
 			t.Parallel()
 			var (
 				h            *Runtime
-				dir          string
+				set          *settings.Store
 				due          sync.Once
 				openAfterDue atomic.Bool
 			)
-			h, dir = reopenFixtureWith(t, func(b *fakeBridge) {
+			h, set = reopenFixtureWith(t, func(b *fakeBridge) {
 				// The open's last reads before ready: the restart comes due inside the generation, past its door RPC.
 				b.onTitle = func() {
 					due.Do(func() {
-						writeSetting(t, dir, settings.KeyEngineHeapMiB, 1024)
+						writeSetting(t, set, settings.KeyEngineHeapMiB, 1024)
 						h.engine.reconcile(t.Context())
 						// restartMu is held by an admitted restart until its engine has ended.
 						h.engine.restartMu.Lock()
@@ -197,17 +199,17 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 			t.Parallel()
 			var (
 				h           *Runtime
-				dir         string
+				set         *settings.Store
 				due         sync.Once
 				newAfterDue atomic.Bool
 				runSession  atomic.Pointer[fakeBridge]
 			)
-			h, dir = reopenFixtureWith(t, func(b *fakeBridge) {
+			h, set = reopenFixtureWith(t, func(b *fakeBridge) {
 				b.onCall = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool) {
 					switch method {
 					case methodKiroWorkflowNew:
 						due.Do(func() {
-							writeSetting(t, dir, settings.KeyEngineHeapMiB, 1024)
+							writeSetting(t, set, settings.KeyEngineHeapMiB, 1024)
 							h.engine.reconcile(t.Context())
 							// restartMu is held by an admitted restart until its engine has ended.
 							h.engine.restartMu.Lock()
@@ -248,9 +250,9 @@ func TestEngineRestart_WaitsForARunLaunchToFinish(t *testing.T) {
 
 func TestEngineRestart_DoesNotFireWhileARunExecutes(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	executingLease(t, h, "wf_1")
-	pendRestart(t, h, dir, 1024)
+	pendRestart(t, h, set, 1024)
 	assertNoRestart(t, src, "a run executes")
 	st := h.engine.status()
 	if !st.Restart.Pending || !slices.ContainsFunc(st.Busy.Runs, func(r marotte.EngineBusyRun) bool { return r.WorkflowID == "wf_1" }) {
@@ -262,13 +264,13 @@ func TestEngineRestart_DoesNotFireWhileARunExecutes(t *testing.T) {
 
 func TestEngineRestart_PendingClearsWhenTheSettingIsChangedBack(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	executingLease(t, h, "wf_1")
-	pendRestart(t, h, dir, 1024)
+	pendRestart(t, h, set, 1024)
 	if !h.engine.restartPending() {
 		t.Fatal("Setup: no restart pending after an engine-door move")
 	}
-	pendRestart(t, h, dir, 0)
+	pendRestart(t, h, set, 0)
 	if h.engine.restartPending() {
 		t.Errorf("restart pending after the setting moved back, reasons %v", h.engine.status().Restart.Reasons)
 	}
@@ -313,9 +315,9 @@ func TestEngineRestart_AutoNeverFiresWhileAnyQuiescenceTermHolds(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, dir, src := restartFixture(t)
+			h, set, src := restartFixture(t)
 			release := tc.hold(t, h)
-			pendRestart(t, h, dir, 1024)
+			pendRestart(t, h, set, 1024)
 			assertNoRestart(t, src, tc.name+" holds")
 			release()
 			assertOneRestart(t, h, src)
@@ -326,12 +328,12 @@ func TestEngineRestart_AutoNeverFiresWhileAnyQuiescenceTermHolds(t *testing.T) {
 // An open turn, not only an admission, holds an automatic restart, and its close is the edge that fires it.
 func TestEngineRestart_WaitsForOpenTurns(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("Setup: OpenBridge: %v", err)
 	}
 	turn := openTestTurn(t, h.coord.turns, "c1")
-	pendRestart(t, h, dir, 1024)
+	pendRestart(t, h, set, 1024)
 	assertNoRestart(t, src, "a chat's turn is open")
 
 	h.coord.turns.finish(turn, &marotte.TurnResult{})
@@ -625,44 +627,12 @@ func TestEngineExit_SnapshotIsTakenBeforeLateFrames(t *testing.T) {
 	}
 }
 
-func TestUnreadableConfig_AConfirmedRestartWithAQueueIsRefusedUntilConfigReads(t *testing.T) {
+// Restart now on a down engine wakes its respawn.
+func TestEngineRestart_WakesADownEngine(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	executingLease(t, h, "wf_1")
-	pendRestart(t, h, dir, 1024)
-	rewriteConfigByHand(t, dir, `{"engine_heap_mib":`)
-	post := func() int {
-		rec := httptest.NewRecorder()
-		h.handleEngineRestart(rec, httptest.NewRequest(http.MethodPost, "/api/engine/restart", nil))
-		return rec.Code
-	}
-
-	if code := post(); code != http.StatusConflict {
-		t.Errorf("Restart now with a queue over an unreadable config.json = %d, want 409", code)
-	}
-	assertNoRestart(t, src, "config.json cannot be read and a reason is queued")
-
-	rewriteConfigByHand(t, dir, `{"engine_heap_mib":1024}`)
-	if code := post(); code != http.StatusAccepted {
-		t.Fatalf("Restart now after the repair = %d, want 202", code)
-	}
-	assertOneRestart(t, h, src)
-	if opts, _ := spawnOf(src.current()); opts == nil || opts.HeapMiB != 1024 {
-		t.Errorf("generation 2 started on %+v, want the repaired heap 1024", opts)
-	}
-	if h.engine.restartPending() {
-		t.Errorf("reasons after the restart = %v, want none", h.engine.status().Restart.Reasons)
-	}
-}
-
-// Restart now on a down engine wakes its respawn even with a queue over an unreadable config.json: the next
-// generation is a spawn, which starts on the last readable values.
-func TestUnreadableConfig_ADownEngineIsWokenByRestartNow(t *testing.T) {
-	t.Parallel()
-	h, dir, src := restartFixture(t)
-	executingLease(t, h, "wf_1")
-	pendRestart(t, h, dir, 1024)
-	rewriteConfigByHand(t, dir, `{"engine_heap_mib":`)
+	pendRestart(t, h, set, 1024)
 	h.ReconcileSessionSettings(t.Context())
 	slept, woke := make(chan struct{}, 1), make(chan struct{}, 1)
 	h.engine.sleep = func(ctx context.Context, _ time.Duration) bool {
@@ -705,14 +675,14 @@ func TestEngineTrustHook_RunsBeforeEachSpawnWithItsTrust(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var calls []bool
-	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
+	h, set := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
 		mu.Lock()
 		defer mu.Unlock()
 		calls = append(calls, untrusted)
 		return nil
 	}))
 	src := fakeSourceOf(t, h)
-	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	writeSetting(t, set, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
 	// Nothing is busy, so the restart fires at once.
 	h.ReconcileSessionSettings(t.Context())
 	waitGenerations(t, src, 2)
@@ -731,14 +701,14 @@ func TestEngineTrustHook_AFailureFailsTheStart(t *testing.T) {
 	var failing atomic.Bool
 	failing.Store(true)
 	renderFailed := errors.New("steering: write environment.md: no space left on device")
-	h, dir := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
+	h, set := reopenFixture(t, WithEngineTrustHook(func(_ context.Context, untrusted bool) error {
 		if untrusted && failing.Load() {
 			return renderFailed
 		}
 		return nil
 	}))
 	src := fakeSourceOf(t, h)
-	writeSetting(t, dir, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
+	writeSetting(t, set, settings.KeyWorkspaceTrust, settings.WorkspaceTrustUntrusted)
 	h.ReconcileSessionSettings(t.Context())
 	deadline := time.Now().Add(5 * time.Second)
 	for h.engine.status().State != marotte.EngineDown {
@@ -761,29 +731,43 @@ func TestEngineTrustHook_AFailureFailsTheStart(t *testing.T) {
 	waitReady(t, h.engine, 3)
 }
 
-// A spawn reads an unknown trust from a workspace_trust that is neither value, and from defaults no read since boot
-// gave; an absent key is trusted and known.
+// A stored value that is neither trusted nor untrusted, and settings nobody could read, say nothing of the person's
+// choice, so no engine starts on the guess (errTrustUnknown).
 func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
 	t.Parallel()
-	h, dir, _ := restartFixture(t)
-	for _, tc := range []struct {
-		body        string
-		fresh, want bool
+	for name, tc := range map[string]struct {
+		set  *settings.Store
+		want bool
 	}{
-		{body: `{}`},
-		{body: `{"workspace_trust":"untrusted"}`},
-		{body: `{"workspace_trust":"maybe"}`, want: true},
-		{body: `{"workspace_trust":`, fresh: true, want: true},
+		"never chosen": {set: testsupport.Settings(t, `{}`)},
+		"untrusted":    {set: testsupport.Settings(t, `{"workspace_trust":"untrusted"}`)},
+		"neither":      {set: storedSecurity(t, map[string]any{settings.KeyWorkspaceTrust: "maybe"}), want: true},
+		"not read":     {set: testsupport.UnreadSettings(t), want: true},
 	} {
-		if tc.fresh {
-			// As in a process that never read config.json: no readable generation to fall back on.
-			h.configDoc.mu.Lock()
-			h.configDoc.ok = false
-			h.configDoc.mu.Unlock()
-		}
-		rewriteConfigByHand(t, dir, tc.body)
+		h := reopenFixtureIn(t, tc.set, nil)
 		if got := h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown; got != tc.want {
-			t.Errorf("trustUnknown over %s (fresh process %v) = %v, want %v", tc.body, tc.fresh, got, tc.want)
+			t.Errorf("%s: trustUnknown = %v, want %v", name, got, tc.want)
+		}
+		if n := fakeSourceOf(t, h).generations(); (n == 0) != tc.want {
+			t.Errorf("%s: %d engines started", name, n)
 		}
 	}
+}
+
+// openFile is a marotte.db that is open.
+type openFile struct{ *sqlitestore.DB }
+
+func (openFile) Err() error { return nil }
+
+// storedSecurity is a store that finds values in marotte.db which a PATCH would refuse now.
+func storedSecurity(t *testing.T, values map[string]any) *settings.Store {
+	t.Helper()
+	db := storetest.DB(t, settings.Parts...)
+	if err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into settings_sections values('security', ?, 'tag', '', '', 'x', 1, null)`, string(mustJSON(t, values)))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return settings.Open(t.Context(), openFile{db}, settings.AgentDirs{})
 }

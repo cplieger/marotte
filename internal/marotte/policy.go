@@ -61,8 +61,7 @@ type PolicyView struct {
 	// fell back to the files.
 	LoadErrors []PolicyErrorItem `json:"load_errors"`
 	Available  bool              `json:"available"`
-	// ProfileSaved is false while no readable generation of config.json names a known
-	// profile; Profile is then the default.
+	// ProfileSaved is false while no known profile is chosen; Profile is then the default.
 	ProfileSaved bool `json:"profile_saved"`
 }
 

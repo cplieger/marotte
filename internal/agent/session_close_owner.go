@@ -161,14 +161,13 @@ func (lc *chatLifecycle) askCloseLocked(sb *sharedBridge, why closePurpose, open
 // doorReads is what a session door reads for its close decision before it takes mu: sb.mu and the tab store are
 // never read under it.
 type doorReads struct {
-	dead       bool // the entry's session ended
-	configHeld bool // config.json does not read, so a marked entry keeps its session
-	kept       bool // the chat stays resident (keptResident), so only a door reloads it
+	dead bool // the entry's session ended
+	kept bool // the chat stays resident (keptResident), so only a door reloads it
 }
 
 // openOrReload is a session door's one section on sb, its open entry: a close granted on sb, or a marked entry whose
 // door is still in progress, answers askClosing with the channel to wait on. A dead session's close is the door's own
-// grant; a marked entry's reload while config.json reads is asked with opener's exemption, and for a kept chat only
+// grant; a marked entry's reload is asked with opener's exemption, and for a kept chat only
 // as the door's own grant. When the door uses sb (askPending, askEnded) the answer carries the open hold taken in
 // this section, so no close is granted between the decision and the caller's use.
 func (lc *chatLifecycle) openOrReload(sb *sharedBridge, opener uint64, reads doorReads) askAnswer {
@@ -200,7 +199,7 @@ func (lc *chatLifecycle) doorAskLocked(sb *sharedBridge, opener uint64, reads do
 		return askAnswer{verdict: askClosing, done: lc.closing.done}
 	case reads.dead:
 		return lc.askCloseLocked(sb, closeDead, 0, true)
-	case lc.reloadFor == sb && !reads.configHeld:
+	case lc.reloadFor == sb:
 		blocker := lc.blockerLocked(sb, opener)
 		// The entry's own door is still finishing after it settled: wait for it, as a door reloads inline once the
 		// door before it is done, rather than leave the reload to the closer.

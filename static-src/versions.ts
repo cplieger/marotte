@@ -73,7 +73,7 @@ export async function loadVersions(): Promise<void> {
 
 /** The absolute path of a file in the server's config directory, or null while GET /api/version
  *  cannot be read or names none. Waits for a read in flight and retries a failed one. */
-export async function configFilePath(name: "tools.json" | "config.json"): Promise<string | null> {
+export async function configFilePath(name: "tools.json"): Promise<string | null> {
   if (!(await load()) || configDir === "") {
     return null;
   }

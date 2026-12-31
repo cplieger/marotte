@@ -15,13 +15,14 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestReconcileSessionSettings_AFailedMCPRenderIsLogged(t *testing.T) {
 	logs := captureLogs(t)
-	h, configDir := reopenFixture(t, WithKASMCPRenderer(&fakeMCPRender{render: failingRender}))
+	h, set := reopenFixture(t, WithKASMCPRenderer(&fakeMCPRender{render: failingRender}))
 
-	writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+	writeSetting(t, set, "mcp_wait_for_ready", true)
 	h.ReconcileSessionSettings(t.Context())
 
 	if !strings.Contains(logs.String(), "re-rendering the MCP config failed") {
@@ -36,9 +37,9 @@ func TestReconcileSessionSettings_AnUnreadableKASFileIsNotLoggedAgain(t *testing
 		return false, fmt.Errorf("%w: parse", mcp.ErrKASUnreadable)
 	}
 	render := &fakeMCPRender{render: refused}
-	h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
+	h, set := reopenFixture(t, WithKASMCPRenderer(render))
 
-	writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+	writeSetting(t, set, "mcp_wait_for_ready", true)
 	h.ReconcileSessionSettings(t.Context())
 
 	if render.count() == 0 {
@@ -88,13 +89,13 @@ func failingRender(context.Context, int) (bool, error) { return false, errKASUnw
 func writesTrue(ctx context.Context, _ int) (bool, error) { return true, ctx.Err() }
 
 const nonDefaultLiveValues = `{"agent_ignore_files":[".gitignore"],"terminal_command_timeout_ms":300000,` +
-	`"content_collection_enabled":true,"mcp_wait_for_ready":true,"debug_logs":true,"notify_pr_status":true}`
+	`"content_collection_enabled":true,"mcp_wait_for_ready":true,"debug_logs":true,"notify_pr_status":true,"notifications_enabled":true}`
 
 func TestReconcileSessionSettings_ACancelledCallerStillDeliversTheMoveItFound(t *testing.T) {
 	t.Parallel()
 	render := &fakeMCPRender{render: writesTrue}
-	h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
-	writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+	h, set := reopenFixture(t, WithKASMCPRenderer(render))
+	writeSetting(t, set, "mcp_wait_for_ready", true)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
@@ -107,13 +108,13 @@ func TestReconcileSessionSettings_ACancelledCallerStillDeliversTheMoveItFound(t 
 
 func TestReconcileSessionSettings_ACancelledCallerSeesNoMoveOverNonDefaultValues(t *testing.T) {
 	rec := newLiveRecorder(t)
-	h, configDir := reopenFixture(t, rec.options()...)
-	rec.openWithStore(t, configDir)
+	h, set := reopenFixture(t, rec.options()...)
+	rec.openWithStore(t, set)
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	rewriteConfigByHand(t, configDir, nonDefaultLiveValues)
+	testsupport.Set(t, set, nonDefaultLiveValues)
 	h.ReconcileSessionSettings(t.Context())
 	before := pushesSeen(fakeOf(first), rec)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -132,7 +133,7 @@ func TestReconcileSessionSettings_TwoPushesOfOneSurfaceLandInWriteOrder(t *testi
 		var mu sync.Mutex
 		var delivered []bool
 		release := make(chan struct{})
-		h, configDir := reopenFixture(t, WithDebugLogs(func() bool {
+		h, set := reopenFixture(t, WithDebugLogs(func() bool {
 			mu.Lock()
 			defer mu.Unlock()
 			return len(delivered) > 0 && delivered[len(delivered)-1]
@@ -151,10 +152,10 @@ func TestReconcileSessionSettings_TwoPushesOfOneSurfaceLandInWriteOrder(t *testi
 			return slices.Clone(delivered)
 		}
 
-		writeSetting(t, configDir, settings.KeyDebugLogs, true)
+		writeSetting(t, set, settings.KeyDebugLogs, true)
 		go h.ReconcileSessionSettings(context.Background())
 		synctest.Wait()
-		writeSetting(t, configDir, settings.KeyDebugLogs, false)
+		writeSetting(t, set, settings.KeyDebugLogs, false)
 		go h.ReconcileSessionSettings(context.Background())
 		synctest.Wait()
 		if got := seen(); !slices.Equal(got, []bool{true}) {
@@ -177,8 +178,8 @@ func TestReconcileSessionSettings_AFailedMCPRenderIsRetriedWithNoFurtherEdit(t *
 		}
 		return writesTrue(ctx, n)
 	}}
-	h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
-	writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+	h, set := reopenFixture(t, WithKASMCPRenderer(render))
+	writeSetting(t, set, "mcp_wait_for_ready", true)
 	h.ReconcileSessionSettings(t.Context())
 
 	h.ReconcileSessionSettings(t.Context())
@@ -186,42 +187,18 @@ func TestReconcileSessionSettings_AFailedMCPRenderIsRetriedWithNoFurtherEdit(t *
 	if got := render.count(); got != 2 {
 		t.Fatalf("after a failed render the next reconcile rendered %d times in all, want 2", got)
 	}
-	writeSetting(t, configDir, settings.KeyDebugLogs, true)
+	writeSetting(t, set, settings.KeyDebugLogs, true)
 	h.ReconcileSessionSettings(t.Context())
 	if got := render.count(); got != 2 {
 		t.Errorf("rendered %d times, want 2: a reconcile after the retry landed rendered again", got)
 	}
 }
 
-func TestReconcileSessionSettings_AnUnreadableDocumentPushesNoDefaults(t *testing.T) {
-	rec := newLiveRecorder(t)
-	h, configDir := reopenFixture(t, rec.options()...)
-	rec.openWithStore(t, configDir)
-	first, err := h.coord.openReleased(t.Context(), "c1", "")
-	if err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-	rewriteConfigByHand(t, configDir, nonDefaultLiveValues)
-	h.ReconcileSessionSettings(t.Context())
-	before := pushesSeen(fakeOf(first), rec)
-
-	rewriteConfigByHand(t, configDir, "{half typed")
-	h.ReconcileSessionSettings(t.Context())
-	rewriteConfigByHand(t, configDir, nonDefaultLiveValues)
-	h.ReconcileSessionSettings(t.Context())
-
-	got := pushesSeen(fakeOf(first), rec)
-	got.ignore, before.ignore = nil, nil
-	if !reflect.DeepEqual(got, before) {
-		t.Errorf("config.json broken and restored to the same values pushed %+v after %+v, want nothing", got, before)
-	}
-}
-
 func TestReconcileSessionSettings_AnMCPRenderOfAnotherWaitValueIsRetried(t *testing.T) {
 	t.Parallel()
 	render := &fakeMCPRender{render: func(_ context.Context, n int) (bool, error) { return n > 1, nil }}
-	h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
-	writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+	h, set := reopenFixture(t, WithKASMCPRenderer(render))
+	writeSetting(t, set, "mcp_wait_for_ready", true)
 	h.ReconcileSessionSettings(t.Context())
 
 	h.ReconcileSessionSettings(t.Context())
@@ -267,9 +244,9 @@ func TestOpenBridge_AnMCPRenderQueuedBehindAHeldStoreWaitsOnlyThePushBound(t *te
 			}
 			return true, nil
 		}}
-		h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
+		h, set := reopenFixture(t, WithKASMCPRenderer(render))
 		t.Cleanup(release)
-		writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+		writeSetting(t, set, "mcp_wait_for_ready", true)
 		logs := captureLogs(t)
 
 		if waited := openWithin(t, h, "c1", 2*ignorePushTimeout); waited > ignorePushTimeout {
@@ -315,8 +292,8 @@ func TestReconcileSessions_QueuedBehindAHeldProcessSyncWaitsOnlyThePushBound(t *
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		render := &fakeMCPRender{render: func(context.Context, int) (bool, error) { return true, nil }}
-		h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
-		writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+		h, set := reopenFixture(t, WithKASMCPRenderer(render))
+		writeSetting(t, set, "mcp_wait_for_ready", true)
 		if !h.processLive.lock.lock(t.Context()) {
 			t.Fatal("Setup: could not take the process sync lock")
 		}
@@ -363,8 +340,8 @@ func TestReconcileSessions_ARenderAfterAWaitForTheSyncLockGetsOnlyWhatIsLeftOfTh
 			<-ctx.Done()
 			return false, ctx.Err()
 		}}
-		h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
-		writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+		h, set := reopenFixture(t, WithKASMCPRenderer(render))
+		writeSetting(t, set, "mcp_wait_for_ready", true)
 		if !h.processLive.lock.lock(t.Context()) {
 			t.Fatal("Setup: could not take the process sync lock")
 		}
@@ -443,14 +420,14 @@ func TestOpenBridge_ReloadingAMarkedChatWithTheMCPStoreHeldWaitsOnlyThePushBound
 			}
 			return true, nil
 		}}
-		h, configDir := reopenFixture(t, WithKASMCPRenderer(render))
+		h, set := reopenFixture(t, WithKASMCPRenderer(render))
 		t.Cleanup(release)
 		first, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
 			t.Fatalf("Setup: OpenBridge: %v", err)
 		}
-		writeSetting(t, configDir, settings.KeyBackgroundJobs, false)
-		writeSetting(t, configDir, settings.KeyMCPWaitForReady, true)
+		writeSetting(t, set, "background_jobs", false)
+		writeSetting(t, set, "mcp_wait_for_ready", true)
 
 		if waited := openWithin(t, h, "c1", 3*ignorePushTimeout); waited > ignorePushTimeout {
 			t.Errorf("OpenBridge reloading a marked chat with the MCP store held returned after %v, want at most the %v push bound in all",

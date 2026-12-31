@@ -68,14 +68,19 @@ func (rt *Runtime) SecurityProfileChanged(ctx context.Context) {
 		marotte.PermissionsChangedPayload{}))
 }
 
-// SettingsWritten is the after-write rule for a config.json write that brings none of its own. keys are the keys
-// whose value changed; nil means either side did not parse, so any key may have moved.
+// SettingsWritten is what follows a save of the settings; keys are those whose value changed. Shutdown waits for it, and
+// once that has begun it does nothing.
 func (rt *Runtime) SettingsWritten(ctx context.Context, keys []string) {
-	if rt.membership != nil && (keys == nil || slices.Contains(keys, settings.KeyHistoryWindowHours) ||
+	release, ok := rt.HoldUnlessDraining()
+	if !ok {
+		return
+	}
+	defer release()
+	if rt.membership != nil && (slices.Contains(keys, settings.KeyHistoryWindowHours) ||
 		slices.Contains(keys, settings.KeyChatRetentionDays)) {
 		rt.membership.HistoryWindowChanged()
 	}
-	if keys == nil || slices.Contains(keys, settings.KeySecurityProfile) {
+	if slices.Contains(keys, settings.KeySecurityProfile) {
 		rt.SecurityProfileChanged(ctx)
 		return
 	}
@@ -91,10 +96,8 @@ type sessionBaseline struct {
 
 // ReconcileSessionSettings marks resident sessions for reload when a setting they read only at their door moved
 // since the last reconcile, recomputes whether an engine restart is pending, and pushes the engine each live setting
-// it has not confirmed, and returns once each push landed or failed. A config.json writer without its own after-write
-// rule reaches it through SettingsWritten, which goes through SecurityProfileChanged when security_profile moved; a
-// cli.json write calls it directly. An outside edit of config.json reaches it through the config.json watch's
-// settings.Poll.
+// it has not confirmed, and returns once each push landed or failed. A save of the settings reaches it through
+// SettingsWritten, a write of cli.json calls it directly.
 func (rt *Runtime) ReconcileSessionSettings(ctx context.Context) {
 	rt.reconcileSettingsWrite(ctx, "session settings")
 }
@@ -103,7 +106,7 @@ func (rt *Runtime) reconcileSettingsWrite(ctx context.Context, reason string) {
 	deadline := time.Now().Add(ignorePushTimeout)
 	rt.reconcileSessionSettings(ctx, reason, deadline)
 	syncCtx, cancel := context.WithDeadline(ctx, deadline)
-	rt.engine.syncLive(syncCtx, rt.liveSettings)
+	rt.engine.syncLive(syncCtx, rt.lifecycle.settings.Now)
 	cancel()
 	rt.standing.refetchSoon()
 }
@@ -114,7 +117,7 @@ func (rt *Runtime) reconcileSettingsWrite(ctx context.Context, reason string) {
 func (rt *Runtime) reconcileSessionSettings(ctx context.Context, reason string, deadline time.Time) {
 	b := &rt.sessionSeen
 	b.mu.Lock()
-	chat, ok := rt.sessionFingerprint(ctx)
+	chat, ok := rt.sessionFingerprint()
 	reload := ok && chat != b.chat
 	if ok {
 		b.chat = chat
@@ -125,10 +128,8 @@ func (rt *Runtime) reconcileSessionSettings(ctx context.Context, reason string, 
 	b.mu.Unlock()
 	syncCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	// Read before the messaging push, which can spend the deadline and leave the read answering the default.
-	retry := settings.RateLimitRetry(syncCtx, rt.lifecycle.configDir)
 	rt.syncChatMessaging(syncCtx)
-	if !retry {
+	if !rt.lifecycle.settings.Now().RateLimitRetry {
 		rt.coord.turns.endEveryAutoContinue()
 	}
 	rt.engine.reconcile(ctx)

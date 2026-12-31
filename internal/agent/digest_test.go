@@ -14,7 +14,6 @@ import (
 
 	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -243,7 +242,7 @@ func TestResolveDigest_RunTurnFollowsTheRunRegistry(t *testing.T) {
 
 func TestResolveDigest_TabsIsTheStoresCollectionVersion(t *testing.T) {
 	t.Parallel()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs store: %v", err)
 	}

@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/rpcerr"
 	"github.com/cplieger/marotte/internal/sanitize"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -145,7 +144,7 @@ func (bc *bridgeCoordinator) finalizeTurn(ctx context.Context, chatID marotte.Ch
 	}
 	cf := bc.closeFactsOf(t, tc.Closer, outcome)
 	cf.answerWait = answerWait
-	retries := func() bool { return settings.RateLimitRetry(ctx, bc.lifecycle.configDir) }
+	retries := func() bool { return bc.lifecycle.settings.Now().RateLimitRetry }
 	t.closeFacts = listCloseOf(t, tc.Closer, &cf, &result, retries)
 	t.closeFacts.account = bc.signin.account()
 	// Before finish, whose idle edge asks the release: the tail's hold must already stand there.

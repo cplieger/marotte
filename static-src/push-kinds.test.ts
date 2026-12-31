@@ -158,9 +158,8 @@ describe("restoreNotifications", () => {
     expect(notify.isKindEnabled("pr_status")).toBe(true);
   });
 
-  // Every field of the effective payload is REQUIRED, so "absent" means absent from config.json:
-  // the server resolved it to settings.Default* before answering, and these two cases are the two
-  // polarities that resolution can carry.
+  // Every field of the effective payload is REQUIRED, so one
+  // nobody has chosen carries its default, and these two cases are the two polarities it can have.
   it("takes agent_finished's resolved default, which is ON", async () => {
     const notify = await import("./notify.js");
     notify.restoreNotifications(settingsPayload({ notifications_enabled: true }));

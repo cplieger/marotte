@@ -21,7 +21,7 @@ import (
 func (in *inbound) confineFor(
 	ctx context.Context, chatID marotte.ChatID, sessionID marotte.SessionID, p string, access fsAccess,
 ) (fsTarget, error) {
-	target, err := in.lifetime.confine(ctx, p, access)
+	target, err := in.lifetime.confine(p, access)
 	if err == nil {
 		return target, nil
 	}

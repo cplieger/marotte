@@ -77,52 +77,15 @@ func engineReasonLabel(r marotte.EngineReason) string {
 	return string(r)
 }
 
-// engineDocument is the config.json part of an engine spawn.
-type engineDocument struct {
-	// ignoreFiles is floor-led; the floor alone when the key does not decode, which sets ignoreInvalid.
-	ignoreFiles       []string
-	features          marotte.EngineFeatures
-	heapMiB           int
-	agentMemoryMiB    int // 0 is off
-	knowledge         bool
-	debugLogs         bool
-	throughput        bool
-	untrusted         bool // workspace_trust is untrusted
-	trustInvalid      bool // workspace_trust is present and neither value, so untrusted means nothing
-	ignoreInvalid     bool
-	contentCollection bool // the stored switch, before the organization lock
-}
-
-// sessionDocument is the config.json part of a session door. profile and dirEntries are kept as stored and mapped at
-// the door, whose mapping logs.
-type sessionDocument struct {
-	profile string
-	// compactInstruction, autoCompactPct and autoCompactEnabled are the compaction policy every chat door sends.
-	compactInstruction string
-	dirEntries         []string
-	features           marotte.SessionFeatures // before any administrator lock
-	autoCompactPct     int
-	dirsInvalid        bool // additional_directories is present and does not decode: the door grants nothing
-	autoCompactEnabled bool
-}
-
-// engineHeapMiB reads the heap limit; an absent or invalid value is 0, kiro-cli's default.
-func engineHeapMiB(d settings.Document) int {
-	var n int
-	if d.Into(settings.KeyEngineHeapMiB, &n) && n >= 0 {
-		return n
-	}
-	return 0
-}
-
 // resolveEngine reads the engine options a spawn at path starts with, and the fingerprint of their restart-only part.
-// Its config.json values come from the configDoc owner, so over an unreadable document they are the last readable
-// ones and source says so.
-func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
-	doc, src := rt.configDocument(ctx)
-	e := doc.engine
+func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
+	stored := rt.lifecycle.settings
+	// Before the values: a repair in between must not start the engine on the trust that was only the default.
+	trustUnknown := !stored.Known() || stored.Invalid(settings.KeyWorkspaceTrust)
+	v := stored.Now()
+	features, untrusted, commandMemory := engineFeatures(v), v.WorkspaceTrust == settings.WorkspaceTrustUntrusted, v.CommandMemoryMiB()
 	telemetryOff := rt.lifecycle.telemetryDisabled(rt.config.GovernanceLocks)
-	k := e.features.Knowledge
+	k := features.Knowledge
 	opts := &marotte.EngineOpts{
 		Lifetime:          rt.lifecycle.shutdownCtx,
 		Background:        rt.lifecycle.goUnlessDraining,
@@ -132,52 +95,51 @@ func (rt *Runtime) resolveEngine(ctx context.Context, path string) engineSpec {
 		ContentCollection: rt.contentCollection,
 		ExtraArgs:         rt.acpArgs,
 		AuthArgs:          rt.signin.spawnArgs(),
-		Features:          e.features,
-		HeapMiB:           e.heapMiB,
-		AgentMemoryMiB:    e.agentMemoryMiB,
+		Features:          features,
+		HeapMiB:           v.EngineHeapMiB,
+		AgentMemoryMiB:    commandMemory,
 		SecretStorage:     rt.inbound.secrets != nil,
-		Knowledge:         e.knowledge,
+		Knowledge:         v.KnowledgeEnabled,
 		DisableTelemetry:  telemetryOff,
-		DebugLogs:         e.debugLogs,
-		HighThroughput:    e.throughput,
-		Untrusted:         e.untrusted,
+		DebugLogs:         v.DebugLogs,
+		HighThroughput:    v.HighThroughput,
+		Untrusted:         untrusted,
 		StateDir:          rt.lifecycle.configDir,
 		AgentShell:        rt.lifecycle.agentShell,
 	}
 	fp := map[marotte.EngineReason]string{
-		reasonKnowledge:                      strconv.FormatBool(e.knowledge),
-		reasonSteeringReminders:              strconv.FormatBool(e.features.SteeringReminders),
-		reasonCodeAnalysis:                   strconv.FormatBool(e.features.CodeAnalysis),
-		reasonCodeIntelligence:               strconv.FormatBool(e.features.CodeIntelligence),
-		reasonCodeReview:                     strconv.FormatBool(e.features.CodeReview),
-		reasonCloudFormation:                 e.features.InfraSafety,
-		reasonModelFallback:                  strconv.FormatBool(e.features.ModelFallback),
-		reasonAutoRouting:                    e.features.AutoRouting,
-		reasonAutoDelegation:                 e.features.AutoDelegation,
-		reasonDeliveryLimit:                  strconv.Itoa(e.features.MessageDeliveryLimit),
+		reasonKnowledge:                      strconv.FormatBool(v.KnowledgeEnabled),
+		reasonSteeringReminders:              strconv.FormatBool(features.SteeringReminders),
+		reasonCodeAnalysis:                   strconv.FormatBool(features.CodeAnalysis),
+		reasonCodeIntelligence:               strconv.FormatBool(features.CodeIntelligence),
+		reasonCodeReview:                     strconv.FormatBool(features.CodeReview),
+		reasonCloudFormation:                 features.InfraSafety,
+		reasonModelFallback:                  strconv.FormatBool(features.ModelFallback),
+		reasonAutoRouting:                    features.AutoRouting,
+		reasonAutoDelegation:                 features.AutoDelegation,
+		reasonDeliveryLimit:                  strconv.Itoa(features.MessageDeliveryLimit),
 		reasonKnowledgeIndex:                 k.IndexType,
 		reasonKnowledgeInclude:               strings.Join(k.IncludePatterns, "\x00"),
 		reasonKnowledgeExclude:               strings.Join(k.ExcludePatterns, "\x00"),
 		reasonKnowledgeMaxFiles:              strconv.Itoa(k.MaxFiles),
 		reasonKnowledgeChunking:              fmt.Sprintf("%d/%d", k.Chunking.Size, k.Chunking.Overlap),
-		reasonHeap:                           strconv.Itoa(e.heapMiB),
-		reasonAgentMemory:                    strconv.Itoa(e.agentMemoryMiB),
-		reasonDebugLogs:                      strconv.FormatBool(e.debugLogs),
-		reasonHighThroughput:                 strconv.FormatBool(e.throughput),
-		reasonWorkspaceTrust:                 strconv.FormatBool(e.untrusted),
+		reasonHeap:                           strconv.Itoa(v.EngineHeapMiB),
+		reasonAgentMemory:                    strconv.Itoa(commandMemory),
+		reasonDebugLogs:                      strconv.FormatBool(v.DebugLogs),
+		reasonHighThroughput:                 strconv.FormatBool(v.HighThroughput),
+		reasonWorkspaceTrust:                 strconv.FormatBool(untrusted),
 		reasonTelemetry:                      strconv.FormatBool(telemetryOff),
 		marotte.EngineReasonKiroCLIVersion:   path,
 		marotte.EngineReasonAccountSwitch:    strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:          strconv.FormatBool(rt.signin.signOutPending()),
 		marotte.EngineReasonIdentityProvider: strconv.FormatBool(rt.identityProviderFenced()),
 	}
-	return engineSpec{opts: opts, fingerprint: fp, source: src, trustUnknown: src == fromDefaults || e.trustInvalid}
+	return engineSpec{opts: opts, fingerprint: fp, trustUnknown: trustUnknown}
 }
 
-// terminalTimeout is EngineOpts.TerminalTimeout: the configDoc owner's shell timeout.
-func (rt *Runtime) terminalTimeout(ctx context.Context) int {
-	doc, _ := rt.configDocument(ctx)
-	return doc.engine.features.TerminalCommandTimeoutMs
+// terminalTimeout is EngineOpts.TerminalTimeout.
+func (rt *Runtime) terminalTimeout(context.Context) int {
+	return rt.lifecycle.settings.Now().TerminalCommandTimeoutMs
 }
 
 // sessionSettings are a chat session door's inputs; a move reloads resident chat sessions (markSessionsForReload).
@@ -192,30 +154,28 @@ type sessionSettings struct {
 	AutoCompaction         bool                    `json:"auto_compaction"`
 }
 
-// readSessionSettings is every session door's inputs, from the configDoc owner with the administrator locks applied
-// live.
-func (rt *Runtime) readSessionSettings(ctx context.Context) sessionSettings {
-	doc, src := rt.configDocument(ctx)
-	s := doc.session
-	features := s.features
+// readSessionSettings is every session door's inputs, with the administrator locks applied.
+func (rt *Runtime) readSessionSettings() sessionSettings {
+	v := rt.lifecycle.settings.Now()
+	features := sessionFeatures(v)
 	features.Workflows = lockedBool(currentLocks(rt.config.GovernanceLocks), marotte.LockWorkflows, features.Workflows)
 	// A lock that turns workflows off leaves no launch mode, so a change with them off reloads no chat.
 	if !features.Workflows {
 		features.WorkflowLaunch = ""
 	}
 	return sessionSettings{
-		Presets:                securityPresets(s.profile),
-		AdditionalDirectories:  rt.lifecycle.sessionDirs(s.dirEntries, src == fromDefaults || s.dirsInvalid),
+		Presets:                securityPresets(v.SecurityProfile),
+		AdditionalDirectories:  rt.lifecycle.sessionDirs(v.AdditionalDirectories),
 		Features:               features,
-		AutoCompactPct:         s.autoCompactPct,
-		AutoCompaction:         s.autoCompactEnabled,
-		CompactionInstructions: s.compactInstruction,
+		AutoCompactPct:         v.AutoCompactPct,
+		AutoCompaction:         v.AutoCompactionEnabled,
+		CompactionInstructions: v.CompactionInstructions,
 	}
 }
 
 // sessionFingerprint is a chat session door's fingerprint; ok is false when it could not be computed.
-func (rt *Runtime) sessionFingerprint(ctx context.Context) (string, bool) {
-	raw, err := json.Marshal(rt.readSessionSettings(ctx))
+func (rt *Runtime) sessionFingerprint() (string, bool) {
+	raw, err := json.Marshal(rt.readSessionSettings())
 	if err != nil {
 		slog.Error("session settings could not be fingerprinted; this change does not reach open chats", "error", err)
 		return "", false
@@ -224,8 +184,8 @@ func (rt *Runtime) sessionFingerprint(ctx context.Context) (string, bool) {
 }
 
 // chatSessionOpts is what a chat's session door sends.
-func (rt *Runtime) chatSessionOpts(ctx context.Context, rec *marotte.Chat, ask *sessionAsk, steering []marotte.ClientSteeringDoc) *marotte.SessionOpts {
-	s := rt.readSessionSettings(ctx)
+func (rt *Runtime) chatSessionOpts(rec *marotte.Chat, ask *sessionAsk, steering []marotte.ClientSteeringDoc) *marotte.SessionOpts {
+	s := rt.readSessionSettings()
 	if rec.SecurityProfile != "" {
 		s.Presets = securityPresets(rec.SecurityProfile)
 	}

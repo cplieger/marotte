@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -47,7 +46,7 @@ type transcriptPage struct {
 func newReplayGapRuntime(t *testing.T) (*Runtime, *http.ServeMux) {
 	t.Helper()
 	dir := t.TempDir()
-	ts, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, dir), settings.DefaultHistoryWindow)
+	ts, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, dir), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore(%q): %v", dir, err)
 	}

@@ -24,7 +24,6 @@ const H = vi.hoisted(() => ({
     >(),
   mockInitGitBadge: vi.fn(),
   mockInitGitPanel: vi.fn(),
-  mockOpenConfigFile: vi.fn(() => Promise.resolve()),
   mockHeapDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
   mockAgentMemoryDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
   /** Whether persist.adoptWriteAnswer takes a write's answer: false for one the page does not adopt. */
@@ -108,7 +107,6 @@ vi.mock("./versions.js", () => ({
   loadVersions: vi.fn(),
   getVersions: () => ({ marotte: "", kiroCli: "" }),
 }));
-vi.mock("./editor-openers.js", () => ({ openConfigFile: H.mockOpenConfigFile }));
 vi.mock("./editor-core.js", () => ({
   restoreEditorTabs: undefined,
 }));
@@ -677,22 +675,11 @@ describe("the Move long commands automatically row", () => {
   });
 });
 
-describe("the config.json door in Settings > General", () => {
-  it("opens config.json from the config directory", () => {
-    document.body.innerHTML = `<button type="button" id="settings-open-config">config.json</button>`;
-    initGeneralPanelControls();
-
-    document.getElementById("settings-open-config")?.click();
-
-    expect(H.mockOpenConfigFile.mock.calls).toEqual([["config.json"]]);
-  });
-});
-
-// The theme's authority is a config.json key; the localStorage blob holds a pre-paint CACHE of it.
+// The theme's authority is the server; the localStorage blob holds a pre-paint CACHE of it.
 // This is the policy joining the two, and each case here is a way that policy can be wrong in a
 // manner a reader would notice:
 
-describe("the theme, between config.json and its paint cache", () => {
+describe("the theme, between the server and its paint cache", () => {
   beforeEach(async () => {
     localStorage.clear();
     _resetThemeForTest();

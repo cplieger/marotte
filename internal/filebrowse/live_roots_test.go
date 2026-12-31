@@ -123,8 +123,7 @@ func TestLiveRoots_UnopenableOrBootDuplicateEntriesAddNoMount(t *testing.T) {
 	}
 }
 
-// Fed the granted additional directories, a hand-edited list naming a directory and one inside
-// it, in either order, mounts only the earlier, so no delete removes a mounted root.
+// Fed the granted additional directories, a list naming a directory and one inside it, in either order, mounts only the earlier, so no delete removes a mounted root.
 func TestLiveRoots_OverlappingEntriesNeverLetADeleteRemoveAMountedRoot(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -147,21 +146,14 @@ func TestLiveRoots_OverlappingEntriesNeverLetADeleteRemoveAMountedRoot(t *testin
 					t.Fatal(err)
 				}
 			}
-			data, err := json.Marshal(map[string][]string{settings.KeyAdditionalDirectories: tc.order(outer, inner)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dirs.Config, settings.Filename), data, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			h, err := New(Sensitive{}, testRoots(dirs.Workspace), WithLiveRoots(func(ctx context.Context) []Root {
-				granted, _, _ := dirs.Granted(ctx)
+			h, err := New(Sensitive{}, testRoots(dirs.Workspace), WithLiveRoots(func(context.Context) []Root {
+				granted, _, _ := dirs.Assess(tc.order(outer, inner))
 				return testRoots(granted...)
 			}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			granted, _, _ := dirs.Granted(t.Context())
+			granted, _, _ := dirs.Assess(tc.order(outer, inner))
 			for _, p := range []string{inner, parent, outer} {
 				postReq(t, h, "/api/files/action", `{"action":"delete","path":"`+p+`"}`)
 			}

@@ -19,7 +19,6 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/modeltext"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/toolbelt/v3/pin"
 )
 
@@ -399,19 +398,6 @@ func TestDefaultCLITimeouts(t *testing.T) {
 	}
 	if s := got.Settings.Seconds(); s != 3 {
 		t.Errorf("defaultCLITimeouts().Settings = %v (%.0fs), want 3s", got.Settings, s)
-	}
-}
-
-// TestNotifyPermissionKeyIsUnreachable pins the setting as GONE rather than
-// merely hidden: the key is not in the marotte-managed set, so a write carrying
-// it is reported as unknown and no reader resolves it.
-func TestNotifyPermissionKeyIsUnreachable(t *testing.T) {
-	if _, known := settings.KnownKeys["notify_permission"]; known {
-		t.Error("notify_permission is still a known settings key; the off switch was only hidden, not removed")
-	}
-	unknown := settings.WarnUnknownKeys([]string{"notify_permission"}, "TestNotifyPermissionKeyIsUnreachable")
-	if len(unknown) != 1 || unknown[0] != "notify_permission" {
-		t.Errorf("WarnUnknownKeys([notify_permission]) = %v, want [notify_permission]", unknown)
 	}
 }
 

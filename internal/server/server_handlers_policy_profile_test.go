@@ -21,15 +21,16 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
 // fakeEngine records what was broadcast, so a test can assert the client was told. Its profile choice is
-// profileChoice when set, else a fresh read of configDir.
+// profileChoice when set, else the settings'.
 type fakeEngine struct {
 	sessionSettings            func(context.Context) string
-	profileChoice              func(context.Context) (string, bool)
-	configDir                  string
+	profileChoice              func() (string, bool)
+	settings                   *settings.Store
 	seen                       string
 	events                     []marotte.ServerEvent
 	written                    [][]string
@@ -45,12 +46,12 @@ func (f *fakeEngine) Broadcast(_ context.Context, evt marotte.ServerEvent) {
 func (*fakeEngine) Shutdown(context.Context) error { return nil }
 func (*fakeEngine) Epoch() string                  { return "fake-epoch" }
 
-func (f *fakeEngine) SecurityProfileChoice(ctx context.Context) (id string, saved bool) {
+func (f *fakeEngine) SecurityProfileChoice() (id string, saved bool) {
 	if f.profileChoice != nil {
-		return f.profileChoice(ctx)
+		return f.profileChoice()
 	}
-	if !settings.FieldInto(ctx, f.configDir, settings.KeySecurityProfile, &id) {
-		return policyfile.DefaultProfile, false
+	if f.settings != nil {
+		id = f.settings.Now().SecurityProfile
 	}
 	if _, ok := policyfile.ProfileFor(id); !ok {
 		return policyfile.DefaultProfile, false
@@ -97,8 +98,9 @@ func profileFixture(t *testing.T, live []marotte.PolicyRule) (*Server, *fakeRelo
 	home := t.TempDir()
 	testhome.SetVar(t, "HOME", home)
 	work := t.TempDir()
-	configDir := t.TempDir()
-	eng := &fakeEngine{configDir: configDir}
+	st := testsupport.Settings(t, `{}`)
+	eng := &fakeEngine{settings: st}
+	st.OnSave(eng.Broadcast)
 	reload := &fakeReload{}
 	pol := &fakePolicy{rules: live}
 	s := &Server{
@@ -106,7 +108,7 @@ func profileFixture(t *testing.T, live []marotte.PolicyRule) (*Server, *fakeRelo
 		policyReload: reload,
 		agent:        eng,
 		workDir:      work,
-		configDir:    configDir,
+		settings:     st,
 	}
 	userPath, err := policyfile.PathFor(policyfile.ScopeUser, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: work})
 	if err != nil {
@@ -200,8 +202,7 @@ func TestPolicyProfile_SelectionWritesNoPolicyFile(t *testing.T) {
 					t.Errorf("selecting %q rewrote %s:\n%s\nwant it untouched:\n%s", id, path, got, want)
 				}
 			}
-			var persisted string
-			if !settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &persisted) || persisted != id {
+			if persisted := s.settings.Now().SecurityProfile; persisted != id {
 				t.Errorf("selecting %q persisted %q", id, persisted)
 			}
 			if reload.profileChanges != 1 {
@@ -269,25 +270,12 @@ func TestPolicyProfile_SeedMaterialisesTheProfileInForce(t *testing.T) {
 	if _, err := os.Stat(wsPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("os.Stat(%s) = %v, want no workspace file", wsPath, err)
 	}
-	var persisted string
-	if !settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &persisted) ||
-		persisted != policyfile.ProfileCustom {
+	if persisted := s.settings.Now().SecurityProfile; persisted != policyfile.ProfileCustom {
 		t.Errorf("persisted %q, want %q", persisted, policyfile.ProfileCustom)
 	}
 	if reload.profileChanges != 1 {
 		t.Errorf("profile changes applied = %d, want 1", reload.profileChanges)
 	}
-}
-
-// blockConfigDir points the config dir inside a regular file so persistProfile's mkdir fails
-// (uid-independent, unlike a 0500 dir).
-func blockConfigDir(t *testing.T, s *Server) {
-	t.Helper()
-	blocker := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-		t.Fatalf("Setup: stage the blocker: %v", err)
-	}
-	s.configDir = filepath.Join(blocker, "config")
 }
 
 // TestPolicyProfile_SeedPersistFailureRestoresTheUserFile pins that a failed persist takes
@@ -299,7 +287,7 @@ func TestPolicyProfile_SeedPersistFailureRestoresTheUserFile(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
-	blockConfigDir(t, s)
+	s.settings = testsupport.UnreadSettings(t)
 
 	rec := postProfile(t, s, profileBody{Profile: policyfile.ProfileCustom, Seed: true})
 	if rec.Code != http.StatusInternalServerError {
@@ -317,7 +305,7 @@ func TestPolicyProfile_SeedPersistFailureRestoresTheUserFile(t *testing.T) {
 // a file of no rules reads as no file.
 func TestCustomize_AFailedPersistOverANewFileLeavesNoCopiedRule(t *testing.T) {
 	s, _, userPath, _ := profileFixture(t, []marotte.PolicyRule{seedRule("fs_read", policyfile.PresetReadWorkspace)})
-	blockConfigDir(t, s)
+	s.settings = testsupport.UnreadSettings(t)
 
 	rec := postProfile(t, s, profileBody{Profile: policyfile.ProfileCustom, Seed: true})
 	if rec.Code != http.StatusInternalServerError {
@@ -390,7 +378,7 @@ func TestPolicyProfile_SeedSurvivesADisconnectAfterTheFirstWrite(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.handlePolicyProfile(rec, req)
 
-	profile := s.profiles().Active(t.Context())
+	profile := s.profiles().Active()
 	rules := ruleCapabilities(loadRules(t, userPath))
 	both := profile == policyfile.ProfileCustom && slices.Equal(rules, []string{"fs_read", "shell"})
 	neither := profile != policyfile.ProfileCustom && slices.Equal(rules, []string{"shell"})
@@ -404,7 +392,7 @@ func TestPolicyProfile_SeedSurvivesADisconnectAfterTheFirstWrite(t *testing.T) {
 // disk to compensate, so a failed persist is a 500 that recycles nothing.
 func TestPolicyProfile_NamedPersistFailureAnswers500(t *testing.T) {
 	s, reload, _, _ := profileFixture(t, nil)
-	blockConfigDir(t, s)
+	s.settings = testsupport.UnreadSettings(t)
 	if rec := postProfile(t, s, profileBody{Profile: policyfile.ProfileTrusted}); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500, body %s", rec.Code, rec.Body)
 	}
@@ -462,8 +450,7 @@ func TestPolicyProfile_SeedRefusesAnUnparseableUserFile(t *testing.T) {
 	if got := readBytes(t, userPath); !bytes.Equal(got, malformed) {
 		t.Errorf("the unparseable file was rewritten as %q, want it left byte-for-byte alone", got)
 	}
-	var persisted string
-	if settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &persisted) && persisted != "" {
+	if persisted := s.settings.Now().SecurityProfile; persisted != "" {
 		t.Errorf("persisted %q on a refused selection", persisted)
 	}
 	if reload.profileChanges != 0 {
@@ -498,8 +485,7 @@ func TestPolicyProfile_SeedFailsClosed(t *testing.T) {
 			if got := loadRules(t, userPath); len(got) != 1 || got[0].Capability != "shell" {
 				t.Errorf("the staged policy was disturbed: %v", got)
 			}
-			var persisted string
-			if settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &persisted) && persisted != "" {
+			if persisted := s.settings.Now().SecurityProfile; persisted != "" {
 				t.Errorf("persisted %q on a refused switch", persisted)
 			}
 			if reload.profileChanges != 0 {
@@ -537,20 +523,15 @@ func TestPolicyProfile_Refusals(t *testing.T) {
 // TestPolicyProfile_PersistKeepsSiblingSettings pins that the profile write merges.
 func TestPolicyProfile_PersistKeepsSiblingSettings(t *testing.T) {
 	s, _, _, _ := profileFixture(t, nil)
-	path := filepath.Join(s.configDir, settings.Filename)
-	if err := os.WriteFile(path, []byte(`{"last_merge_method":"squash","supervised_default":true}`), 0o600); err != nil {
-		t.Fatalf("stage settings: %v", err)
-	}
+	testsupport.Set(t, s.settings, `{"last_merge_method":"squash","supervised_default":true}`)
 
 	if rec := postProfile(t, s, profileBody{Profile: policyfile.ProfileReadOnly}); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
 	}
-	var method string
-	if !settings.FieldInto(t.Context(), s.configDir, settings.KeyLastMergeMethod, &method) || method != "squash" {
-		t.Errorf("last_merge_method = %q, want it carried over", method)
+	if got := s.settings.Effective(); got.LastMergeMethod != "squash" || !got.SupervisedDefault {
+		t.Errorf("merge method %q, supervised %v, want both carried over", got.LastMergeMethod, got.SupervisedDefault)
 	}
-	var profile string
-	settings.FieldInto(t.Context(), s.configDir, settings.KeySecurityProfile, &profile)
+	profile := s.settings.Now().SecurityProfile
 	if profile != policyfile.ProfileReadOnly {
 		t.Errorf("profile = %q, want %q", profile, policyfile.ProfileReadOnly)
 	}
@@ -625,15 +606,11 @@ func TestProfileView_CarriesTheLadderAndTheNewChatDefault(t *testing.T) {
 	}
 }
 
-// Both views report the engine's choice, the one a new chat's door is pinned to, not a fresh read of config.json:
-// while it cannot be read, the door keeps the last readable profile.
-func TestProfileViews_ReportTheEnginesChoiceOverAnUnreadableConfig(t *testing.T) {
+// Both views report the engine's choice, the one a new chat's door is pinned to.
+func TestProfileViews_ReportTheEnginesChoice(t *testing.T) {
 	s, _, _, _ := profileFixture(t, nil)
-	s.agent.(*fakeEngine).profileChoice = func(context.Context) (string, bool) {
+	s.agent.(*fakeEngine).profileChoice = func() (string, bool) {
 		return policyfile.ProfileTrusted, true
-	}
-	if err := os.WriteFile(filepath.Join(s.configDir, settings.Filename), []byte(`{"security_profile":`), 0o600); err != nil {
-		t.Fatalf("Setup: %v", err)
 	}
 	if view, _ := getPolicyView(t, s); view.Profile != policyfile.ProfileTrusted || !view.ProfileSaved {
 		t.Errorf("policy view: profile %q saved %v, want the engine's saved trusted", view.Profile, view.ProfileSaved)
@@ -778,8 +755,8 @@ func TestPolicyProfileAndRules_ProgramRefused(t *testing.T) {
 		rec := httptest.NewRecorder()
 		s.handlePolicyProfile(rec, httptest.NewRequest(http.MethodPost, "/api/permissions/profile", bytes.NewReader(b)))
 		assertOwnerOnly(t, rec)
-		if _, err := os.Stat(filepath.Join(s.configDir, settings.Filename)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("os.Stat(config.json) = %v, want no file written", err)
+		if got := s.settings.Now().SecurityProfile; got != "" {
+			t.Errorf("a program selected %q", got)
 		}
 		if reload.profileChanges != 0 {
 			t.Errorf("profile changes applied = %d, want 0", reload.profileChanges)

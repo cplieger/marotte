@@ -54,7 +54,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     since: "2026-10-16T00:00:00Z",
     state: "ready",
     busy: { turns: [], runs: [], jobs: [] },
-    restart: { pending: false, reasons: [], config_unreadable: false },
+    restart: { pending: false, reasons: [] },
     unavailable: false,
     untrusted: false,
     ...over,
@@ -65,7 +65,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
 const heldByWork = (): EngineStatus =>
   status({
     busy: { turns: [{ chat_id: "c-a", name: "A" }], runs: [], jobs: [] },
-    restart: { pending: true, reasons: ["workspace_trust"], config_unreadable: false },
+    restart: { pending: true, reasons: ["workspace_trust"] },
   });
 
 /** Answer the confirm's status read, then the read after the write, each once. */

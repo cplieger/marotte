@@ -115,7 +115,7 @@ func (in *inbound) kiroSearch(ctx context.Context, msg *marotte.RPCResponse) any
 			slog.Warn("search: ripgrep is not installed in /usr/bin; grep_search and file_search find nothing")
 		})
 	}
-	shown, roots := in.searchRoots(ctx, sessionIDOfParams(msg.Params))
+	shown, roots := in.searchRoots(sessionIDOfParams(msg.Params))
 	s := kirosearch.Searcher{Bin: bin, Shown: shown, Hides: in.lifetime.sensitive.Now().BlocksPath}
 	if msg.Method == methodKiroTextSearch {
 		var p kiroTextSearchParams
@@ -141,8 +141,8 @@ func (in *inbound) kiroSearch(ctx context.Context, msg *marotte.RPCResponse) any
 // KAS recorded for the session, which it resolves them by, and only those of them marotte grants now
 // are searched, as lifetime.confine admits. A session with no record gets the workspace and the
 // directories granted now.
-func (in *inbound) searchRoots(ctx context.Context, sessionID marotte.SessionID) (shown, searched []string) {
-	granted := append([]string{in.lifetime.workDir}, in.lifetime.grantedDirs(ctx)...)
+func (in *inbound) searchRoots(sessionID marotte.SessionID) (shown, searched []string) {
+	granted := append([]string{in.lifetime.workDir}, in.lifetime.grantedDirs()...)
 	home, err := workspace.KiroHomeDir()
 	if err != nil {
 		return granted, granted

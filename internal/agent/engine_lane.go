@@ -568,7 +568,7 @@ func (rt *Runtime) observe(ctx context.Context, fn func(ctx context.Context, s e
 func (rt *Runtime) observeFoldersAttached(
 	ctx context.Context, extra []string, attach func(engineSession) error, fn func(ctx context.Context, s engineSession) error,
 ) error {
-	s := rt.readSessionSettings(ctx)
+	s := rt.readSessionSettings()
 	dirs := slices.Clone(s.AdditionalDirectories)
 	work := filepath.Clean(rt.lifecycle.workDir)
 	for _, d := range extra {

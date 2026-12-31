@@ -1,12 +1,9 @@
 package agent
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -16,22 +13,13 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-func writeProfileSetting(t *testing.T, dir, value string) {
+func writeProfileSetting(t *testing.T, set *settings.Store, value string) {
 	t.Helper()
-	body := map[string]any{}
-	if value != "" {
-		body[settings.KeySecurityProfile] = value
-	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600); err != nil {
-		t.Fatalf("write config.json: %v", err)
-	}
+	writeSetting(t, set, settings.KeySecurityProfile, value)
 }
 
 // TestSecurityPresets_ResolvesEachProfile pins each profile's preset set; Custom resolves to none, withholding the wire key.
@@ -39,9 +27,9 @@ func TestSecurityPresets_ResolvesEachProfile(t *testing.T) {
 	t.Parallel()
 	for _, p := range policyfile.Profiles() {
 		t.Run(p.ID, func(t *testing.T) {
-			dir := t.TempDir()
-			writeProfileSetting(t, dir, p.ID)
-			got := securityPresets(securityProfileID(docAt(t, dir)))
+			set := testsupport.Settings(t, `{}`)
+			writeProfileSetting(t, set, p.ID)
+			got := securityPresets(set.Now().SecurityProfile)
 			if !slices.Equal(got, p.Presets) {
 				t.Errorf("securityPresets(%q) = %v, want %v", p.ID, got, p.Presets)
 			}
@@ -58,9 +46,9 @@ func TestSecurityPresets_FallsBackLoudlyNotSilently(t *testing.T) {
 	}
 	for _, value := range []string{"", "nonexistent", "Guarded", "yolo"} {
 		t.Run("value="+value, func(t *testing.T) {
-			dir := t.TempDir()
-			writeProfileSetting(t, dir, value)
-			got := securityPresets(securityProfileID(docAt(t, dir)))
+			set := testsupport.Settings(t, `{}`)
+			writeProfileSetting(t, set, value)
+			got := securityPresets(set.Now().SecurityProfile)
 			if len(got) == 0 {
 				t.Fatalf("securityPresets(%q) returned nothing; that is the Custom wire and would drop the fs_read floor", value)
 			}
@@ -71,29 +59,19 @@ func TestSecurityPresets_FallsBackLoudlyNotSilently(t *testing.T) {
 	}
 }
 
-// TestSecurityPresets_AbsentConfigResolvesToDefault covers a first boot, a different reader path.
-func TestSecurityPresets_AbsentConfigResolvesToDefault(t *testing.T) {
-	t.Parallel()
-	fallback, _ := policyfile.ProfileFor(policyfile.DefaultProfile)
-	got := securityPresets(securityProfileID(settings.Document{}))
-	if !slices.Equal(got, fallback.Presets) {
-		t.Errorf("securityPresets with no config.json = %v, want %v", got, fallback.Presets)
-	}
-}
-
 // TestSecurityPresets_CallerCannotMutateTheProfile pins that the returned slice must not alias the profile.
 func TestSecurityPresets_CallerCannotMutateTheProfile(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeProfileSetting(t, dir, policyfile.ProfileTrusted)
-	first := securityPresets(securityProfileID(docAt(t, dir)))
+	set := testsupport.Settings(t, `{}`)
+	writeProfileSetting(t, set, policyfile.ProfileTrusted)
+	first := securityPresets(set.Now().SecurityProfile)
 	if len(first) == 0 {
 		t.Fatal("trusted resolved to nothing")
 	}
 	for i := range first {
 		first[i] = "tampered"
 	}
-	second := securityPresets(securityProfileID(docAt(t, dir)))
+	second := securityPresets(set.Now().SecurityProfile)
 	if slices.Contains(second, "tampered") {
 		t.Error("securityPresets hands out the package's own slice; one caller's write reaches every later session")
 	}
@@ -110,8 +88,8 @@ func profilePresets(t *testing.T, id string) []string {
 
 func TestChatDoor_SendsTheChatsOwnProfileOverTheSettingsOne(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
+	h, set := reopenFixture(t)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 	if _, err := h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.SecurityProfile = policyfile.ProfileReadOnly
 		return true
@@ -133,8 +111,8 @@ func TestChatDoor_SendsTheChatsOwnProfileOverTheSettingsOne(t *testing.T) {
 // change is the default for new chats only.
 func TestChatDoor_PinsAChatWithNoProfileToTheSettingsProfile(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileTrusted)
+	h, set := reopenFixture(t)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileTrusted)
 	h.ReconcileSessionSettings(t.Context())
 
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
@@ -144,7 +122,7 @@ func TestChatDoor_PinsAChatWithNoProfileToTheSettingsProfile(t *testing.T) {
 	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
 		t.Errorf("the header's security_profile after the first door = %q, want %q", rec.SecurityProfile, policyfile.ProfileTrusted)
 	}
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 	h.SecurityProfileChanged(t.Context())
 	h.markSessionsForReload("test")
 
@@ -157,35 +135,6 @@ func TestChatDoor_PinsAChatWithNoProfileToTheSettingsProfile(t *testing.T) {
 	}
 	if got, want := fakeOf(second).lastSessionOpts().Presets, profilePresets(t, policyfile.ProfileTrusted); !slices.Equal(got, want) {
 		t.Errorf("the reloaded door sent %v, want the pinned trusted profile's %v", got, want)
-	}
-}
-
-// While config.json has never read no engine starts (errTrustUnknown), so no chat door opens on the default profile;
-// once it reads, the door pins the profile it read.
-func TestChatDoor_WaitsWhileConfigHasNeverRead(t *testing.T) {
-	t.Parallel()
-	configDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(configDir, "config.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatalf("Setup: %v", err)
-	}
-	h := reopenFixtureIn(t, configDir, nil)
-	early, cancel := context.WithTimeout(t.Context(), quietWindow)
-	defer cancel()
-	if _, err := h.coord.openReleased(early, "c1", ""); err == nil {
-		t.Fatal("a chat door opened while config.json has never read")
-	}
-
-	rewriteConfigByHand(t, configDir, `{"security_profile":"`+policyfile.ProfileGuarded+`"}`)
-	h.ReconcileSessionSettings(t.Context())
-	sb, err := h.coord.openReleased(t.Context(), "c1", "")
-	if err != nil {
-		t.Fatalf("OpenBridge after config.json reads: %v", err)
-	}
-	if got, want := fakeOf(sb).lastSessionOpts().Presets, profilePresets(t, policyfile.ProfileGuarded); !slices.Equal(got, want) {
-		t.Errorf("the door sent %v, want the read guarded profile's %v", got, want)
-	}
-	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileGuarded {
-		t.Errorf("the header's security_profile = %q, want %q, the profile its session opened on", rec.SecurityProfile, policyfile.ProfileGuarded)
 	}
 }
 

@@ -18,11 +18,19 @@ CREATE TABLE push_key (
   one     integer primary key check (one = 1),
   private text
 ) strict;
+CREATE TABLE remembered (
+  name  text primary key,
+  value text not null
+) strict, without rowid;
 CREATE TABLE retention_clock (
   one        integer primary key check (one = 1),
   last_look  integer not null,
   wait_until integer not null
 ) strict;
+CREATE TABLE settings_changes(id integer primary key autoincrement, at int not null, who text not null, section text not null, fields text not null) strict;
+CREATE TABLE settings_secrets(section text not null, name text not null, binding int not null, text text, at int not null, primary key(section, name)) strict, without rowid;
+CREATE TABLE settings_sections(name text primary key, body text not null, tag text not null, was text not null, mark text not null, who text not null, at int not null, offered text) strict, without rowid;
+CREATE TABLE settings_unsaved(one int not null primary key check(one = 1), tag text not null) strict;
 CREATE TABLE spec_approvals (
   dir   text not null,
   phase text not null,

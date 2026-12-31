@@ -18,8 +18,7 @@ import (
 // MANUAL allowlist, not transitive analysis: the walk follows no call graph, so a helper
 // that logs and is registered nowhere here stays invisible and its ordering unpinned.
 var syncLoggingCallees = map[string]struct{}{
-	// Only callees whose position above Install is not forced: validateConfig logs too, but Install
-	// reads config.json, so it must run first.
+	// validateConfig logs too, and what it refuses ends the start before Install.
 	"startKiroCLI":          {},
 	"claimFolders":          {},
 	"sweepOwnSessionLeases": {},

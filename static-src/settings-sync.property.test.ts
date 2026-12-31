@@ -57,7 +57,7 @@ interface Resolved {
 
 interface World {
   server: EffectiveSettings;
-  /** Whether /a is refused at a read, a verdict config.json does not hold. */
+  /** Whether /a is refused at a read, a verdict no save holds. */
   refusedA: boolean;
   /** How many payloads the server has resolved. */
   resolved: number;

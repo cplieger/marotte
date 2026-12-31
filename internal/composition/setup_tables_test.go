@@ -16,6 +16,10 @@ func TestSetupParts(t *testing.T) {
 	db := storetest.DB(t, setupParts...)
 	err := db.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `
+insert into settings_sections values ('chats', '{"chat_retention_days": 30}', 'tag', '', '', 'page', 1, null);
+insert into settings_changes values (1, 1, 'page', 'chats', '["chat_retention_days"]');
+insert into settings_secrets values ('chats', 'none', 1, 'sealed', 1);
+insert into remembered values ('theme', '"dark"');
 insert into forge_connections values ('github:a', '{}', 'sealed', 1, 'sealed');
 insert into spec_approvals values ('specs/a', 'design', 'h', 1, 'ada');
 insert into retention_clock values (1, 1, 1);

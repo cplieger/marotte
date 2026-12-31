@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // agentRootsFixture is a canonical workspace, config directory and additional directory, with
-// the additional directory granted in config.json.
+// the additional directory granted in set.
 type agentRootsFixture struct {
+	set                 *settings.Store
 	work, config, extra string
 }
 
@@ -25,6 +26,7 @@ func newAgentRootsFixture(t *testing.T) agentRootsFixture {
 		t.Fatal(err)
 	}
 	f := agentRootsFixture{
+		set:    testsupport.Settings(t, `{}`),
 		work:   filepath.Join(base, "workspace"),
 		config: filepath.Join(base, "config"),
 		extra:  filepath.Join(base, "data"),
@@ -34,7 +36,7 @@ func newAgentRootsFixture(t *testing.T) agentRootsFixture {
 			t.Fatal(err)
 		}
 	}
-	writeSetting(t, f.config, settings.KeyAdditionalDirectories, []string{f.extra})
+	writeSetting(t, f.set, settings.KeyAdditionalDirectories, []string{f.extra})
 	return f
 }
 
@@ -48,7 +50,7 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 			f := newAgentRootsFixture(t)
 			cs := newTestChatStore(t)
 			h := newRuntimeOn(context.Background(), f.work,
-				fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config))
+				fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config), WithSettings(f.set))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
@@ -76,7 +78,7 @@ func TestSessionDoors_CarryTheGrantedAdditionalDirectories(t *testing.T) {
 		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 		src.observer = func() engineSession { return observer }
 		cs := newTestChatStore(t)
-		h := newRuntimeOn(context.Background(), f.work, src, cs, WithConfigDir(f.config))
+		h := newRuntimeOn(context.Background(), f.work, src, cs, WithConfigDir(f.config), WithSettings(f.set))
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })
 		if err := h.observe(t.Context(), func(context.Context, engineSession) error { return nil }); err != nil {
@@ -130,80 +132,20 @@ func TestRemovingTheSetting_RevokesAccessForNewSessions_AtTheDoor(t *testing.T) 
 	f := newAgentRootsFixture(t)
 	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), f.work,
-		fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config))
+		fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(f.config), WithSettings(f.set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 
-	granted, ok := h.sessionFingerprint(t.Context())
+	granted, ok := h.sessionFingerprint()
 	if !ok {
 		t.Fatal("no fingerprint with the directory granted")
 	}
-	writeSetting(t, f.config, settings.KeyAdditionalDirectories, []string{})
-	revoked, ok := h.sessionFingerprint(t.Context())
+	writeSetting(t, f.set, settings.KeyAdditionalDirectories, []string{})
+	revoked, ok := h.sessionFingerprint()
 	if !ok || revoked == granted {
 		t.Error("removing the directory left the session fingerprint unchanged, so a resident chat never reloads without it")
 	}
-	if opts := h.chatSessionOpts(t.Context(), &marotte.Chat{}, &sessionAsk{}, nil); len(opts.AdditionalDirectories) != 0 {
+	if opts := h.chatSessionOpts(&marotte.Chat{}, &sessionAsk{}, nil); len(opts.AdditionalDirectories) != 0 {
 		t.Errorf("a door after the removal carried %v, want none", opts.AdditionalDirectories)
 	}
-}
-
-// Every door opened while config.json cannot be read carries the last readable profile and directories.
-func TestUnreadableConfig_EverySessionDoorOpensOnTheLastReadableSettings(t *testing.T) {
-	t.Parallel()
-	want, _ := policyfile.ProfileFor(policyfile.ProfileUnrestricted)
-	// boot builds the runtime over a granted directory and the unrestricted profile, then breaks config.json.
-	boot := func(t *testing.T, src *fakeEngineSource) (*Runtime, agentRootsFixture) {
-		t.Helper()
-		f := newAgentRootsFixture(t)
-		writeSetting(t, f.config, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
-		cs := newTestChatStore(t)
-		h := newRuntimeOn(context.Background(), f.work, src, cs, WithConfigDir(f.config))
-		cs.wire(h)
-		t.Cleanup(func() { shutdownHub(t, h) })
-		awaitBoot(h)
-		_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
-		rewriteConfigByHand(t, f.config, `{"security_profile":`)
-		return h, f
-	}
-	checkDoor := func(t *testing.T, so *marotte.SessionOpts, f agentRootsFixture, door string) {
-		t.Helper()
-		if so == nil {
-			t.Fatalf("no %s door was opened", door)
-		}
-		if !slices.Equal(so.Presets, want.Presets) {
-			t.Errorf("the %s door carried presets %v, want the last readable profile's %v", door, so.Presets, want.Presets)
-		}
-		if !slices.Equal(so.AdditionalDirectories, []string{f.extra}) {
-			t.Errorf("the %s door carried directories %v, want [%s]", door, so.AdditionalDirectories, f.extra)
-		}
-	}
-	shared := func() (*fakeEngineSource, *fakeBridge) {
-		br := newFakeBridge()
-		return fakeEngineOf(func() engineSession { return br }, br), br
-	}
-
-	for _, tc := range []struct{ name, session string }{{"a_new_chat", ""}, {"a_resumed_chat", "sess_resume_probe"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			src, _ := shared()
-			h, f := boot(t, src)
-			_, _ = h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.ACPSessionID = tc.session; return true })
-			sb, err := h.coord.openReleased(t.Context(), "c1", "")
-			if err != nil {
-				t.Fatalf("OpenBridge: %v", err)
-			}
-			checkDoor(t, fakeOf(sb).lastSessionOpts(), f, "chat")
-		})
-	}
-
-	t.Run("an_observer_pass", func(t *testing.T) {
-		src, _ := shared()
-		observer := newFakeBridge()
-		src.observer = func() engineSession { return observer }
-		h, f := boot(t, src)
-		if err := h.observe(t.Context(), func(context.Context, engineSession) error { return nil }); err != nil {
-			t.Fatalf("observer pass: %v", err)
-		}
-		checkDoor(t, observer.lastSessionOpts(), f, "observer")
-	})
 }

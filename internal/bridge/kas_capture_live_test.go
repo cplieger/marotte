@@ -1029,8 +1029,8 @@ func infoKind(kind string) func(*frameView) bool {
 
 func runContentCollection(ctx context.Context, c *capture) error {
 	var collect atomic.Bool
-	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) (marotte.ContentCollection, bool) {
-		return marotte.ContentCollection{Enabled: collect.Load(), OptIn: collect.Load()}, true
+	e, err := c.startEngineWith(ctx, &marotte.EngineOpts{ContentCollection: func(context.Context) marotte.ContentCollection {
+		return marotte.ContentCollection{Enabled: collect.Load(), OptIn: collect.Load()}
 	}})
 	if err != nil {
 		return err

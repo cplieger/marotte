@@ -11,6 +11,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const (
@@ -236,9 +237,9 @@ func TestLocalChild_TabsFullStillRecordsTheChat(t *testing.T) {
 // resident session and its KAS session.
 func TestLocalChild_CreatorCloseLeavesTheChild(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeSetting(t, dir, settings.KeyChatRetentionDays, 0)
-	h, cs, br, creatorTab := localChildHub(t, WithConfigDir(dir))
+	set := testsupport.Settings(t, `{}`)
+	writeSetting(t, set, settings.KeyChatRetentionDays, 0)
+	h, cs, br, creatorTab := localChildHub(t, WithSettings(set))
 	createdLocalChild(t, h, localChild)
 	joinInflight(h)
 	child, _ := childChat(t, h, cs, localChild)

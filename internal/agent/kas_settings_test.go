@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -201,62 +202,25 @@ func (f *engineProcessFake) received(t *testing.T) (env []string, initialize ini
 	return nil, initialize
 }
 
-func writeCompactionSetting(t *testing.T, dir string, enabled bool, pct int) {
+func writeCompactionSetting(t *testing.T, set *settings.Store, enabled bool, pct int) {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		settings.KeyAutoCompactionEnabled: enabled,
-		settings.KeyAutoCompactPct:        pct,
-	})
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), raw, 0o600); err != nil {
-		t.Fatalf("write config.json: %v", err)
-	}
-}
-
-func TestAutoCompactionPolicy_ReadsTheSettingAndFailsToTheDefault(t *testing.T) {
-	t.Parallel()
-	policy := func(dir string) (bool, int) {
-		t.Helper()
-		doc, _, err := settings.Read(t.Context(), dir)
-		if err != nil {
-			t.Fatalf("settings.Read(%s) = %v", dir, err)
-		}
-		return autoCompactionPolicy(doc)
-	}
-	if enabled, pct := policy(t.TempDir()); !enabled || pct != 80 {
-		t.Errorf("autoCompactionPolicy with no config.json = (%v, %d), want (true, 80)", enabled, pct)
-	}
-	dir := t.TempDir()
-	writeCompactionSetting(t, dir, false, 60)
-	if enabled, pct := policy(dir); enabled || pct != 60 {
-		t.Errorf("autoCompactionPolicy(stored false, 60) = (%v, %d), want (false, 60)", enabled, pct)
-	}
-	for _, tc := range []struct{ stored, want int }{{80, 80}, {85, 80}, {90, 80}, {83, 80}, {95, 80}, {45, 80}} {
-		dir := t.TempDir()
-		writeCompactionSetting(t, dir, true, tc.stored)
-		if _, pct := policy(dir); pct != tc.want {
-			t.Errorf("autoCompactionPolicy(stored %d) pct = %d, want %d", tc.stored, pct, tc.want)
-		}
-	}
+	testsupport.Set(t, set, fmt.Sprintf(`{"auto_compaction_enabled": %v, "auto_compact_pct": %d}`, enabled, pct))
 }
 
 // Both compaction settings ride the chat door, so moving either changes the door's fingerprint and an open chat
 // reloads onto the new value at its next message.
 func TestCompactionSettings_ChangeTheChatDoorFingerprint(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	set := testsupport.Settings(t, `{}`)
 	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithConfigDir(dir))
+		WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	fingerprint := func(enabled bool, pct int) string {
 		t.Helper()
-		writeCompactionSetting(t, dir, enabled, pct)
-		settleConfig(t, dir)
-		fp, ok := h.sessionFingerprint(t.Context())
+		writeCompactionSetting(t, set, enabled, pct)
+		fp, ok := h.sessionFingerprint()
 		if !ok {
 			t.Fatal("no session fingerprint")
 		}
@@ -273,8 +237,7 @@ func TestCompactionSettings_ChangeTheChatDoorFingerprint(t *testing.T) {
 }
 
 // TestChatDoor_HandsCompactionToKiroCLI pins that a chat door leaves compaction to kiro-cli: on at the Compact at
-// threshold while Compact automatically is on (an invalid stored value reads as KAS's default, 80), off when it is
-// off, and that an observer pass keeps KAS's defaults.
+// threshold while Compact automatically is on, off when it is off, and that an observer pass keeps KAS's defaults.
 func TestChatDoor_HandsCompactionToKiroCLI(t *testing.T) {
 	for _, tc := range []struct {
 		enabled  bool
@@ -284,12 +247,11 @@ func TestChatDoor_HandsCompactionToKiroCLI(t *testing.T) {
 	}{
 		{enabled: true, pct: 60, sent: 60},
 		{enabled: true, pct: 80, sent: 80},
-		{enabled: true, pct: 90, sent: 80},
 		{enabled: false, pct: 60, disabled: true, sent: 60},
 	} {
 		t.Run(fmt.Sprintf("auto_compaction_enabled=%v pct=%d", tc.enabled, tc.pct), func(t *testing.T) {
-			dir := t.TempDir()
-			writeCompactionSetting(t, dir, tc.enabled, tc.pct)
+			set := testsupport.Settings(t, `{}`)
+			writeCompactionSetting(t, set, tc.enabled, tc.pct)
 			var mu sync.Mutex
 			var doors []*recordingStartBridge
 			record := func() engineSession {
@@ -302,7 +264,7 @@ func TestChatDoor_HandsCompactionToKiroCLI(t *testing.T) {
 			src := fakeEngineOf(record, nil)
 			src.observer = record
 			cs := newTestChatStore(t)
-			h := newRuntimeOn(t.Context(), t.TempDir(), src, cs, WithConfigDir(dir))
+			h := newRuntimeOn(t.Context(), t.TempDir(), src, cs, WithSettings(set))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true }); err != nil {

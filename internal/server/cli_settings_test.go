@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // settingsCLI answers the settings list, so a test can count the spawns a read took and see
@@ -57,7 +59,7 @@ const settingsListFixture = `{"app.disableAutoupdates":true,` +
 
 func getKiroSettings(t *testing.T, runner cliRunner, query string) (int, map[string]string) {
 	t.Helper()
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 	req := httptest.NewRequest(http.MethodGet, "/api/kiro-settings"+query, nil)
 	rec := httptest.NewRecorder()
 	s.handleKiroSettings(rec, req)

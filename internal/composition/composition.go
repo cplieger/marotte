@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -73,8 +72,6 @@ type App struct {
 	stopKiroSeed func()
 	// stopKiroSettingsWatch stops the kiro-cli cli.json watch and waits for a report in flight.
 	stopKiroSettingsWatch func()
-	// stopConfigWatch stops the config.json watch and waits for a pass or effect in flight.
-	stopConfigWatch func()
 	// stopToolsWatch stops the tools.json watch between ticks.
 	stopToolsWatch func()
 	// stopPRPoller stops the PR-status poller and waits for its goroutine.
@@ -140,7 +137,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	built := false
 	defer cancelUnless(&built, stopApp)
 
-	logctl.Install(ctx, cfg.ConfigDir)
+	logctl.Install()
 
 	// The three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
 	// session trees a sweep may delete and does not follow the config dir. After Install, or it
@@ -163,9 +160,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// than a missing server. Below Install because its early returns log synchronously.
 	kiro := startKiroCLI(ctx, cfg)
 
-	steer := newSteering(cfg, kiro.cliPath)
-	regenerateSteering(ctx, steer.Generate)
-
 	stopSlowStart := saySlowStart(cfg.ListenAddr, slowStart)
 	defer cancelUnless(&built, stopSlowStart)
 	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, setupParts...)
@@ -174,6 +168,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
+	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
+	set := settings.Open(ctx, db.Setup(), agentDirs)
+	logctl.SetDebug(set.Now().DebugLogs)
+	steer := newSteering(cfg, kiro.cliPath, func() []string {
+		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
+		return granted
+	})
+	regenerateSteering(ctx, steer.Generate)
 	versions := &subject.Versions{}
 	chatStore, err := chat.NewStore(db, chatsDir(cfg.ConfigDir), chat.WithVersions(versions))
 	if err != nil {
@@ -187,9 +189,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	apiKey := apiKeyReachesEngine(cfg)
 
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
-		mcp.WithWaitForReady(func(ctx context.Context) (bool, bool) {
-			return settings.MCPWaitForReady(ctx, cfg.ConfigDir)
-		}),
+		mcp.WithWaitForReady(func(context.Context) (bool, bool) { return set.Now().MCPWaitForReady, set.Known() }),
 		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
 	if err != nil {
 		return nil, err
@@ -204,7 +204,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	leaseStore := openRunLeaseStore(ctx, db)
 
 	presence := push.NewPresence()
-	pushSvc := push.New(appCtx, cfg.ConfigDir, db.Setup(), db.Keys(), cfg.VapidSub, push.WithPresence(presence))
+	pushSvc := push.New(appCtx, set, db.Setup(), db.Keys(), cfg.VapidSub, push.WithPresence(presence))
 
 	removes := removesIn(appCtx, roots, cfg.ConfigDir, workspace.KiroHome())
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
@@ -212,7 +212,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
-	tabStore := openTabStore(ctx, db, cfg.ConfigDir)
+	tabStore := openTabStore(ctx, db, set.Now().HistoryWindow())
 	approvalStore := specapproval.NewStore(db.Setup())
 	lockedSettings := new(lateLockSink)
 	static, err := fs.Sub(staticFS, "static")
@@ -231,7 +231,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
-		agent.WithConfigDir(cfg.ConfigDir), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
+		agent.WithConfigDir(cfg.ConfigDir), agent.WithSettings(set), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
 		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
@@ -318,8 +318,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore,
-		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, func(context.Context) bool { return set.Now().NightlyBackup }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -334,17 +333,16 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(cfg.BridgeEnvAllow))
 	ensureUploadDir()
-	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
-	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	userHome, _ := os.UserHomeDir()
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
-	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
-		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.Granted(ctx))
+	// The agent's file tools never reach tools.json: no workspace or additional directory may cover the config directory.
+	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots,
+		filebrowse.WithOwner(tools.manifest, tools),
+		filebrowse.WithLiveRoots(func(context.Context) []filebrowse.Root {
+			return additionalDirRoots(agentDirs.Assess(set.Now().AdditionalDirectories))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
-	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots, fileOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -372,10 +370,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
-	purgeScheduler := wireRetention(appCtx, cfg, chatStore, h, &stores)
+	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
-		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && pruneStepLogs(c, cfg.ConfigDir) })
+		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && set.Known() && set.Now().PruneStepLogs })
 	})
 
 	previewSigner, err := preview.NewSigner()
@@ -421,6 +419,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithAuthUnavailable(h.SignInRefused),
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
+		server.WithSettings(set),
 		server.WithSensitive(sensitive),
 		server.WithKASNode(func() string {
 			return cfg.KASLookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node
@@ -440,7 +439,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// not be kept for the first read.
 	stopKiroSettingsWatch := startKiroSettingsWatch(srv.WatchKiroSettings)
 	stopKiroSeed := startKiroSettingsSeed(appCtx, kiro.installed, srv.SeedKiroSettings)
-	stopConfigWatch := startConfigWatch(appCtx, configWatch)
 	stopToolsWatch := startToolsWatch(appCtx, tools)
 
 	// Backgrounded: the walk covers every folder below configDir, the home and the installed tools
@@ -459,7 +457,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopLeaseSweep:        stopLeaseSweep,
 		stopKiroSeed:          stopKiroSeed,
 		stopKiroSettingsWatch: stopKiroSettingsWatch,
-		stopConfigWatch:       stopConfigWatch,
 		stopToolsWatch:        stopToolsWatch,
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
@@ -516,10 +513,8 @@ func (a *App) Run() error {
 // position is load-bearing. Every member is treated as optional: a panic on a service never
 // started would abort the teardown of the rest.
 func (a *App) Shutdown() {
-	// First: the config watch's stop waits for an effect in flight, which pushes to the runtime;
-	// the tools watch's tick reaches the engine Close ends.
-	callIfSet(a.stopConfigWatch)
 	callIfSet(a.stopSlowStart) // still up when Run was never reached
+	// Early: its tick reaches the engine Close ends.
 	callIfSet(a.stopToolsWatch)
 	callIfSet(a.stopPRPoller)
 	callIfSet(a.stopForgeKeeper)
@@ -617,71 +612,24 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 	}
 }
 
-// chatRetention resolves the purge window on every pass: 0 = off, -1 = forever, N > 0 = purge after
-// N days. A config.json that cannot be read answers 0 rather than the default, which a malformed
-// file could otherwise use to override a stored -1, and so does a value settings.ReadRetentionDays
-// refuses (runRetention warns about it); an absent key, or a file the config watch settled as
-// absent, keeps the default.
-func chatRetention(ctx context.Context, configDir string) time.Duration {
-	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
-	if err != nil {
-		if !isCtxErr(err) {
-			slog.Error("chat retention: config.json cannot be read; purged nothing this pass rather than applying the default window",
-				"key", settings.KeyChatRetentionDays,
-				"default_days", settings.DefaultChatRetentionDays, "error", err)
-		}
-		return 0
-	}
-	if refused != "" || days <= 0 {
+// chatRetention is the purge window: 0 deletes nothing, more deletes what is older. Days kept 0 deletes at the close, and
+// -1 never.
+func chatRetention(st *settings.Store) time.Duration {
+	days, ok := st.DaysKept()
+	if !ok || days <= 0 {
 		return 0
 	}
 	return time.Duration(days) * 24 * time.Hour
 }
 
-// runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
-// N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
-// default, as chatRetention does. A value settings.ReadRetentionDays refuses removes nothing by age.
-func runRetention(ctx context.Context, configDir string) agent.RunRetention {
-	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
-	if err != nil {
-		return agent.RunRetention{}
-	}
-	warnRefusedDays(refused)
-	if refused != "" || days < 0 {
+// runRetention says how the run purge and the run-log sweep treat finished runs: every one, whatever its chat, ages out
+// Days kept after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits), none under Keep forever.
+func runRetention(st *settings.Store) agent.RunRetention {
+	days, ok := st.DaysKept()
+	if !ok || days < 0 {
 		return agent.RunRetention{}
 	}
 	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true}
-}
-
-// refusedDaysWarned is the refused Days kept text last warned about, so a pass every few minutes
-// warns once per stored value; nil while the stored value is valid.
-var refusedDaysWarned atomic.Pointer[string]
-
-func warnRefusedDays(refused string) {
-	if refused == "" {
-		refusedDaysWarned.Store(nil)
-		return
-	}
-	if last := refusedDaysWarned.Swap(&refused); last == nil || *last != refused {
-		// The key, never the value: settings logs no stored value.
-		slog.Warn("run retention: Days kept in config.json is not a valid number of days; removing nothing by age",
-			"key", settings.KeyChatRetentionDays)
-	}
-}
-
-// pruneStepLogs reads the step-log prune's switch on every evaluation: an absent key is on
-// (settings.DefaultPruneStepLogs), and a config.json that cannot be read, or a value that is not a boolean, prunes
-// nothing. Days kept does not gate it.
-func pruneStepLogs(ctx context.Context, configDir string) bool {
-	on, ok, err := settings.FieldStrict[bool](ctx, configDir, settings.KeyPruneStepLogs)
-	if err != nil {
-		return false
-	}
-	if !ok {
-		return settings.DefaultPruneStepLogs
-	}
-	return on
 }
 
 // cleanupStaleTemps is a var so a test can hold the cleanup open.
@@ -924,10 +872,11 @@ func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader
 	return toolsEngine, nil
 }
 
-func newSteering(cfg *Config, kiroCLI func() string) *steering.Generator {
+func newSteering(cfg *Config, kiroCLI func() string, additionalDirs func() []string) *steering.Generator {
 	toolsDir, _ := cfg.Tools.use()
 	return steering.New(steering.Config{
 		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr, KiroCLI: kiroCLI,
+		AdditionalDirs: additionalDirs,
 	})
 }
 
@@ -1067,10 +1016,10 @@ func ensureUploadDir() {
 	}
 }
 
-// openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS returning a store: no
-// store would take the four tab commands down.
-func openTabStore(ctx context.Context, db *store.DB, dir string) *tabs.Store {
-	st, err := tabs.NewStore(ctx, db, settings.HistoryWindow(ctx, dir))
+// openTabStore opens the open-tab set under the History window, ALWAYS returning a store: no store would take the four tab
+// commands down.
+func openTabStore(ctx context.Context, db *store.DB, window time.Duration) *tabs.Store {
+	st, err := tabs.NewStore(ctx, db, window)
 	if err != nil {
 		slog.Error("the open tabs could not be read; none is shown and none can be opened until marotte starts again", "error", err)
 	}

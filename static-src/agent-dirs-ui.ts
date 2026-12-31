@@ -154,7 +154,7 @@ export function applyAgentDirs(s: EffectiveSettings): void {
   setLinkableDirectories(
     s.additional_directories.filter((d) => !Object.hasOwn(s.additional_directories_refused, d)),
   );
-  // The write path refuses a repeat, but `Assess` tolerates one in a hand-edited config.json.
+  // The write path refuses a repeat, but `Assess` tolerates one that is stored.
   dirs = [...new Set(s.additional_directories)];
   refused = s.additional_directories_refused;
   renderChips();

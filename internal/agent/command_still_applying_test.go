@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -94,7 +93,7 @@ func TestSessionChanges_AStalledEngineAnswersStillApplyingAndTheChangeLands(t *t
 // tangent beside an orphaned one.
 func TestForkChat_AStalledEngineAnswersStillApplyingAndTheTangentBindsTheFork(t *testing.T) {
 	t.Parallel()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore: %v", err)
 	}

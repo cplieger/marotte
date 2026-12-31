@@ -21,7 +21,7 @@ func newRoutedService(t *testing.T) (*Service, *http.ServeMux) {
 	t.Helper()
 	// Not t.Context(): the service context must outlive the t.Cleanup(s.Close)
 	// teardown, and t.Context() is already cancelled when cleanup funcs run.
-	s := newService(context.Background(), t, t.TempDir())
+	s := newService(context.Background(), t)
 	t.Cleanup(s.Close)
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
@@ -47,7 +47,7 @@ func TestHandleVAPIDKey_ReturnsPublicKey(t *testing.T) {
 // Push is off for this boot: nothing could be read.
 func TestRoutes_AnswerUnavailableWhilePushIsOff(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	s := New(t.Context(), t.TempDir(), &brokenDisk{file: db.Setup(), read: errDisk}, db.Keys(), testSubject)
+	s := New(t.Context(), on(t), &brokenDisk{file: db.Setup(), read: errDisk}, db.Keys(), testSubject)
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
 	for _, req := range []*http.Request{

@@ -37,7 +37,6 @@ import { initKnowledgeTuningControls, paintKnowledgeTuning } from "./knowledge-t
 import { saveControl } from "./save-control.js";
 import { apiGet } from "./api-client.js";
 import { loadVersions, getVersions } from "./versions.js";
-import { openConfigFile } from "./editor-openers.js";
 import { $, maybeEl } from "./dom.js";
 import { effect, el, signal, touch } from "@cplieger/reactive";
 import { adoptAPIKeySignIn, apiKeySignsIn, signInHealth } from "./signin-health.js";
@@ -92,7 +91,7 @@ function dispatchKiroSetting(key: string, value: string, input: HTMLInputElement
 
 export { loadSettings } from "./persist.js";
 
-// The VALUE lives in config.json. The cache lives in this browser's localStorage, owned byte-wise
+// The VALUE lives on the server. The cache lives in this browser's localStorage, owned byte-wise
 // by device-view.ts, and the POLICY is here — beside the value it mirrors, which is the only place
 // both halves are visible at once.
 
@@ -259,9 +258,6 @@ export function initGeneralPanelControls(): void {
   initInterruptModeControl();
   initHistoryWindowControl();
   initDefaultModelControl();
-  maybeEl("settings-open-config")?.addEventListener("click", () => {
-    void openConfigFile("config.json");
-  });
 }
 
 function paintInterruptMode(s: EffectiveSettings): void {

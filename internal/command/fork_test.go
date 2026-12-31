@@ -966,7 +966,7 @@ func TestCmdForkChat_TheRecordSurvivesAClose(t *testing.T) {
 
 func testWorkspace(t *testing.T) Workspace {
 	t.Helper()
-	return Workspace{Dir: t.TempDir(), ConfigDir: t.TempDir()}
+	return Workspace{Dir: t.TempDir(), Settings: testsupport.Settings(t, `{}`)}
 }
 
 // A title at the user-name cap is legal, and KAS and the record receive the same

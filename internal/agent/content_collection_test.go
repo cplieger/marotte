@@ -7,16 +7,17 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func newContentCollectionHub(t *testing.T, br *fakeBridge, opts ...Option) (*Runtime, *testChatStore) {
 	t.Helper()
-	dir := writeSettings(t, `{"content_collection_enabled":true}`)
+	set := testsupport.Settings(t, `{"content_collection_enabled":true}`)
 	cs := newTestChatStore(t)
 	// Cold: these tests set the account's profile themselves, which a door's own profile would overwrite.
 	src := fakeEngineOf(func() engineSession { return br }, br)
 	src.noGovernance = true
-	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, append([]Option{WithConfigDir(dir)}, opts...)...)
+	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, append([]Option{WithSettings(set)}, opts...)...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	return h, cs
@@ -28,20 +29,17 @@ func contentCollectionWrites(b *fakeBridge) []marotte.ContentCollection {
 	return slices.Clone(b.contentCollectionWrites)
 }
 
-// A lock change reaches the engine whatever config.json holds: the lock is the answer, and every session shares the
+// A lock change reaches the engine whatever is chosen: the lock is the answer, and every session shares the
 // one process KAS holds the value in, so the running engine is notified once, or a restart's initialize carries it. An
 // organization that allows collection still moves the value, since its lock withdraws the opt-in the switch gave.
-func TestGovernanceLockChange_ReachesTheEngineReadableOrNot(t *testing.T) {
+func TestGovernanceLockChange_ReachesTheEngine(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name      string
-		document  string
 		orgAllows bool
 	}{
-		{name: "readable_document"},
-		{name: "unreadable_document", document: "{not json"},
-		{name: "readable_document_organization_allows", orgAllows: true},
-		{name: "unreadable_document_organization_allows", document: "{not json", orgAllows: true},
+		{name: "the organization forbids it"},
+		{name: "the organization allows it", orgAllows: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lane := newFakeBridge()
@@ -55,9 +53,6 @@ func TestGovernanceLockChange_ReachesTheEngineReadableOrNot(t *testing.T) {
 				}))
 			awaitBoot(h)
 			before := len(contentCollectionWrites(lane))
-			if tc.document != "" {
-				rewriteConfigByHand(t, h.lifecycle.configDir, tc.document)
-			}
 
 			org := orgTelemetry(true)
 			org.Features.ContentCollection = tc.orgAllows

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // promptCallerLabel reads params' _meta.kiro.callerLabel and whether the key is present.
@@ -20,10 +21,8 @@ func promptCallerLabel(params any) (string, bool) {
 
 func callerPromptParams(t *testing.T, from *marotte.Caller) map[string]any {
 	t.Helper()
-	dir := t.TempDir()
-	writeConfig(t, dir, `{}`)
 	p := &marotte.PromptCommand{Text: notifyText, MessageID: "m-1", Caller: from}
-	params, _ := buildPromptParams(t.Context(), Workspace{ConfigDir: dir}, fixedSession("s"), p, "t-abc", 0)
+	params, _ := buildPromptParams(t.Context(), Workspace{Settings: testsupport.Settings(t, `{}`)}, fixedSession("s"), p, "t-abc", 0)
 	return params
 }
 

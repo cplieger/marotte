@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"context"
 	"log/slog"
 	"path/filepath"
 
@@ -16,19 +15,14 @@ func (lt *lifetime) agentDirs() settings.AgentDirs {
 
 // grantedDirs is the additional directories agents may reach at this moment, read per call so a
 // removal revokes access at once.
-func (lt *lifetime) grantedDirs(ctx context.Context) []string {
-	granted, _, _ := lt.agentDirs().Granted(ctx)
+func (lt *lifetime) grantedDirs() []string {
+	granted, _, _ := lt.agentDirs().Assess(lt.settings.Now().AdditionalDirectories)
 	return granted
 }
 
 // sessionDirs is the directories a session door grants from entries, the stored list, logging each it does not grant.
-// unreadable grants nothing: no readable config.json since boot, or a stored list that does not decode.
-func (lt *lifetime) sessionDirs(entries []string, unreadable bool) []string {
-	if unreadable {
-		slog.Warn("additional directories not granted to agents: config unreadable", "key", settings.KeyAdditionalDirectories)
-		return nil
-	}
-	granted, refused := lt.agentDirs().Assess(entries)
+func (lt *lifetime) sessionDirs(entries []string) []string {
+	granted, _, refused := lt.agentDirs().Assess(entries)
 	for i, entry := range entries {
 		if reason, ok := refused[entry]; ok {
 			slog.Warn("additional directory not granted to agents", "key", settings.KeyAdditionalDirectories,
@@ -41,8 +35,8 @@ func (lt *lifetime) sessionDirs(entries []string, unreadable bool) []string {
 // resolveCwd is a shell command's working directory: p resolved into the workspace or a granted
 // additional directory, symlinks followed. A verdict only, since the kernel resolves the path
 // again at chdir.
-func (lt *lifetime) resolveCwd(ctx context.Context, p string) (string, error) {
-	root, rel, err := workspace.ConfineAnyAbs(append([]string{lt.workDir}, lt.grantedDirs(ctx)...), p)
+func (lt *lifetime) resolveCwd(p string) (string, error) {
+	root, rel, err := workspace.ConfineAnyAbs(append([]string{lt.workDir}, lt.grantedDirs()...), p)
 	if err != nil {
 		return "", err
 	}

@@ -68,52 +68,6 @@ func TestGate_Observe(t *testing.T) {
 	}
 }
 
-func TestReadingAndMerging(t *testing.T) {
-	valid := Read{Kind: Valid, Key: "v"}
-	validB := Read{Kind: Valid, Key: "w"}
-	absent := Read{Kind: Absent}
-	broken := Read{Kind: Unreadable, Key: "a"}
-	brokenB := Read{Kind: Unreadable, Key: "b"}
-
-	tests := []struct {
-		name         string
-		r, applied   Read
-		have         bool
-		reading, mer Source
-	}{
-		{name: "valid, equal to applied", r: valid, applied: valid, have: true, reading: Disk, mer: Disk},
-		{name: "valid, nothing applied", r: valid, reading: Disk, mer: Disk},
-		{name: "valid, over applied valid", r: validB, applied: valid, have: true, reading: Disk, mer: Disk},
-		{name: "valid, over applied absent", r: valid, applied: absent, have: true, reading: Disk, mer: Disk},
-		{name: "valid, over applied unreadable", r: valid, applied: broken, have: true, reading: Disk, mer: Disk},
-
-		{name: "absent, equal to applied", r: absent, applied: absent, have: true, reading: Seed, mer: Seed},
-		{name: "absent, nothing applied", r: absent, reading: Seed, mer: Seed},
-		{name: "absent, held over applied valid", r: absent, applied: valid, have: true, reading: Applied, mer: Applied},
-		{name: "absent, held over applied unreadable", r: absent, applied: broken, have: true, reading: Refused, mer: Refused},
-
-		{name: "unreadable, equal to applied", r: broken, applied: broken, have: true, reading: Refused, mer: Refused},
-		{name: "unreadable, nothing applied", r: broken, reading: Refused, mer: Refused},
-		{name: "unreadable, held over applied valid", r: broken, applied: valid, have: true, reading: Applied, mer: Refused},
-		{name: "unreadable, held over applied absent", r: broken, applied: absent, have: true, reading: Seed, mer: Refused},
-		{name: "unreadable, held over applied unreadable", r: brokenB, applied: broken, have: true, reading: Refused, mer: Refused},
-
-		// have false wins over an applied value the caller left in place.
-		{name: "absent, applied ignored without have", r: absent, applied: valid, reading: Seed, mer: Seed},
-		{name: "unreadable, applied ignored without have", r: broken, applied: valid, reading: Refused, mer: Refused},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := Reading(tt.r, tt.applied, tt.have); got != tt.reading {
-				t.Errorf("Reading(%v, %v, %v) = %v, want %v", tt.r, tt.applied, tt.have, got, tt.reading)
-			}
-			if got := Merging(tt.r, tt.applied, tt.have); got != tt.mer {
-				t.Errorf("Merging(%v, %v, %v) = %v, want %v", tt.r, tt.applied, tt.have, got, tt.mer)
-			}
-		})
-	}
-}
-
 func acceptAll([]byte) error { return nil }
 
 func classifyWithin(t *testing.T, path string, o Options) (Read, []byte, fs.FileInfo, error) {

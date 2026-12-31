@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -20,22 +19,23 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/securityprofile"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
-func reopenFixture(t *testing.T, opts ...Option) (h *Runtime, configDir string) {
+func reopenFixture(t *testing.T, opts ...Option) (*Runtime, *settings.Store) {
 	t.Helper()
 	return reopenFixtureWith(t, nil, opts...)
 }
 
-func reopenFixtureWith(t *testing.T, seed func(*fakeBridge), opts ...Option) (h *Runtime, configDir string) {
+func reopenFixtureWith(t *testing.T, seed func(*fakeBridge), opts ...Option) (*Runtime, *settings.Store) {
 	t.Helper()
-	configDir = t.TempDir()
-	return reopenFixtureIn(t, configDir, seed, opts...), configDir
+	set := testsupport.Settings(t, `{}`)
+	return reopenFixtureIn(t, set, seed, opts...), set
 }
 
-// reopenFixtureIn builds the runtime over configDir as the caller left it, so a test can seed config.json before boot.
-func reopenFixtureIn(t *testing.T, configDir string, seed func(*fakeBridge), opts ...Option) *Runtime {
+// reopenFixtureIn builds the runtime over set as the caller left it, so a test can choose settings before boot.
+func reopenFixtureIn(t *testing.T, set *settings.Store, seed func(*fakeBridge), opts ...Option) *Runtime {
 	t.Helper()
 	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession {
@@ -44,12 +44,12 @@ func reopenFixtureIn(t *testing.T, configDir string, seed func(*fakeBridge), opt
 			seed(br)
 		}
 		return br
-	}, nil), cs, append([]Option{WithConfigDir(configDir)}, opts...)...)
+	}, nil), cs, append([]Option{WithConfigDir(t.TempDir()), WithSettings(set)}, opts...)...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	// The boot observer pass reports the account it read at its door; landing after a test's own report, it would
 	// move the locks back and fire a lock hook the test never awaits.
-	if bootReadable(t, configDir) {
+	if set.Known() { // else no engine starts
 		awaitBoot(h)
 	}
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool { c.Name = "A"; return true })
@@ -68,20 +68,6 @@ func unguarded(s engineSession) engineSession {
 func fakeOf(sb *sharedBridge) *fakeBridge {
 	br, _ := unguarded(sb.session()).(*fakeBridge)
 	return br
-}
-
-func writeSetting(t *testing.T, configDir, key string, value any) {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("Setup: marshal %s: %v", key, err)
-	}
-	if _, err := settings.Update(t.Context(), configDir, func(doc map[string]json.RawMessage) error {
-		doc[key] = raw
-		return nil
-	}, nil); err != nil {
-		t.Fatalf("Setup: write %s: %v", key, err)
-	}
 }
 
 func sessionClosed(br *fakeBridge) bool {
@@ -128,12 +114,12 @@ func TestMarkSessionsForReload_AnIdleChatReloadsAtItsNextOpen(t *testing.T) {
 // The Settings profile is the default for new chats: an open chat keeps the profile its header names.
 func TestSecurityProfileChanged_LeavesOpenChatsOnTheirProfile(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
+	h, set := reopenFixture(t)
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 
 	h.SecurityProfileChanged(t.Context())
 
@@ -152,10 +138,10 @@ func TestSpecPlanningAskFirst_ReopensOnlyWhilePlanningIsOn(t *testing.T) {
 		{planning: settings.SpecPlanningQuick, want: true},
 	} {
 		t.Run(tc.planning, func(t *testing.T) {
-			h, configDir := reopenFixture(t)
-			writeSetting(t, configDir, settings.KeySpecPlanning, tc.planning)
+			h, set := reopenFixture(t)
+			writeSetting(t, set, settings.KeySpecPlanning, tc.planning)
 
-			reopened := reloadsAfter(t, h, func() { writeSetting(t, configDir, settings.KeySpecPlanningAskFirst, true) })
+			reopened := reloadsAfter(t, h, func() { writeSetting(t, set, "spec_planning_ask_first", true) })
 
 			if reopened != tc.want {
 				t.Errorf("spec_planning=%s: writing spec_planning_ask_first reopened = %v, want %v", tc.planning, reopened, tc.want)
@@ -168,10 +154,10 @@ func TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn(t *testing.T) {
 	t.Parallel()
 	for _, jobs := range []bool{false, true} {
 		t.Run(fmt.Sprint("jobs=", jobs), func(t *testing.T) {
-			h, configDir := reopenFixture(t)
-			writeSetting(t, configDir, settings.KeyBackgroundJobs, jobs)
+			h, set := reopenFixture(t)
+			writeSetting(t, set, "background_jobs", jobs)
 
-			reopened := reloadsAfter(t, h, func() { writeSetting(t, configDir, settings.KeyBackgroundJobsAutoMove, false) })
+			reopened := reloadsAfter(t, h, func() { writeSetting(t, set, "background_jobs_auto_move", false) })
 
 			if reopened != jobs {
 				t.Errorf("background_jobs=%v: writing background_jobs_auto_move reopened = %v, want %v", jobs, reopened, jobs)
@@ -184,7 +170,7 @@ func TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn(t *testing.T) {
 // set_config_option, with no reload: off until the user turns it on, then on in place.
 func TestChatMessaging_ReachesOpenChatsLive(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
+	h, set := reopenFixture(t)
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)
@@ -193,7 +179,7 @@ func TestChatMessaging_ReachesOpenChatsLive(t *testing.T) {
 		t.Error("a chat opened with the setting unset carried messaging on, want off")
 	}
 
-	if reloadsAfter(t, h, func() { writeSetting(t, configDir, settings.KeyChatMessaging, true) }) {
+	if reloadsAfter(t, h, func() { writeSetting(t, set, "chat_messaging_enabled", true) }) {
 		t.Fatal("turning Messages between chats on reloaded the open chat, want the switch set in place")
 	}
 	asks := fakeOf(first).messagingAsks()
@@ -212,11 +198,11 @@ func TestWorkflowLaunch_ReopensOnlyWhileWorkflowsAreOn(t *testing.T) {
 		{workflows: true, want: true},
 	} {
 		t.Run(fmt.Sprintf("workflows_enabled=%v", tc.workflows), func(t *testing.T) {
-			h, configDir := reopenFixture(t)
-			writeSetting(t, configDir, settings.KeyWorkflowsEnabled, tc.workflows)
+			h, set := reopenFixture(t)
+			writeSetting(t, set, "workflows_enabled", tc.workflows)
 
 			reopened := reloadsAfter(t, h, func() {
-				writeSetting(t, configDir, settings.KeyWorkflowLaunch, marotte.WorkflowLaunchLargeTasks)
+				writeSetting(t, set, settings.KeyWorkflowLaunch, marotte.WorkflowLaunchLargeTasks)
 			})
 
 			if reopened != tc.want {
@@ -230,11 +216,11 @@ func TestCodeReviewLaunch_ReopensOnlyWhileReviewIsOn(t *testing.T) {
 	t.Parallel()
 	for _, on := range []bool{false, true} {
 		t.Run(fmt.Sprintf("code_review_enabled=%v", on), func(t *testing.T) {
-			h, configDir := reopenFixture(t)
-			writeSetting(t, configDir, settings.KeyCodeReview, on)
+			h, set := reopenFixture(t)
+			writeSetting(t, set, settings.KeyCodeReview, on)
 
 			reopened := reloadsAfter(t, h, func() {
-				writeSetting(t, configDir, settings.KeyCodeReviewLaunch, marotte.CodeReviewLaunchBeforePR)
+				writeSetting(t, set, settings.KeyCodeReviewLaunch, marotte.CodeReviewLaunchBeforePR)
 			})
 
 			if reopened != on {
@@ -261,9 +247,9 @@ var configWrites = []struct {
 	key   string
 	reach settingReach
 }{
-	{key: settings.KeyBackgroundJobs, value: false, reach: reachReopen},
+	{key: "background_jobs", value: false, reach: reachReopen},
 	// Read only while jobs are on: TestBackgroundJobsAutoMove_ReopensOnlyWhileJobsAreOn.
-	{key: settings.KeyBackgroundJobsAutoMove, value: false, reach: reachReopen},
+	{key: "background_jobs_auto_move", value: false, reach: reachReopen},
 	{key: settings.KeyDefaultV2, value: settings.FeatureOff, reach: reachReopen},
 	{key: settings.KeyCodeAnalysis, value: true, reach: reachEngine},
 	{key: settings.KeyCodeIntelligence, value: false, reach: reachEngine},
@@ -272,10 +258,10 @@ var configWrites = []struct {
 	// Read only while review is on: TestCodeReviewLaunch_ReopensOnlyWhileReviewIsOn.
 	{key: settings.KeyCodeReviewLaunch, value: marotte.CodeReviewLaunchAutofix, reach: reachNoChat},
 	{key: settings.KeySecurityProfile, value: policyfile.ProfileUnrestricted, reach: reachNewChat},
-	{key: settings.KeyWorkflowsEnabled, value: false, reach: reachReopen},
-	{key: settings.KeyChatMessaging, value: true, reach: reachLive},
-	{key: settings.KeyChatAwareness, value: true, reach: reachReopen},
-	{key: settings.KeyChatLocalSessions, value: true, reach: reachReopen},
+	{key: "workflows_enabled", value: false, reach: reachReopen},
+	{key: "chat_messaging_enabled", value: true, reach: reachLive},
+	{key: "chat_awareness_enabled", value: true, reach: reachReopen},
+	{key: "chat_local_sessions_enabled", value: true, reach: reachReopen},
 	// Saving kiro-cli's own 50 changes nothing: TestEngineFeatures_MessageDeliveryLimitWithholdsTheDefault.
 	{key: settings.KeyChatMessageDeliveryLimit, value: 12, reach: reachEngine},
 	// Read only while workflows are on: TestWorkflowLaunch_ReopensOnlyWhileWorkflowsAreOn.
@@ -284,7 +270,7 @@ var configWrites = []struct {
 	{key: settings.KeyWorkflowCreatorEffort, value: "high", reach: reachReopen},
 	{key: settings.KeySpecPlanning, value: settings.SpecPlanningQuick, reach: reachReopen},
 	// Read only while planning is on: TestSpecPlanningAskFirst_ReopensOnlyWhilePlanningIsOn.
-	{key: settings.KeySpecPlanningAskFirst, value: true, reach: reachNoChat},
+	{key: "spec_planning_ask_first", value: true, reach: reachNoChat},
 	{key: settings.KeyWorkValidation, value: settings.FeatureOff, reach: reachReopen},
 	{key: settings.KeySteeringReminders, value: true, reach: reachEngine},
 	{key: settings.KeyCloudFormationSafety, value: settings.FeatureOn, reach: reachEngine},
@@ -303,46 +289,36 @@ var configWrites = []struct {
 	{key: settings.KeyAutoCompactionEnabled, value: false, reach: reachReopen},
 	{key: settings.KeyAutoCompactPct, value: 60, reach: reachReopen},
 	{key: settings.KeyAutoCompactPct, from: 60, value: 75, reach: reachReopen},
-	{key: settings.KeyAutoCompactPct, from: 80, value: 90, reach: reachNoChat},
 	{key: settings.KeyCompactionInstructions, value: "keep paths", reach: reachReopen},
 	{key: settings.KeyCompactionInstructions, from: "a", value: "b", reach: reachReopen},
 	{key: settings.KeyTerminalCommandTimeoutMs, value: 300000, reach: reachLive},
-	{key: settings.KeyContentCollectionEnabled, value: false, reach: reachLive},
+	{key: "content_collection_enabled", value: false, reach: reachLive},
 	{key: settings.KeyAgentIgnoreFiles, value: []string{".gitignore"}, reach: reachLive},
-	{key: settings.KeyMCPWaitForReady, value: true, reach: reachLive},
+	{key: "mcp_wait_for_ready", value: true, reach: reachLive},
 	{key: settings.KeyOutputStyle, value: "proactive", reach: reachLive},
-	{key: settings.KeySupervisedDefault, value: true, reach: reachNewChat},
+	{key: "supervised_default", value: true, reach: reachNewChat},
 	// The Bot floor reads it at each answer it gives.
-	{key: settings.KeyBotAutoApprove, value: true, reach: reachNoChat},
+	{key: "bot_auto_approve", value: true, reach: reachNoChat},
 	// The trigger launcher reads both at each launch.
-	{key: settings.KeyGuardPayloadLinks, value: false, reach: reachNoChat},
+	{key: "guard_payload_links", value: false, reach: reachNoChat},
 	// Read by each send that names no mode of its own, never at a session door.
 	{key: settings.KeyInterruptMode, value: "queue", reach: reachNoChat},
-	{key: settings.KeyNotificationsEnabled, value: false, reach: reachNoChat},
-	{key: settings.KeyNotifyAgentFinished, value: false, reach: reachNoChat},
-	{key: settings.KeyNotifyPRStatus, value: false, reach: reachNoChat},
-	{key: settings.KeyNotifyRunOutcome, value: false, reach: reachNoChat},
-	{key: settings.KeyNotifySignIn, value: false, reach: reachNoChat},
-	{key: settings.KeyNotifyBotRule, value: true, reach: reachNoChat},
+	{key: "notifications_enabled", value: true, reach: reachNoChat},
+	{key: "notify_agent_finished", value: false, reach: reachNoChat},
+	{key: "notify_pr_status", value: false, reach: reachNoChat},
+	{key: "notify_run_outcome", value: false, reach: reachNoChat},
+	{key: "notify_sign_in", value: false, reach: reachNoChat},
+	{key: "notify_bot_rule", value: true, reach: reachNoChat},
 	{key: settings.KeyDebugLogs, value: true, reach: reachEngine},
 	{key: settings.KeyChatRetentionDays, value: 30, reach: reachNoChat},
 	// The step-log prune's loop reads it at each evaluation.
-	{key: settings.KeyPruneStepLogs, value: false, reach: reachNoChat},
+	{key: "prune_step_logs", value: false, reach: reachNoChat},
 	// The nightly backup's loop reads it.
-	{key: settings.KeyNightlyBackup, value: false, reach: reachNoChat},
+	{key: "nightly_backup", value: false, reach: reachNoChat},
 	// The Recently closed expiry runner reads it, through Runtime.SettingsWritten.
 	{key: settings.KeyHistoryWindowHours, value: 6, reach: reachNoChat},
-	{key: settings.KeyTheme, value: "light", reach: reachNoChat},
-	{key: settings.KeyLastMergeMethod, value: "squash", reach: reachNoChat},
 	// Read at a throttled turn's close and at the settings reconcile, which ends the waiting continues; no session door.
-	{key: settings.KeyRateLimitRetry, value: false, reach: reachNoChat},
-	// Read only by the fallback seeder, at each configuration view.
-	{key: settings.KeyModelFallbackSeeded, value: []string{"model-a"}, reach: reachNoChat},
-	// Read only by the server's lock application, which writes kiro-cli's store itself.
-	{key: settings.KeyHeldKiroSettings, value: map[string]string{kiroTelemetryKey: "false"}, reach: reachNoChat},
-	// Update writes both on every write, so a session door reading them would reopen every chat on any change.
-	{key: settings.KeySettingsEpoch, value: "e", reach: reachNoChat},
-	{key: settings.KeySettingsRevision, value: 42, reach: reachNoChat},
+	{key: "rate_limit_retry_enabled", value: false, reach: reachNoChat},
 	{key: settings.KeyEngineHeapMiB, value: 1024, reach: reachEngine},
 	{key: settings.KeyAgentCommandMemoryMiB, value: 2048, reach: reachEngine},
 	{key: settings.KeyHighThroughput, value: false, reach: reachEngine},
@@ -350,7 +326,7 @@ var configWrites = []struct {
 	{key: settings.KeyAdditionalDirectories, value: grantableDirList, reach: reachReopen},
 }
 
-// grantableDirList is an additional_directories value that Granted keeps: a stored entry it refuses
+// grantableDirList is an additional_directories value that Assess keeps: a stored entry it refuses
 // never reaches the session door, so it could not prove the reopen.
 func grantableDirList(t *testing.T) any { return []string{canonDir(t, t.TempDir())} }
 
@@ -378,8 +354,13 @@ func TestConfigWrites_RouteEveryKnownKey(t *testing.T) {
 	for _, w := range configWrites {
 		routed[w.key] = struct{}{}
 	}
-	if got, want := slices.Sorted(maps.Keys(routed)), slices.Sorted(maps.Keys(settings.KnownKeys)); !slices.Equal(got, want) {
-		t.Errorf("config.json keys with a route = %v, want every settings.KnownKeys member %v", got, want)
+	var all map[string]any
+	body, _ := json.Marshal(settings.InMemory(settings.AgentDirs{}).Now())
+	if err := json.Unmarshal(body, &all); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := slices.Sorted(maps.Keys(routed)), slices.Sorted(maps.Keys(all)); !slices.Equal(got, want) {
+		t.Errorf("settings with a route = %v, want every one of %v", got, want)
 	}
 }
 
@@ -438,9 +419,9 @@ func TestConfigWrites_ReachChatsByTheirRoute(t *testing.T) {
 	t.Parallel()
 	for i, tc := range configWrites {
 		t.Run(fmt.Sprintf("%02d_%s", i, tc.key), func(t *testing.T) {
-			h, configDir := reopenFixture(t)
+			h, set := reopenFixture(t)
 			if tc.from != nil {
-				writeSetting(t, configDir, tc.key, tc.from)
+				writeSetting(t, set, tc.key, tc.from)
 			}
 
 			value := tc.value
@@ -448,7 +429,7 @@ func TestConfigWrites_ReachChatsByTheirRoute(t *testing.T) {
 				value = f(t)
 			}
 
-			reopened := reachedAfter(t, h, tc.reach, func() { writeSetting(t, configDir, tc.key, value) })
+			reopened := reachedAfter(t, h, tc.reach, func() { writeSetting(t, set, tc.key, value) })
 
 			assertReach(t, h, tc.reach, reopened, fmt.Sprintf("writing %s = %v (from %v)", tc.key, value, tc.from))
 		})
@@ -541,16 +522,16 @@ func TestGovernanceLockChange_ReopensOpenChatsOnlyWhenAFingerprintMoves(t *testi
 		{name: "denied_subagents_turn_workflows_off", lock: denySubagents, wantReopen: true},
 		{
 			name:   "denied_subagents_over_workflows_already_off",
-			stored: map[string]any{settings.KeyWorkflowsEnabled: false},
+			stored: map[string]any{"workflows_enabled": false},
 			lock:   denySubagents,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withKiroTelemetry(t, `{"telemetry.enabled":true}`)
 			settled := make(chan struct{}, 1)
-			h, configDir := reopenFixture(t, WithGovernanceLocksHook(func(context.Context) { settled <- struct{}{} }))
+			h, set := reopenFixture(t, WithGovernanceLocksHook(func(context.Context) { settled <- struct{}{} }))
 			for key, value := range tc.stored {
-				writeSetting(t, configDir, key, value)
+				writeSetting(t, set, key, value)
 			}
 			first, err := h.coord.openReleased(t.Context(), "c1", "")
 			if err != nil {
@@ -593,25 +574,25 @@ func presetPolicy(br *fakeBridge) {
 	}
 }
 
-func TestCustomize_CopiesTheProfileAHandEditPicked(t *testing.T) {
+func TestCustomize_CopiesTheProfileASavePicked(t *testing.T) {
 	home := t.TempDir()
 	testhome.SetVar(t, "HOME", home)
-	h, configDir := reopenFixtureWith(t, presetPolicy)
+	h, set := reopenFixtureWith(t, presetPolicy)
 	fakeSourceOf(t, h).setObserver(func() engineSession {
 		b := newFakeBridge()
 		presetPolicy(b)
 		return b
 	})
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 
-	rewriteConfigByHand(t, configDir, `{"`+settings.KeySecurityProfile+`":"`+policyfile.ProfileGuarded+`"}`)
+	testsupport.Set(t, set, `{"`+settings.KeySecurityProfile+`":"`+policyfile.ProfileGuarded+`"}`)
 
-	// The policy read is an observer pass opened with the presets the document names now.
+	// The policy read is an observer pass opened with the presets chosen now.
 	store := &securityprofile.Store{
-		List: h.config.PolicyList, Publish: h.Broadcast, ConfigDir: h.lifecycle.configDir, WorkDir: h.lifecycle.workDir,
+		List: h.config.PolicyList, Settings: h.lifecycle.settings, WorkDir: h.lifecycle.workDir,
 	}
 	if err := store.Customize(t.Context()); err != nil {
-		t.Fatalf("Customize after a hand edit to guarded = %v, want nil", err)
+		t.Fatalf("Customize after a save of guarded = %v, want nil", err)
 	}
 	f, err := policyfile.Load(filepath.Join(home, ".kiro", "settings", "permissions.yaml"))
 	if err != nil {
@@ -619,59 +600,27 @@ func TestCustomize_CopiesTheProfileAHandEditPicked(t *testing.T) {
 	}
 	want := []policyfile.Rule{{Capability: "fs_read", Effect: "allow", Match: []string{policyfile.PresetReadWorkspace}}}
 	if !reflect.DeepEqual(f.Rules, want) {
-		t.Errorf("Customize after a hand edit to guarded saved %+v, want guarded's rules %+v", f.Rules, want)
+		t.Errorf("Customize after a save of guarded saved %+v, want guarded's rules %+v", f.Rules, want)
 	}
 }
 
-// bootReadable reports whether config.json in configDir reads now. Over one that does not, no engine starts
-// (errTrustUnknown), so there is no boot to await.
-func bootReadable(t *testing.T, configDir string) bool {
-	t.Helper()
-	_, _, err := settings.Read(t.Context(), configDir)
-	return err == nil
-}
-
-// rewriteConfigByHand replaces config.json with body as an outside write, then settles it as the
-// config.json watch does over two passes, so an unparseable body is adopted as refused.
-func rewriteConfigByHand(t *testing.T, configDir, body string) {
-	t.Helper()
-	tmp := filepath.Join(configDir, "config.json.tmp")
-	if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
-		t.Fatalf("Setup: write %s: %v", tmp, err)
-	}
-	if err := os.Rename(tmp, filepath.Join(configDir, settings.Filename)); err != nil {
-		t.Fatalf("Setup: rename over config.json: %v", err)
-	}
-	settleConfig(t, configDir)
-}
-
-// settleConfig runs the config.json watch's two passes over whatever config.json holds now.
-func settleConfig(t *testing.T, configDir string) {
-	t.Helper()
-	for range 2 {
-		if _, _, err := settings.Poll(context.WithoutCancel(t.Context()), configDir, func(context.Context, marotte.ServerEvent) {}); err != nil {
-			t.Fatalf("Setup: settings.Poll: %v", err)
-		}
-	}
-}
-
-func TestOpenBridge_AHandEditOfConfigReopensTheChatAtItsNextOpen(t *testing.T) {
+func TestOpenBridge_ASaveReopensTheChatAtItsNextOpen(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
+	h, set := reopenFixture(t)
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
 	session := first.session().SessionID()
 
-	rewriteConfigByHand(t, configDir, `{"`+settings.KeyBackgroundJobs+`":false}`)
+	testsupport.Set(t, set, `{"background_jobs":false}`)
 
 	second, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
-		t.Fatalf("OpenBridge after the hand edit: %v", err)
+		t.Fatalf("OpenBridge after the save: %v", err)
 	}
 	if second == first || !sessionClosed(fakeOf(first)) {
-		t.Fatal("a hand edit of background_jobs left the chat on its old session")
+		t.Fatal("a save of background_jobs left the chat on its old session")
 	}
 	opts := fakeOf(second).lastSessionOpts()
 	if opts.Features.BackgroundJobs || opts.SessionID != string(session) {
@@ -682,13 +631,13 @@ func TestOpenBridge_AHandEditOfConfigReopensTheChatAtItsNextOpen(t *testing.T) {
 func TestReconcileSessionSettings_ABusyChatSwitchesAfterItsTurn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, configDir := reopenFixture(t)
+		h, set := reopenFixture(t)
 		first, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
 			t.Fatalf("OpenBridge: %v", err)
 		}
 		turnID, _ := h.stagePromptTurn(t, "c1")
-		writeSetting(t, configDir, settings.KeyBackgroundJobs, false)
+		writeSetting(t, set, "background_jobs", false)
 
 		h.ReconcileSessionSettings(t.Context())
 
@@ -714,12 +663,12 @@ func TestReconcileSessionSettings_ABusyChatSwitchesAfterItsTurn(t *testing.T) {
 func TestReconcileSessionSettings_AChatHostingALiveRunSwitchesAfterTheRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		h, configDir := reopenFixture(t)
+		h, set := reopenFixture(t)
 		first, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
 			t.Fatalf("OpenBridge: %v", err)
 		}
-		writeSetting(t, configDir, settings.KeyBackgroundJobs, false)
+		writeSetting(t, set, "background_jobs", false)
 
 		endStep := hostStepOn(t, h, "sess-step")
 		h.ReconcileSessionSettings(t.Context())
@@ -744,8 +693,8 @@ func TestReconcileSessionSettings_AChatHostingALiveRunSwitchesAfterTheRun(t *tes
 
 func TestReconcileSessionSettings_ACancelledCallerReopensNothing(t *testing.T) {
 	t.Parallel()
-	h, configDir := reopenFixture(t)
-	writeSetting(t, configDir, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
+	h, set := reopenFixture(t)
+	writeSetting(t, set, settings.KeySecurityProfile, policyfile.ProfileUnrestricted)
 	h.ReconcileSessionSettings(t.Context())
 	first, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {

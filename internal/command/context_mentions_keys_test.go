@@ -15,7 +15,7 @@ import (
 func TestBuildPromptBlocks_MentionRefusesTheKiroHomeKeys(t *testing.T) {
 	ws := testWorkspace(t)
 	home := filepath.Join(ws.Dir, "kiro-state")
-	deny := filebrowse.NewSensitive(ws.ConfigDir).WithProtectedDirs(filepath.Join(home, "keys"))
+	deny := filebrowse.NewSensitive(t.TempDir()).WithProtectedDirs(filepath.Join(home, "keys"))
 	ws.Sensitive = &deny
 	writeFile(t, ws.Dir, "kiro-state/keys/gateway.json", "SENTINEL-KEY")
 	writeFile(t, ws.Dir, "kiro-state/settings.json", "{}")
@@ -126,7 +126,7 @@ func TestBuildPromptBlocks_GitMentionLeavesTheKiroHomeKeysOutOfTheDiff(t *testin
 			writeFile(t, ws.Dir, "README.md", "r\n")
 			writeFile(t, ws.Dir, "kiro-state/keys/gateway.json", "OLD-KEY\n")
 			gitInit(t, ws.Dir)
-			deny := filebrowse.NewSensitive(ws.ConfigDir).WithProtectedDirs(filepath.Join(ws.Dir, "kiro-state", "keys"))
+			deny := filebrowse.NewSensitive(t.TempDir()).WithProtectedDirs(filepath.Join(ws.Dir, "kiro-state", "keys"))
 			ws.Sensitive = &deny
 			tc.change(t, ws.Dir)
 			token := "#[[git:.]]"
@@ -167,7 +167,7 @@ func TestBuildPromptBlocks_GitMentionLeavesASubmodulesKeysOutOfTheDiff(t *testin
 			t.Fatalf("git %v: %v %s", args, err, out)
 		}
 	}
-	deny := filebrowse.NewSensitive(ws.ConfigDir).WithProtectedDirs(filepath.Join(ws.Dir, "sm", "kiro-state", "keys"))
+	deny := filebrowse.NewSensitive(t.TempDir()).WithProtectedDirs(filepath.Join(ws.Dir, "sm", "kiro-state", "keys"))
 	ws.Sensitive = &deny
 	writeFile(t, ws.Dir, "sm/kiro-state/keys/gateway.json", "SENTINEL-SUBMODULE\n")
 	writeFile(t, ws.Dir, "README.md", "visible\n")

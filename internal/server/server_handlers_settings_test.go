@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,10 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fromPage marks r as marotte's page sent it, with the Origin a browser puts on every non-GET fetch.
@@ -23,384 +24,239 @@ func fromPage(r *http.Request) *http.Request {
 	return r
 }
 
+// settingsServer is a server over the settings of text, whose engine hears each save.
+func settingsServer(t *testing.T, text string) (*Server, *fakeEngine) {
+	t.Helper()
+	st, eng := testsupport.Settings(t, text), &fakeEngine{}
+	st.OnSave(eng.Broadcast)
+	return &Server{agent: eng, settings: st}, eng
+}
+
+func sendSettings(ctx context.Context, s *Server, page bool, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(body)).WithContext(ctx)
+	if page {
+		req = fromPage(req)
+	}
+	rec := httptest.NewRecorder()
+	s.handleSettings(rec, req)
+	return rec
+}
+
 func patchSettings(ctx context.Context, t *testing.T, s *Server, body string) {
 	t.Helper()
-	req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader([]byte(body))).WithContext(ctx))
-	rec := httptest.NewRecorder()
-	s.handleSettingsWrite(rec, req)
-	if rec.Code != http.StatusOK {
+	if rec := sendSettings(ctx, s, true, body); rec.Code != http.StatusOK {
 		t.Fatalf("PATCH /api/settings = %d, want 200: %s", rec.Code, rec.Body)
 	}
 }
 
-// The reconcile carries the write to every open chat, so a tab closed mid-PATCH must not cancel
-// it after the write has landed.
-func TestSettingsWrite_ReconcilesOnADurableContext(t *testing.T) {
-	eng := &fakeEngine{}
-	s := &Server{agent: eng, push: &testPush{}, configDir: t.TempDir()}
+func readSettings(t *testing.T, s *Server) (e marotte.EffectiveSettings, keys map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	s.handleSettings(rec, httptest.NewRequest(http.MethodGet, "/api/settings", http.NoBody))
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/settings = %d %s: %v", rec.Code, rec.Body, err)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+		t.Fatal(err)
+	}
+	return e, keys
+}
+
+type openFile struct{ *sqlitestore.DB }
+
+func (openFile) Err() error { return nil }
+
+// testdata/settings_defaults.json is the answer of the last version that had a config.json, for one without it, but for the version and the memory
+// of this machine. It is what pages and scripts read, so it changes only by a decision, never by a regeneration.
+func TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid(t *testing.T) {
+	text, err := os.ReadFile("testdata/settings_defaults.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(text, &want); err != nil {
+		t.Fatal(err)
+	}
+	for name, st := range map[string]*settings.Store{
+		"a new file":         settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}),
+		"a file that is out": testsupport.UnreadSettings(t),
+	} {
+		e, got := readSettings(t, &Server{settings: st})
+		if e.SettingsEpoch == 0 || e.AgentCommandMemoryMiB < 1024 || e.AgentCommandMemoryMiB != e.AgentCommandMemoryDefaultMiB {
+			t.Errorf("%s: version %d, limit of a command %d, of this machine %d", name, e.SettingsEpoch, e.AgentCommandMemoryMiB, e.AgentCommandMemoryDefaultMiB)
+		}
+		for _, key := range []string{"settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
+			delete(got, key)
+			delete(want, key)
+		}
+		a, _ := json.MarshalIndent(got, "", " ")
+		b, _ := json.MarshalIndent(want, "", " ")
+		if string(a) != string(b) {
+			t.Errorf("%s: GET /api/settings = %s\nwant %s", name, a, b)
+		}
+	}
+}
+
+func TestSettingsWrite_TheAnswerIsNoOlderThanItsEvent(t *testing.T) {
+	s, eng := settingsServer(t, `{}`)
+	for i, body := range []string{`{"theme":"dark"}`, `{"debug_logs":true}`} {
+		rec := sendSettings(t.Context(), s, true, body)
+		var answer marotte.EffectiveSettings
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("PATCH = %d %s: %v", rec.Code, rec.Body, err)
+		}
+		if len(eng.events) != i+1 || eng.events[i].Type != marotte.EventSettingsUpdated {
+			t.Fatalf("events = %+v, want one for each save", eng.events)
+		}
+		p, _ := eng.events[i].Payload.(marotte.SettingsUpdatedPayload)
+		if p.SettingsRevision != uint64(i+2) || answer.SettingsRevision < p.SettingsRevision || answer.SettingsEpoch != p.SettingsEpoch {
+			t.Errorf("the answer has version %d.%d, the event %+v", answer.SettingsEpoch, answer.SettingsRevision, p)
+		}
+	}
+	if e, _ := readSettings(t, s); e.Theme != "dark" || !e.DebugLogs {
+		t.Errorf("theme %q, debug logs %v", e.Theme, e.DebugLogs)
+	}
+}
+
+// What follows a save is not cancelled by a tab that closes, and gets the settings that changed.
+func TestSettingsWrite_TellsTheEngineOnceWhatChanged(t *testing.T) {
+	s, eng := settingsServer(t, `{"nightly_backup": false}`)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-
-	patchSettings(ctx, t, s, `{"`+settings.KeyMCPWaitForReady+`":true}`)
-
-	if eng.reconciles != 1 {
-		t.Fatalf("PATCH %s reconciled %d times, want 1", settings.KeyMCPWaitForReady, eng.reconciles)
+	patchSettings(ctx, t, s, `{"security_profile":"trusted","theme":"dark","nightly_backup":false}`)
+	if want := [][]string{{"security_profile"}}; !slices.EqualFunc(eng.written, want, slices.Equal) || eng.reconciles != 1 {
+		t.Errorf("SettingsWritten = %v, %d reconciles; want %v", eng.written, eng.reconciles, want)
 	}
 	if eng.reconciledOnCancellableCtx {
-		t.Error("the reconcile ran on the request's own context: a tab close mid-PATCH cancels the pushes and leaves open chats on the previous value")
+		t.Error("a tab that closes would cancel the pushes to open chats")
 	}
 }
 
-// The PATCH runs the one after-write rule with its keys, and nothing else after its write.
-func TestSettingsPatch_CallsSettingsWrittenWithItsKeys(t *testing.T) {
+func TestSettingsWrite_Refuses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body, want string
+		code       int
+		program    bool
+	}{
+		"a value that does not pass":   {body: `{"theme":"light","auto_compact_pct":52}`, want: "auto_compact_pct must be a whole number from 50 to 80 in steps of 5", code: 400},
+		"a key that is no setting":     {body: `{"theme":"light","zzz_key":1,"aaa_key":2}`, want: "not a marotte setting: aaa_key, zzz_key", code: 400},
+		"what the server remembers":    {body: `{"held_kiro_settings":{},"model_fallback_seeded":[]}`, want: "not a marotte setting: held_kiro_settings, model_fallback_seeded", code: 400},
+		"the version":                  {body: `{"theme":"light","settings_revision":99}`, want: "settings_revision is counted by the server and cannot be written", code: 400},
+		"the epoch":                    {body: `{"settings_epoch":1}`, want: "settings_epoch is counted by the server and cannot be written", code: 400},
+		"two bodies":                   {body: `{"theme":"light"} {"debug_logs":true}`, want: "invalid json", code: 400},
+		"a program's security profile": {program: true, body: `{"theme":"light","security_profile":"unrestricted"}`, want: "security_profile can be changed only from marotte's page; a program cannot change them", code: 403},
+		"a program's bot approval":     {program: true, body: `{"bot_auto_approve":true}`, want: "bot_auto_approve can be changed only", code: 403},
+		"a program's review gate":      {program: true, body: `{"supervised_default":false}`, want: "supervised_default can be changed only", code: 403},
+		"a program's folders":          {program: true, body: `{"additional_directories":[]}`, want: "additional_directories can be changed only", code: 403},
+		"a program's trust":            {program: true, body: `{"workspace_trust":"trusted"}`, want: "workspace_trust can be changed only", code: 403},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, eng := settingsServer(t, `{"theme":"dark"}`)
+			rec := sendSettings(t.Context(), s, !tc.program, tc.body)
+			var body struct{ Error, Reason string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != tc.code || !strings.HasPrefix(body.Error, tc.want) {
+				t.Errorf("PATCH %s = %d %s, want %d %q", tc.body, rec.Code, rec.Body, tc.code, tc.want)
+			}
+			if tc.program {
+				assertOwnerOnly(t, rec)
+			}
+			if e, _ := readSettings(t, s); e.Theme != "dark" || len(eng.events) != 0 || len(eng.written) != 0 {
+				t.Errorf("theme %q, events %v, written %v after a refusal", e.Theme, eng.events, eng.written)
+			}
+		})
+	}
+}
+
+func TestSettingsWrite_AProgramMaySetTheRest(t *testing.T) {
+	s, _ := settingsServer(t, `{}`)
+	if rec := sendSettings(t.Context(), s, false, `{"theme":"dark","debug_logs":true}`); rec.Code != http.StatusOK || !s.settings.Now().DebugLogs {
+		t.Errorf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSettingsWrite_SaysWhenNothingCouldBeSaved(t *testing.T) {
 	eng := &fakeEngine{}
-	s := &Server{agent: eng, push: &testPush{}, configDir: t.TempDir()}
-
-	patchSettings(t.Context(), t, s, `{"`+settings.KeySecurityProfile+`":"trusted","`+settings.KeyTheme+`":"dark"}`)
-
-	want := [][]string{{settings.KeySecurityProfile, settings.KeyTheme}}
-	if !slices.EqualFunc(eng.written, want, slices.Equal) {
-		t.Errorf("SettingsWritten calls = %v, want %v", eng.written, want)
-	}
-	if eng.reconciles != 1 {
-		t.Errorf("reconciles = %d, want 1 (through SettingsWritten only)", eng.reconciles)
+	s := &Server{agent: eng, settings: testsupport.UnreadSettings(t)}
+	rec := sendSettings(t.Context(), s, true, `{"debug_logs":true}`)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "the settings could not be saved") || len(eng.written) != 0 {
+		t.Errorf("PATCH = %d %s, written %v; want a 500 that says so", rec.Code, rec.Body, eng.written)
 	}
 }
 
-// A refused additional directory answers 400 with its reason and leaves config.json as it was.
-func TestSettingsWrite_AdditionalDirectories(t *testing.T) {
+func TestSettings_TakesGETAndPATCHAlone(t *testing.T) {
+	s, _ := settingsServer(t, `{}`)
+	for _, method := range []string{http.MethodPut, http.MethodPost, http.MethodDelete} {
+		rec := httptest.NewRecorder()
+		s.handleSettings(rec, fromPage(httptest.NewRequest(method, "/api/settings", strings.NewReader(`{}`))))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, PATCH" {
+			t.Errorf("%s = %d, Allow %q", method, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+}
+
+func TestSettingsGet_NamesEachFolderThatIsNotGranted(t *testing.T) {
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, config, extra := filepath.Join(base, "workspace"), filepath.Join(base, "config"), filepath.Join(base, "data")
-	for _, d := range []string{work, config, extra} {
+	s, _ := settingsServer(t, `{}`)
+	s.workDir, s.configDir = filepath.Join(base, "workspace"), filepath.Join(base, "config")
+	extra := filepath.Join(base, "data")
+	for _, d := range []string{s.workDir, s.configDir, extra} {
 		if err := os.Mkdir(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	patch := func(t *testing.T, s *Server, entries ...string) *httptest.ResponseRecorder {
-		t.Helper()
-		body, err := json.Marshal(map[string][]string{settings.KeyAdditionalDirectories: entries})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
-		rec := httptest.NewRecorder()
-		s.handleSettingsWrite(rec, req)
-		return rec
+	patchSettings(t.Context(), t, s, `{"additional_directories":["`+extra+`"]}`)
+	if e, _ := readSettings(t, s); len(e.AdditionalDirectoriesRefused) != 0 {
+		t.Errorf("refused = %v right after the save", e.AdditionalDirectoriesRefused)
 	}
-
-	t.Run("an accepted directory is stored", func(t *testing.T) {
-		s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: work}
-		if rec := patch(t, s, extra); rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200: %s", rec.Code, rec.Body)
-		}
-		got, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
-		if err != nil || len(got) != 1 || got[0] != extra {
-			t.Errorf("stored %v (%v), want [%s]", got, err, extra)
-		}
-	})
-
-	for _, refused := range []struct{ name, entry, reason string }{
-		{"the config directory", config, "config directory"},
-		{"the workspace", work, "the workspace"},
-		{"the filesystem root", "/", "filesystem root"},
-	} {
-		t.Run(refused.name+" is refused with its reason", func(t *testing.T) {
-			s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: work}
-			rec := patch(t, s, extra, refused.entry)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), refused.reason) {
-				t.Errorf("PATCH %q = %d %s, want 400 naming %q", refused.entry, rec.Code, rec.Body, refused.reason)
-			}
-			got, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
-			if err != nil || len(got) != 1 || got[0] != extra {
-				t.Errorf("stored %v (%v) after a refused PATCH, want it unchanged at [%s]", got, err, extra)
-			}
-		})
-	}
-}
-
-// The stored list is the user's intent: an entry refused today stays stored, is shown refused,
-// and never blocks a write that keeps it, so a removal always goes through.
-func TestSettingsWrite_AStoredRefusedEntryBlocksNoWrite(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
+	if err := os.Remove(extra); err != nil {
 		t.Fatal(err)
 	}
-	work, config := filepath.Join(base, "workspace"), filepath.Join(base, "config")
-	granted, second, gone := filepath.Join(base, "data"), filepath.Join(base, "second"), filepath.Join(base, "gone")
-	for _, d := range []string{work, config, granted, second} {
-		if err := os.Mkdir(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	dirs := settings.AgentDirs{Workspace: work, Config: config}
-	store := func(t *testing.T, entries ...string) {
-		t.Helper()
-		data, err := json.Marshal(map[string][]string{settings.KeyAdditionalDirectories: entries})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(config, settings.Filename), data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	patch := func(t *testing.T, entries ...string) *httptest.ResponseRecorder {
-		t.Helper()
-		body, err := json.Marshal(map[string][]string{settings.KeyAdditionalDirectories: entries})
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: work}
-		req := fromPage(httptest.NewRequest(http.MethodPatch, "/api/settings", bytes.NewReader(body)).WithContext(t.Context()))
-		rec := httptest.NewRecorder()
-		s.handleSettingsWrite(rec, req)
-		return rec
-	}
-	grant := func(t *testing.T) ([]string, map[string]string) {
-		t.Helper()
-		entries, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return dirs.Assess(entries)
-	}
-
-	t.Run("removing a granted entry succeeds and revokes it", func(t *testing.T) {
-		store(t, granted, gone, config)
-		if rec := patch(t, gone, config); rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200: %s", rec.Code, rec.Body)
-		}
-		g, refused := grant(t)
-		if len(g) != 0 {
-			t.Errorf("granted = %v after the removal, want none", g)
-		}
-		if !strings.Contains(refused[config], "config directory") || !strings.Contains(refused[gone], "no such directory") {
-			t.Errorf("refused = %v, want the hand-edited config directory and the missing one still refused", refused)
-		}
-	})
-	t.Run("adding a valid entry succeeds and the refused one stays refused", func(t *testing.T) {
-		store(t, granted, gone, config)
-		if rec := patch(t, granted, gone, config, second); rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200: %s", rec.Code, rec.Body)
-		}
-		g, refused := grant(t)
-		if !slices.Equal(g, []string{granted, second}) {
-			t.Errorf("granted = %v, want [%s %s]", g, granted, second)
-		}
-		if _, ok := refused[config]; !ok {
-			t.Errorf("refused = %v, want the hand-edited config directory still refused", refused)
-		}
-	})
-	t.Run("an added invalid entry is still refused with its reason", func(t *testing.T) {
-		store(t, granted, gone)
-		missing := filepath.Join(base, "missing")
-		rec := patch(t, granted, gone, missing)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no such directory") {
-			t.Errorf("PATCH = %d %s, want 400 naming the missing directory", rec.Code, rec.Body)
-		}
-		if g, _ := grant(t); !slices.Equal(g, []string{granted}) {
-			t.Errorf("granted = %v after a refused PATCH, want it unchanged at [%s]", g, granted)
-		}
-	})
-	t.Run("removing the last granted entry leaves the refused one stored and grants nothing", func(t *testing.T) {
-		store(t, granted, gone)
-		if rec := patch(t, gone); rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200: %s", rec.Code, rec.Body)
-		}
-		got, _, err := settings.FieldStrict[[]string](t.Context(), config, settings.KeyAdditionalDirectories)
-		if err != nil || !slices.Equal(got, []string{gone}) {
-			t.Errorf("stored %v (%v), want [%s]", got, err, gone)
-		}
-		if g, _ := grant(t); len(g) != 0 {
-			t.Errorf("granted = %v, want none", g)
-		}
-	})
-	t.Run("the answer is the settings the write committed, with each refusal's reason", func(t *testing.T) {
-		if err := os.WriteFile(filepath.Join(config, settings.Filename),
-			[]byte(`{"theme":"dark","`+settings.KeyAdditionalDirectories+`":["`+granted+`","`+gone+`"]}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		rec := patch(t, gone, second)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("PATCH = %d, want 200: %s", rec.Code, rec.Body)
-		}
-		var got marotte.EffectiveSettings
-		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-			t.Fatalf("decode answer %s: %v", rec.Body, err)
-		}
-		if !slices.Equal(got.AdditionalDirectories, []string{gone, second}) || got.Theme != "dark" {
-			t.Errorf("answer additional_directories %v, theme %q; want [%s %s] and the stored dark", got.AdditionalDirectories, got.Theme, gone, second)
-		}
-		if len(got.AdditionalDirectoriesRefused) != 1 || !strings.Contains(got.AdditionalDirectoriesRefused[gone], "no such directory") {
-			t.Errorf("answer additional_directories_refused = %v, want only %s, as missing", got.AdditionalDirectoriesRefused, gone)
-		}
-	})
-	t.Run("an added entry overlapping a granted one is refused naming it", func(t *testing.T) {
-		store(t, granted)
-		inner := filepath.Join(granted, "project")
-		if err := os.Mkdir(inner, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		rec := patch(t, granted, inner)
-		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "already granted") {
-			t.Errorf("PATCH = %d %s, want 400 naming the granted entry it lies inside", rec.Code, rec.Body)
-		}
-	})
-}
-
-func TestSettingsWrite_HistoryWindow(t *testing.T) {
-	patch := func(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
-		t.Helper()
-		req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(body)).WithContext(t.Context())
-		rec := httptest.NewRecorder()
-		s.handleSettingsWrite(rec, req)
-		return rec
-	}
-	config := t.TempDir()
-	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
-	if rec := patch(t, s, `{"history_window_hours": 6}`); rec.Code != http.StatusOK {
-		t.Fatalf("PATCH history_window_hours 6 = %d, want 200: %s", rec.Code, rec.Body)
-	}
-	if got := settings.HistoryWindow(t.Context(), config); got != 6*time.Hour {
-		t.Errorf("HistoryWindow after the PATCH of 6 = %v, want 6h", got)
-	}
-	if rec := patch(t, s, `{"chat_retention_days": 1}`); rec.Code != http.StatusOK {
-		t.Fatalf("PATCH chat_retention_days 1 = %d, want 200: %s", rec.Code, rec.Body)
-	}
-	if rec := patch(t, s, `{"history_window_hours": 168}`); rec.Code != http.StatusOK {
-		t.Fatalf("PATCH history_window_hours 168 while Days kept is 1 = %d, want 200: %s", rec.Code, rec.Body)
-	}
-	for _, body := range []string{
-		`{"history_window_hours": 0}`, `{"history_window_hours": 5}`, `{"history_window_hours": "24"}`, `{"history_window_hours": null}`,
-	} {
-		if rec := patch(t, s, body); rec.Code != http.StatusBadRequest {
-			t.Errorf("PATCH %s = %d %s, want 400", body, rec.Code, rec.Body)
-		}
-	}
-	if stored, ok := settings.Field[int](t.Context(), config, settings.KeyHistoryWindowHours); !ok || stored != 168 {
-		t.Errorf("stored history_window_hours = (%d, %v) after the refused PATCHes, want the accepted 168", stored, ok)
-	}
-	if got := settings.HistoryWindow(t.Context(), config); got != 24*time.Hour {
-		t.Errorf("HistoryWindow of a stored week under Days kept 1 = %v, want 24h", got)
+	if e, _ := readSettings(t, s); !slices.Equal(e.AdditionalDirectories, []string{extra}) || e.AdditionalDirectoriesRefused[extra] != "no such directory" {
+		t.Errorf("list %v, refused %v; want the folder listed and named as missing", e.AdditionalDirectories, e.AdditionalDirectoriesRefused)
 	}
 }
 
-// programPatch sends body to the settings write with no page headers, as curl does.
-func programPatch(t *testing.T, s *Server, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(body)).WithContext(t.Context())
-	rec := httptest.NewRecorder()
-	s.handleSettingsWrite(rec, req)
-	return rec
+// fakeKiroDefaults is what kiro-cli says beside the settings.
+type fakeKiroDefaults struct {
+	defaults  map[string]marotte.KiroDefault
+	efforts   map[string]string
+	fallbacks []marotte.ModelFallback
+	picker    *marotte.ModelPicker
+	memory    *marotte.DeviceMemory
+	hooks     bool
 }
 
-func TestSettingsWrite_ProgramOwnerKeyRefused(t *testing.T) {
-	config := t.TempDir()
-	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
-	patchSettings(t.Context(), t, s, `{"`+settings.KeyTheme+`":"dark"}`)
-	path := filepath.Join(config, settings.Filename)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, key := range []string{
-		settings.KeySecurityProfile, settings.KeyBotAutoApprove,
-		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories, settings.KeyWorkspaceTrust,
-	} {
-		t.Run(key, func(t *testing.T) {
-			value := `true`
-			switch key {
-			case settings.KeySecurityProfile:
-				value = `"unrestricted"`
-			case settings.KeyWorkspaceTrust:
-				value = `"trusted"`
-			case settings.KeyAdditionalDirectories:
-				value = `["/"]`
-			}
-			rec := programPatch(t, s, `{"`+key+`":`+value+`,"`+settings.KeyTheme+`":"light"}`)
-			assertOwnerOnly(t, rec)
-			if !strings.Contains(rec.Body.String(), key) {
-				t.Errorf("body %s does not name %s", rec.Body, key)
-			}
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-				t.Errorf("config.json = %q (%v), want it byte-identical to %q", after, err, before)
-			}
-		})
-	}
-}
+func (f fakeKiroDefaults) KiroDefaults() map[string]marotte.KiroDefault { return f.defaults }
+func (f fakeKiroDefaults) HookStatusShown() bool                        { return f.hooks }
+func (f fakeKiroDefaults) ModelFallbacks() []marotte.ModelFallback      { return f.fallbacks }
+func (f fakeKiroDefaults) ModelPicker() *marotte.ModelPicker            { return f.picker }
+func (f fakeKiroDefaults) DeviceMemory() *marotte.DeviceMemory          { return f.memory }
+func (f fakeKiroDefaults) EffortDefaults() map[string]string            { return f.efforts }
 
-// A PATCH naming a key marotte does not manage answers 400 naming it and writes nothing, the
-// known keys beside it included.
-func TestSettingsWrite_RefusesAnUnknownKey(t *testing.T) {
-	config := t.TempDir()
-	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
-	patchSettings(t.Context(), t, s, `{"theme":"dark"}`)
-	path := filepath.Join(config, settings.Filename)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+func TestSettingsGet_AnswersWhatKiroSays(t *testing.T) {
+	on := marotte.KiroDefault{Value: "on", Layer: "kiro-service", LayerName: "Kiro"}
+	kiro := fakeKiroDefaults{
+		defaults:  map[string]marotte.KiroDefault{"work_validation": on, "spec_planning": on},
+		efforts:   map[string]string{"model-a": "high"},
+		fallbacks: []marotte.ModelFallback{{Model: "model-a", Configured: "model-b", VendorDefault: "model-k"}},
+		picker:    &marotte.ModelPicker{Hidden: []string{"model-c"}, Order: []string{}},
+		memory:    &marotte.DeviceMemory{Mode: marotte.DeviceMemoryLearn},
 	}
-	for _, tc := range []struct{ name, body, want string }{
-		{"retired", `{"chat_awareness_mode":"consult"}`, "chat_awareness_mode"},
-		{"beside a known key", `{"theme":"light","typo_key":1}`, "typo_key"},
-		{"two unknown", `{"zzz_key":1,"aaa_key":2}`, "aaa_key, zzz_key"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(tc.body)).WithContext(t.Context())
-			rec := httptest.NewRecorder()
-			s.handleSettingsWrite(rec, req)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tc.want) {
-				t.Errorf("PATCH %s = %d %s, want 400 naming %s", tc.body, rec.Code, rec.Body, tc.want)
-			}
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
-			}
-		})
+	for name, st := range map[string]*settings.Store{"open": testsupport.Settings(t, `{}`), "not open": testsupport.UnreadSettings(t)} {
+		e, _ := readSettings(t, &Server{settings: st, kiroDefaults: kiro})
+		if e.HookStatusShown || e.EffortDefaults["model-a"] != "high" || !slices.Equal(e.ModelFallbacks, kiro.fallbacks) ||
+			e.ModelPicker == nil || e.ModelPicker.Hidden[0] != "model-c" || e.Memory == nil || e.Memory.Mode != marotte.DeviceMemoryLearn {
+			t.Errorf("%s: %+v", name, e)
+		}
+		if len(e.KiroDefaults) != 1 || e.KiroDefaults["work_validation"] != on {
+			t.Errorf("%s: kiro_defaults = %v, want the one of a choice that can follow Kiro", name, e.KiroDefaults)
+		}
 	}
-}
-
-func TestSettingsWrite_ProgramOtherKeyLands(t *testing.T) {
-	config := t.TempDir()
-	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
-	if rec := programPatch(t, s, `{"`+settings.KeyTheme+`":"dark"}`); rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
-	}
-	var theme string
-	if !settings.FieldInto(t.Context(), config, settings.KeyTheme, &theme) || theme != "dark" {
-		t.Errorf("stored theme = %q, want dark", theme)
-	}
-}
-
-// A body holding a second JSON value after the patch is malformed: nothing of it is written, and
-// the 400 echoes neither value.
-func TestSettingsWrite_RefusesDataAfterThePatch(t *testing.T) {
-	config := t.TempDir()
-	s := &Server{agent: &fakeEngine{}, push: &testPush{}, configDir: config, workDir: t.TempDir()}
-	patchSettings(t.Context(), t, s, `{"theme":"dark"}`)
-	path := filepath.Join(config, settings.Filename)
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	for _, tc := range []struct{ name, body string }{
-		{"a second object", `{"theme":"light"} {"chat_awareness_mode":"consult"}`},
-		{"stray bytes", `{"theme":"light"} consult`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPatch, "/api/settings", strings.NewReader(tc.body)).WithContext(t.Context())
-			rec := httptest.NewRecorder()
-			s.handleSettingsWrite(rec, req)
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("PATCH %s = %d %s, want 400", tc.body, rec.Code, rec.Body)
-			}
-			if body := rec.Body.String(); strings.Contains(body, "light") || strings.Contains(body, "consult") {
-				t.Errorf("PATCH %s answered %s, want an error echoing neither value", tc.body, body)
-			}
-			if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, before) {
-				t.Errorf("config.json after the refused PATCH = %q (%v), want it unchanged %q", after, err, before)
-			}
-		})
+	e, _ := readSettings(t, &Server{settings: testsupport.Settings(t, `{"work_validation":"off"}`), kiroDefaults: kiro})
+	if len(e.KiroDefaults) != 0 {
+		t.Errorf("kiro_defaults = %v beside a choice of the user's own", e.KiroDefaults)
 	}
 }

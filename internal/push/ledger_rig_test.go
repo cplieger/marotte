@@ -113,7 +113,7 @@ func newLedgerRig(t *testing.T, endpoints ...string) *ledgerRig {
 		h:     &decryptingHandler{keys: map[string]subscriberKeys{}},
 	}
 	srv := httptest.NewTestServer(t, r.h)
-	r.s = newService(context.Background(), t, t.TempDir(), WithPresence(newPresenceAt(r.clock)))
+	r.s = newService(context.Background(), t, WithPresence(newPresenceAt(r.clock)))
 	t.Cleanup(r.s.Close)
 	r.s.client = srv.Client()
 	r.s.SetFrames(func(_ marotte.ChatID, n marotte.NotificationPayload) {

@@ -87,7 +87,6 @@ type Service struct {
 	// pushed at raise; zero while presence shows attended profiles means the tags are not matching.
 	suppressed map[marotte.PushKind]*atomic.Uint64
 	subject    string
-	dir        string
 	// frames publishes the page's notification frame; set once before the first Raise.
 	frames func(marotte.ChatID, marotte.NotificationPayload)
 	// ledger holds every undelivered notice (ledger.go).
@@ -107,12 +106,10 @@ func WithPresence(p *Presence) Option {
 
 // New creates a Service with the saved key, devices and preferences. subject is the VAPID subject. ctx is the service's
 // lifetime and is required; f stays open until Close has returned.
-func New(ctx context.Context, configDir string, f file, k keys, subject string, opts ...Option) *Service {
+func New(ctx context.Context, set *settings.Store, f file, k keys, subject string, opts ...Option) *Service {
 	ctx, cancel := context.WithCancel(ctx)
-	prefs := make(map[marotte.PushKind]bool, len(kindRegistry))
 	suppressed := make(map[marotte.PushKind]*atomic.Uint64, len(kindRegistry))
 	for _, kr := range kindRegistry {
-		prefs[kr.Kind] = kr.DefaultOn
 		suppressed[kr.Kind] = new(atomic.Uint64)
 	}
 	s := &Service{
@@ -122,10 +119,9 @@ func New(ctx context.Context, configDir string, f file, k keys, subject string, 
 		lastPush:   make(map[pushDebounceKey]time.Time),
 		suppressed: suppressed,
 		subject:    subject,
-		dir:        configDir,
 		lifetime:   ctx,
 		cancel:     cancel,
-		prefs:      prefs,
+		prefs:      ResolvePreferences(set.Now()),
 	}
 	for _, o := range opts {
 		o(s)
@@ -146,7 +142,6 @@ func New(ctx context.Context, configDir string, f file, k keys, subject string, 
 		slog.Error("push: the key or the devices cannot be read, so push is off until a restart", "error", err)
 		s.vapidPriv, s.vapidPub = nil, ""
 	}
-	s.loadPreferences(s.lifetime)
 	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapidPriv != nil)
 	return s
 }
@@ -209,92 +204,31 @@ func (s *Service) Wants(kind marotte.PushKind) bool {
 	return s.vapidPriv != nil && kind.Valid() && s.prefs[kind] && len(s.subs) > 0
 }
 
-// kindRegistry is the single source of truth for push kinds (validated against
-// marotte.PushKind.Valid at init). An empty SettingsKey is an unsilenceable floor
-// (PushKindPermission only); keyed entries take their defaults from settings.Default*.
+// kindRegistry is the single source of truth for push kinds.
 var kindRegistry = []KindPref{
-	{marotte.PushKindAgentFinished, settings.KeyNotifyAgentFinished, settings.DefaultNotifyAgentFinished},
-	{marotte.PushKindPRStatus, settings.KeyNotifyPRStatus, settings.DefaultNotifyPRStatus},
-	{marotte.PushKindRunOutcome, settings.KeyNotifyRunOutcome, settings.DefaultNotifyRunOutcome},
-	{marotte.PushKindSignIn, settings.KeyNotifySignIn, settings.DefaultNotifySignIn},
-	{marotte.PushKindBotRule, settings.KeyNotifyBotRule, settings.DefaultNotifyBotRule},
-	{marotte.PushKindPermission, "", true},
+	{marotte.PushKindAgentFinished, func(n *marotte.NotificationSettings) bool { return n.NotifyAgentFinished }},
+	{marotte.PushKindPRStatus, func(n *marotte.NotificationSettings) bool { return n.NotifyPRStatus }},
+	{marotte.PushKindRunOutcome, func(n *marotte.NotificationSettings) bool { return n.NotifyRunOutcome }},
+	{marotte.PushKindSignIn, func(n *marotte.NotificationSettings) bool { return n.NotifySignIn }},
+	{marotte.PushKindBotRule, func(n *marotte.NotificationSettings) bool { return n.NotifyBotRule }},
+	{marotte.PushKindPermission, nil},
 }
 
-// KindPref is one registered kind. Exported so the settings write path can
-// derive its preference map from this registry instead of keeping a third
-// hand-maintained copy beside marotte.pushKinds.
+// KindPref is one registered kind and its switch, nil for the permission ask: a turn waits for its answer, so only the
+// master switch silences it.
 type KindPref struct {
-	Kind        marotte.PushKind
-	SettingsKey string
-	DefaultOn   bool
+	Kind marotte.PushKind
+	On   func(*marotte.NotificationSettings) bool
 }
 
-// Kinds returns the registered kinds and their settings keys. A caller
-// wanting only the configurable ones filters on a non-empty SettingsKey.
-// Returns a copy so no consumer can reorder or extend the registry.
+// Kinds returns a copy of the registered kinds.
 func Kinds() []KindPref { return slices.Clone(kindRegistry) }
 
-func init() {
-	if err := validateKindRegistry(kindRegistry); err != nil {
-		panic("push: " + err.Error())
-	}
-}
-
-// validateKindRegistry enforces the two rules the registry's types cannot: the
-// registry must agree with marotte.PushKind.Valid(), and an empty SettingsKey
-// (an unconfigurable floor) is legal only for the permission kind, and only
-// when DefaultOn — otherwise a forgotten key would silently ship a
-// permanently-on, unwritable toggle.
-func validateKindRegistry(entries []KindPref) error {
-	for _, kr := range entries {
-		if !kr.Kind.Valid() {
-			return errors.New("kindRegistry contains invalid PushKind: " + string(kr.Kind))
-		}
-		if kr.SettingsKey != "" {
-			continue
-		}
-		if kr.Kind != marotte.PushKindPermission {
-			return errors.New("kindRegistry entry " + string(kr.Kind) +
-				" declares no settings key; only the permission floor may omit one")
-		}
-		if !kr.DefaultOn {
-			return errors.New("the keyless permission floor must be DefaultOn: " +
-				"an unanswered ask blocks the turn")
-		}
-	}
-	return nil
-}
-
-func (s *Service) loadPreferences(ctx context.Context) {
-	// Read without holding mu: settings.Read does disk I/O. An unreadable file resolves every kind's default.
-	d, _, err := settings.Read(ctx, s.dir)
-	if err != nil && ctx.Err() == nil {
-		slog.Warn("settings: read config.json for notification preferences", "error", err)
-	}
-	local := ResolvePreferences(d)
-	s.mu.Lock()
-	s.prefs = local
-	s.mu.Unlock()
-}
-
-// ResolvePreferences resolves every registered kind's enabled flag from d: the per-kind toggles,
-// then the master switch. A missing or undecodable value takes the kind's kindRegistry default.
-func ResolvePreferences(d settings.Document) map[marotte.PushKind]bool {
+// ResolvePreferences says of every kind whether it is on: its own switch, and the master switch over all of them.
+func ResolvePreferences(v *settings.Values) map[marotte.PushKind]bool {
 	prefs := make(map[marotte.PushKind]bool, len(kindRegistry))
 	for _, kr := range kindRegistry {
-		if kr.SettingsKey == "" {
-			prefs[kr.Kind] = kr.DefaultOn
-			continue
-		}
-		prefs[kr.Kind] = settings.LookupOr(d, kr.SettingsKey, kr.DefaultOn)
-	}
-	// The master switch is applied LAST so nothing re-widens it. Only an explicit false
-	// zeroes: its default is off while each kind has its own, so absent is not a decision.
-	if enabled := settings.LookupOr(d, settings.KeyNotificationsEnabled, true); !enabled {
-		for kind := range prefs {
-			prefs[kind] = false
-		}
+		prefs[kr.Kind] = v.NotificationsEnabled && (kr.On == nil || kr.On(&v.NotificationSettings))
 	}
 	return prefs
 }

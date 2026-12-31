@@ -19,7 +19,6 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -100,17 +99,18 @@ const (
 
 // Generator produces steering files for kiro-cli.
 type Generator struct {
-	mcpSnapshot   func() MCPSnapshot
-	forgeSnapshot func() ForgeSnapshot
-	sshSnapshot   func() SSHSnapshot
-	toolsSnapshot func() (ToolsSnapshot, bool)
-	memoryOn      func() bool
-	kiroCLI       func() string
-	workDir       string
-	configDir     string
-	toolsDir      string
-	serverAddr    string
-	mu            sync.Mutex // guards the snapshot callbacks, untrusted and diskUntrusted
+	mcpSnapshot    func() MCPSnapshot
+	forgeSnapshot  func() ForgeSnapshot
+	sshSnapshot    func() SSHSnapshot
+	toolsSnapshot  func() (ToolsSnapshot, bool)
+	memoryOn       func() bool
+	kiroCLI        func() string
+	additionalDirs func() []string
+	workDir        string
+	configDir      string
+	toolsDir       string
+	serverAddr     string
+	mu             sync.Mutex // guards the snapshot callbacks, untrusted and diskUntrusted
 	// genMu is held from the snapshots to the write, so an older generation never overwrites a newer one.
 	genMu     sync.Mutex
 	untrusted bool
@@ -122,9 +122,11 @@ type Generator struct {
 type Config struct {
 	// KiroCLI answers the active kiro-cli's absolute path, read per render, or "" when none is active; nil or ""
 	// leaves out the runtime line, whose root depends on the binary.
-	KiroCLI   func() string
-	WorkDir   string
-	ConfigDir string
+	KiroCLI func() string
+	// AdditionalDirs answers the folders beyond the workspace that agents may reach now; nil is none.
+	AdditionalDirs func() []string
+	WorkDir        string
+	ConfigDir      string
 	// ToolsDir is the tools engine's root, which need not sit under ConfigDir, or "" when the
 	// engine has no usable one.
 	ToolsDir string
@@ -136,6 +138,7 @@ type Config struct {
 func New(c Config) *Generator {
 	return &Generator{
 		workDir: c.WorkDir, configDir: c.ConfigDir, toolsDir: c.ToolsDir, serverAddr: c.ServerAddr, kiroCLI: c.KiroCLI,
+		additionalDirs: c.AdditionalDirs,
 	}
 }
 
@@ -299,8 +302,9 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 	}
 	writeSSHHosts(&b, ssh)
 	writeWorkspace(ctx, &b, g.workDir, untrusted)
-	granted, _, _ := settings.AgentDirs{Workspace: g.workDir, Config: g.configDir}.Granted(ctx)
-	writeAdditionalDirs(&b, granted, g.configDir)
+	if g.additionalDirs != nil {
+		writeAdditionalDirs(&b, g.additionalDirs())
+	}
 	if memoryOn {
 		writeMemory(ctx, &b, g.workDir)
 	}

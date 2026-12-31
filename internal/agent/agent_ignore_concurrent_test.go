@@ -5,26 +5,18 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-func writeIgnoreFiles(t *testing.T, dir string, entries []string) {
+func writeIgnoreFiles(t *testing.T, set *settings.Store, entries []string) {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{settings.KeyAgentIgnoreFiles: entries})
-	if err != nil {
-		t.Fatalf("marshal settings: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, settings.Filename), body, 0o600); err != nil {
-		t.Fatalf("write settings: %v", err)
-	}
+	writeSetting(t, set, settings.KeyAgentIgnoreFiles, entries)
 }
 
 // engineSpawnProbe holds the engine's Start at its gate until released, and reports when Start was entered.
@@ -36,7 +28,7 @@ type engineSpawnProbe struct {
 }
 
 // newSpawnProbeHub builds a runtime whose engine spawn parks until the probe is released; save runs mid-spawn.
-func newSpawnProbeHub(t *testing.T, dir string) (*Runtime, *engineSpawnProbe) {
+func newSpawnProbeHub(t *testing.T, set *settings.Store) (*Runtime, *engineSpawnProbe) {
 	t.Helper()
 	p := &engineSpawnProbe{arrival: make(chan struct{}), release: make(chan struct{})}
 	p.released = sync.OnceFunc(func() { close(p.release) })
@@ -46,7 +38,7 @@ func newSpawnProbeHub(t *testing.T, dir string) (*Runtime, *engineSpawnProbe) {
 	p.src = src
 	cs := newTestChatStore(t)
 	// Not newRuntimeOn: the boot it waits for is the spawn this probe holds.
-	h := newRuntimeUnbooted(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
+	h := newRuntimeUnbooted(context.Background(), t.TempDir(), src, cs, WithSettings(set))
 	cs.wire(h)
 	// Released on every exit path, or a parked spawn turns a failed assertion into a hang.
 	t.Cleanup(func() { p.released(); shutdownHub(t, h) })
@@ -57,12 +49,12 @@ func newSpawnProbeHub(t *testing.T, dir string) (*Runtime, *engineSpawnProbe) {
 // before its Start returned, so only the spawn's own send can carry the new list.
 func TestEngineSpawn_AConcurrentIgnoreSaveReachesTheSpawningEngine(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeIgnoreFiles(t, dir, []string{"pre.ignore"})
-	h, probe := newSpawnProbeHub(t, dir)
+	set := testsupport.Settings(t, `{}`)
+	writeIgnoreFiles(t, set, []string{"pre.ignore"})
+	h, probe := newSpawnProbeHub(t, set)
 
 	<-probe.arrival
-	writeIgnoreFiles(t, dir, []string{"post.ignore"})
+	writeIgnoreFiles(t, set, []string{"post.ignore"})
 	h.ReconcileSessionSettings(t.Context())
 	if got := probe.src.lane.notified(marotte.MethodPolicyIgnoreFilesChanged); len(got) != 0 {
 		t.Errorf("ignore-list pushes written before the engine was ready = %v, want none", got)
@@ -79,12 +71,12 @@ func TestEngineSpawn_AConcurrentIgnoreSaveReachesTheSpawningEngine(t *testing.T)
 // A mid-spawn timeout save reaches the engine through its own resolver.
 func TestEngineSpawn_AConcurrentTimeoutSaveReachesTheSpawningEngine(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeAgentSettings(t, dir, `{"terminal_command_timeout_ms": 30000}`)
-	h, probe := newSpawnProbeHub(t, dir)
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{"terminal_command_timeout_ms": 30000}`)
+	h, probe := newSpawnProbeHub(t, set)
 
 	<-probe.arrival
-	writeAgentSettings(t, dir, `{"terminal_command_timeout_ms": 300000}`)
+	testsupport.Set(t, set, `{"terminal_command_timeout_ms": 300000}`)
 	h.ReconcileSessionSettings(t.Context())
 	if got := probe.src.lane.notified(marotte.MethodTerminalSettingsChanged); len(got) != 0 {
 		t.Errorf("shell-timeout pushes written before the engine was ready = %v, want none", got)
@@ -100,11 +92,11 @@ func TestEngineSpawn_AConcurrentTimeoutSaveReachesTheSpawningEngine(t *testing.T
 // A settings write sends the shell timeout once, on the engine, however many sessions are open.
 func TestSettingsWrite_SendsTheShellTimeoutOnceOnTheEngine(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeAgentSettings(t, dir, `{"terminal_command_timeout_ms": 30000}`)
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{"terminal_command_timeout_ms": 30000}`)
 	cs := newTestChatStore(t)
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(dir))
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	for _, id := range []marotte.ChatID{"c1", "c2"} {
@@ -117,7 +109,7 @@ func TestSettingsWrite_SendsTheShellTimeoutOnceOnTheEngine(t *testing.T) {
 	}
 	before := len(src.lane.notified(marotte.MethodTerminalSettingsChanged))
 
-	writeAgentSettings(t, dir, `{"terminal_command_timeout_ms": 45000}`)
+	testsupport.Set(t, set, `{"terminal_command_timeout_ms": 45000}`)
 	h.ReconcileSessionSettings(t.Context())
 
 	frames := src.lane.notified(marotte.MethodTerminalSettingsChanged)[before:]

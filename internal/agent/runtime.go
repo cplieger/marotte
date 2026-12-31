@@ -33,6 +33,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/subject"
@@ -72,6 +73,7 @@ type lifetime struct {
 	shutdownCancel    context.CancelFunc
 	effortDefaults    *effortDefaultsWriter
 	done              chan struct{}
+	settings          *settings.Store
 	configDir         string
 	workDir           string
 	agentShell        string
@@ -372,8 +374,6 @@ type Runtime struct {
 	kiroNotices kiroNotices
 	// db holds the logs of workflow runs, nil for none.
 	db *store.DB
-	// configDoc owns whether config.json reads and the values every spawn, restart decision and session door read.
-	configDoc lastReadable
 	// bootPass guards the boot observer pass (onEngineReady).
 	bootPass sync.Once
 	// sessionExportMu serializes session exports: KAS writes each to a fixed file name per process.
@@ -388,6 +388,11 @@ type Option func(*Runtime)
 // checkpoints, and ignore rules.
 func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
+}
+
+// WithSettings gives what people set; without it the defaults hold.
+func WithSettings(s *settings.Store) Option {
+	return func(h *Runtime) { h.lifecycle.settings = s }
 }
 
 // WithStore gives the database that holds the chats and what was set up, for the logs of workflow runs and the tool
@@ -535,6 +540,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	lc := &lifetime{
 		workDir:           workDir,
 		uploadsDir:        marotte.DefaultUploadDir,
+		settings:          settings.InMemory(settings.AgentDirs{Workspace: workDir}),
 		done:              make(chan struct{}),
 		kiroTelemetry:     newCachedField(kiroSettingsPath(), kiroTelemetryKey, kiroTelemetryDefault),
 		kiroHookStatus:    newCachedField(kiroSettingsPath(), marotte.KiroHookStatusKey, true),
@@ -611,6 +617,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	for _, o := range opts {
 		o(h)
 	}
+	lc.settings.OnSave(h.Broadcast)
 	if h.push != nil {
 		h.push.SetFrames(func(chatID marotte.ChatID, n marotte.NotificationPayload) {
 			sseP.emit(marotte.NewEvent(marotte.EventNotification, chatID, n))
@@ -778,7 +785,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	runs.gate.wire(h.signin.answerability())
 	h.signin.onAnswerability(runs.gateMoved)
 	requireCollaborators(h)
-	h.sessionSeen.chat, _ = h.sessionFingerprint(lc.shutdownCtx)
+	h.sessionSeen.chat, _ = h.sessionFingerprint()
 	lc.loops.Go(func() { h.powers.syncLoop(lc.shutdownCtx, lc.done) })
 	lc.loops.Go(func() { runs.attention.loop(lc.done) })
 	h.engine.start()
@@ -796,8 +803,8 @@ func resolveAgentShell() string {
 }
 
 // sessionRoots is the workspace roots a chat session door opens over: its cwd, then the additional directories.
-func (rt *Runtime) sessionRoots(ctx context.Context) []string {
-	return append([]string{rt.lifecycle.workDir}, rt.readSessionSettings(ctx).AdditionalDirectories...)
+func (rt *Runtime) sessionRoots() []string {
+	return append([]string{rt.lifecycle.workDir}, rt.readSessionSettings().AdditionalDirectories...)
 }
 
 // MCPRegistry returns the MCP runtime registry as a RouteRegistrar.
@@ -1074,10 +1081,4 @@ func (rt *Runtime) HeldSessions(context.Context) ([]string, error) {
 		}
 	}
 	return ids, nil
-}
-
-// configDocument is every config.json value a spawn, a restart decision or a session door reads, through the configDoc
-// owner. While config.json cannot be read it answers the last readable generation, or the defaults when none was.
-func (rt *Runtime) configDocument(ctx context.Context) (configDocument, docSource) {
-	return rt.configDoc.read(ctx, rt.lifecycle.configDir, readConfigDocument)
 }

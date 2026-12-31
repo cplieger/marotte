@@ -14,45 +14,6 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 )
 
-type liveSettings struct {
-	notifications     map[marotte.PushKind]bool
-	ignoreFiles       []string
-	terminalTimeoutMs int
-	// readable is false over a document that cannot be read or parsed: nothing is pushed.
-	readable        bool
-	ignoreReadable  bool
-	mcpWaitForReady bool
-	debugLogs       bool
-}
-
-// readLiveSettings takes every field from one parsed generation of config.json (readSnapshot); over an unreadable one
-// it decodes nothing.
-func readLiveSettings(ctx context.Context, configDir string, fields func(settings.Document) liveSettings) liveSettings {
-	doc, _, readable := readSnapshot(ctx, configDir)
-	if !readable {
-		return liveSettings{}
-	}
-	now := fields(doc)
-	now.readable = true
-	return now
-}
-
-func readLiveFields(d settings.Document) liveSettings {
-	files, ignoreErr := readAgentIgnoreFiles(d)
-	return liveSettings{
-		ignoreFiles:       files,
-		ignoreReadable:    ignoreErr == nil,
-		terminalTimeoutMs: terminalCommandTimeoutMs(d),
-		mcpWaitForReady:   settings.MCPWaitForReadyIn(d),
-		debugLogs:         settings.DebugLogsIn(d),
-		notifications:     push.ResolvePreferences(d),
-	}
-}
-
-func (rt *Runtime) liveSettings(ctx context.Context) liveSettings {
-	return readLiveSettings(ctx, rt.lifecycle.configDir, readLiveFields)
-}
-
 // surfaceLock serializes the live pushes to one surface and is ready at its zero value. A channel rather than a
 // sync.Mutex, so a waiter can give up with its caller and testing/synctest counts a parked waiter as durably blocked.
 type surfaceLock struct {
@@ -90,10 +51,9 @@ type engineLive struct {
 	terminalKnown     bool
 }
 
-// syncLive sends the engine each live setting the document holds that it has not confirmed, once for every session.
-// The document is read under the engine's live lock, so a later push never carries an older read. A down engine reads
-// the document itself at its spawn. A failed push keeps the record, so the next use resends.
-func (o *engineOwner) syncLive(ctx context.Context, read func(context.Context) liveSettings) {
+// syncLive sends the engine each live setting it has not confirmed, once for every session. They are read under the
+// engine's live lock, so a later push never carries an older read. A down engine reads them itself at its spawn. A failed push keeps the record, so the next use resends.
+func (o *engineOwner) syncLive(ctx context.Context, read func() *settings.Values) {
 	if !o.liveLock.lock(ctx) {
 		return
 	}
@@ -109,17 +69,14 @@ func (o *engineOwner) syncLive(ctx context.Context, read func(context.Context) l
 			"generation", gen, "enabled", cc.Enabled, "opt_in", cc.OptIn, "error", err)
 	}
 	cancel()
-	now := read(ctx)
-	if !now.readable {
-		return
+	now := read()
+	if files := settings.AgentIgnoreList(now.AgentIgnoreFiles); !slices.Equal(o.live.ignoreFiles, files) &&
+		notifyLive(ctx, h, marotte.MethodPolicyIgnoreFilesChanged, map[string]any{marotte.ParamIgnoreFiles: files}) {
+		o.live.ignoreFiles = files
 	}
-	if now.ignoreReadable && !slices.Equal(o.live.ignoreFiles, now.ignoreFiles) &&
-		notifyLive(ctx, h, marotte.MethodPolicyIgnoreFilesChanged, map[string]any{marotte.ParamIgnoreFiles: now.ignoreFiles}) {
-		o.live.ignoreFiles = now.ignoreFiles
-	}
-	if (!o.live.terminalKnown || o.live.terminalTimeoutMs != now.terminalTimeoutMs) &&
-		notifyLive(ctx, h, marotte.MethodTerminalSettingsChanged, marotte.TerminalSettingsParams(now.terminalTimeoutMs)) {
-		o.live.terminalTimeoutMs, o.live.terminalKnown = now.terminalTimeoutMs, true
+	if ms := now.TerminalCommandTimeoutMs; (!o.live.terminalKnown || o.live.terminalTimeoutMs != ms) &&
+		notifyLive(ctx, h, marotte.MethodTerminalSettingsChanged, marotte.TerminalSettingsParams(ms)) {
+		o.live.terminalTimeoutMs, o.live.terminalKnown = ms, true
 	}
 }
 
@@ -135,14 +92,9 @@ func notifyLive(ctx context.Context, h engineHandle, method string, params any) 
 }
 
 // processLive serializes the syncs of the settings this server applies itself (log level, notification toggles)
-// and of the KAS MCP file it renders. Each sync compares the document with what its collaborator reports in force,
+// and of the KAS MCP file it renders. Each sync compares the settings with what its collaborator reports in force,
 // so a value applied before the runtime existed, or never applied, is compared as it stands.
-type processLive struct {
-	lock surfaceLock
-	// reported is what the unreadable ignore list report last said, so a spell is reported once per answer, not at
-	// every use; ignoreReportNone while the list reads.
-	reported ignoreReport
-}
+type processLive struct{ lock surfaceLock }
 
 // syncProcessLive gives up once ignorePushTimeout or ctx's deadline passes, whichever is first, across the lock wait and
 // the MCP render alike; what it skipped is retried at the next chat message or settings write.
@@ -152,20 +104,18 @@ func (rt *Runtime) syncProcessLive(ctx context.Context) {
 	p := &rt.processLive
 	if !p.lock.lock(ctx) {
 		warnIfLockWaitTimedOut(ctx, "settings: another live-settings sync held the lock past the bound; "+
-			"the MCP render, log level, notification preferences and the unreadable agent ignore list report are retried at the next "+
-			"chat message or settings write")
+			"the MCP render, log level and notification preferences are retried at the next chat message or settings write")
 		return
 	}
 	defer p.lock.unlock()
 	deadline, _ := ctx.Deadline()
 	ctx = heldContext(ctx)
-	now := rt.liveSettings(ctx)
-	rt.noteIgnoreReadable(ctx, now.ignoreReadable)
-	if !now.readable {
+	if !rt.lifecycle.settings.Known() {
 		return
 	}
+	now := rt.lifecycle.settings.Now()
 	if rt.mcpRender != nil {
-		if rendered, known := rt.mcpRender.RenderedWaitForReady(); !known || rendered != now.mcpWaitForReady {
+		if rendered, known := rt.mcpRender.RenderedWaitForReady(); !known || rendered != now.MCPWaitForReady {
 			rctx, rcancel := context.WithDeadline(ctx, deadline)
 			err := rt.mcpRender.RenderKASConfig(rctx)
 			rcancel()
@@ -181,11 +131,11 @@ func (rt *Runtime) syncProcessLive(ctx context.Context) {
 			}
 		}
 	}
-	if rt.debugLogs != nil && rt.setDebugLogs != nil && rt.debugLogs() != now.debugLogs {
-		rt.setDebugLogs(now.debugLogs)
+	if rt.debugLogs != nil && rt.setDebugLogs != nil && rt.debugLogs() != now.DebugLogs {
+		rt.setDebugLogs(now.DebugLogs)
 	}
-	if rt.push != nil && !maps.Equal(rt.push.Preferences(), now.notifications) {
-		rt.push.SetPreferences(now.notifications)
+	if prefs := push.ResolvePreferences(now); rt.push != nil && !maps.Equal(rt.push.Preferences(), prefs) {
+		rt.push.SetPreferences(prefs)
 	}
 }
 
@@ -194,14 +144,4 @@ func warnIfLockWaitTimedOut(ctx context.Context, msg string) {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		slog.Warn(msg)
 	}
-}
-
-// noteIgnoreReadable runs under processLive.lock.
-func (rt *Runtime) noteIgnoreReadable(ctx context.Context, readable bool) {
-	p := &rt.processLive
-	if readable {
-		p.reported = ignoreReportNone
-		return
-	}
-	p.reported = rt.reportIgnoreFilesUnreadable(ctx, p.reported)
 }

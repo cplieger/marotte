@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type parkedPush struct {
@@ -26,14 +27,14 @@ func (p *parkedPush) SetPreferences(prefs map[marotte.PushKind]bool) {
 func TestSyncProcessLive_TogglesReadBeforeAHandEditCannotLandAfterTheOpenThatReadIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		configDir := t.TempDir()
+		set := testsupport.Settings(t, `{}`)
 		push := &parkedPush{liveRecorder: newLiveRecorder(t), entered: make(chan struct{}), release: make(chan struct{})}
-		h := reopenFixtureIn(t, configDir, nil, WithPush(push))
-		rewriteConfigByHand(t, configDir, `{"notify_pr_status":true}`)
+		h := reopenFixtureIn(t, set, nil, WithPush(push))
+		testsupport.Set(t, set, `{"notify_pr_status":true,"notifications_enabled":true}`)
 
 		go h.syncProcessLive(t.Context())
 		<-push.entered
-		rewriteConfigByHand(t, configDir, `{"notify_pr_status":false}`)
+		testsupport.Set(t, set, `{"notify_pr_status":false,"notifications_enabled":true}`)
 		opened := make(chan error, 1)
 		go func() {
 			_, err := h.coord.openReleased(t.Context(), "c1", "")

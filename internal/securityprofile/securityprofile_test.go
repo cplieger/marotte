@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -22,9 +23,9 @@ func storeOver(t *testing.T, live []marotte.PolicyRule) (*Store, string) {
 	home := t.TempDir()
 	testhome.SetVar(t, "HOME", home)
 	s := &Store{
-		List:      func(context.Context, string) ([]marotte.PolicyRule, error) { return live, nil },
-		ConfigDir: t.TempDir(),
-		WorkDir:   t.TempDir(),
+		List:     func(context.Context, string) ([]marotte.PolicyRule, error) { return live, nil },
+		Settings: testsupport.Settings(t, `{}`),
+		WorkDir:  t.TempDir(),
 	}
 	path, err := policyfile.PathFor(policyfile.ScopeUser, policyfile.Roots{KiroHome: filepath.Join(home, ".kiro"), WorkDir: s.WorkDir})
 	if err != nil {
@@ -38,7 +39,7 @@ func TestCustomize_SwitchesToCustomWithThePresetsInForce(t *testing.T) {
 		{Capability: "fs_read", Effect: "allow", Scope: "session", Source: "preset:read-workspace", Match: []string{"/w/**"}},
 		{Capability: "shell", Effect: "allow", Scope: "session", Source: "consent"},
 	})
-	if got := s.Active(t.Context()); got != policyfile.DefaultProfile {
+	if got := s.Active(); got != policyfile.DefaultProfile {
 		t.Fatalf("Setup: Active = %q, want the default %q", got, policyfile.DefaultProfile)
 	}
 
@@ -46,7 +47,7 @@ func TestCustomize_SwitchesToCustomWithThePresetsInForce(t *testing.T) {
 		t.Fatalf("Customize = %v", err)
 	}
 
-	if got := s.Active(t.Context()); got != policyfile.ProfileCustom {
+	if got := s.Active(); got != policyfile.ProfileCustom {
 		t.Errorf("Active after Customize = %q, want %q", got, policyfile.ProfileCustom)
 	}
 	f, err := policyfile.Load(userPath)
@@ -104,7 +105,7 @@ func TestCustomize_RefusesWithoutALivePolicy(t *testing.T) {
 			if err := s.Customize(t.Context()); !errors.Is(err, ErrNoLivePolicy) {
 				t.Fatalf("Customize = %v, want ErrNoLivePolicy", err)
 			}
-			if got := s.Active(t.Context()); got == policyfile.ProfileCustom {
+			if got := s.Active(); got == policyfile.ProfileCustom {
 				t.Error("a refused Customize switched the profile to custom")
 			}
 			if f, err := policyfile.Load(userPath); err != nil || len(f.Rules) != 0 {
@@ -191,9 +192,7 @@ func TestCustomize_AFailedPersistRestoresTheUserFileWithItsOtherKeys(t *testing.
 	if err := os.WriteFile(userPath, []byte("policies:\n  - dev-shell\nrules:\n  - capability: shell\n    effect: ask\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.ConfigDir, "config.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	swapSeam(t, &persistCustom, func(*Store, context.Context, string) error { return errors.New("the disk is full") })
 
 	err := s.Customize(t.Context())
 	if err == nil || errors.Is(err, ErrRestoreFailed) {
@@ -307,7 +306,7 @@ func TestCustomize_ABusyFileReturnsErrBusyAndSwitchesNothing(t *testing.T) {
 	if !errors.Is(err, policyfile.ErrBusy) {
 		t.Errorf("Customize = %v, want an error matching policyfile.ErrBusy", err)
 	}
-	if got := s.Active(t.Context()); got != policyfile.ProfileReadOnly {
+	if got := s.Active(); got != policyfile.ProfileReadOnly {
 		t.Errorf("Active = %q, want the profile unchanged %q", got, policyfile.ProfileReadOnly)
 	}
 	if got, _ := os.ReadFile(userPath); string(got) != body {
@@ -318,14 +317,14 @@ func TestCustomize_ABusyFileReturnsErrBusyAndSwitchesNothing(t *testing.T) {
 // Customize decides on the default profile while none is saved, and a saved choice, Trusted included, is never moved
 // by it.
 func TestActive_IsTheDefaultProfileUntilOneIsSaved(t *testing.T) {
-	s := &Store{ConfigDir: t.TempDir()}
-	if got := s.Active(t.Context()); got != policyfile.ProfileDelegated {
+	s := &Store{Settings: testsupport.Settings(t, `{}`)}
+	if got := s.Active(); got != policyfile.ProfileDelegated {
 		t.Errorf("Active on a fresh config = %q, want %q", got, policyfile.ProfileDelegated)
 	}
 	if err := s.Select(t.Context(), policyfile.ProfileTrusted); err != nil {
 		t.Fatalf("Select: %v", err)
 	}
-	if got := s.Active(t.Context()); got != policyfile.ProfileTrusted {
+	if got := s.Active(); got != policyfile.ProfileTrusted {
 		t.Errorf("Active after saving trusted = %q, want %q", got, policyfile.ProfileTrusted)
 	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -397,6 +398,14 @@ type seamBoot struct {
 	stopped          bool
 }
 
+// seamSettings are the settings of each root, which a restart over it finds again.
+var seamSettings sync.Map
+
+func settingsAt(root string) *settings.Store {
+	st, _ := seamSettings.Load(root)
+	return st.(*settings.Store)
+}
+
 func seamRoot(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
@@ -407,7 +416,8 @@ func seamRoot(t *testing.T) string {
 	if got := workspace.KiroHome(); got != filepath.Join(root, ".kiro") {
 		t.Fatalf("KIRO_HOME resolves to %q, want the fixture's %q", got, filepath.Join(root, ".kiro"))
 	}
-	writeConfig(t, filepath.Join(root, "config.json"), fmt.Sprintf(`{"chat_retention_days":%d}`, seamRetentionDays))
+	seamSettings.Store(root, testsupport.Settings(t, fmt.Sprintf(`{"chat_retention_days":%d}`, seamRetentionDays)))
+	t.Cleanup(func() { seamSettings.Delete(root) })
 	return root
 }
 
@@ -443,10 +453,11 @@ func bootSeamOn(t *testing.T, root string, src agent.EngineSource, eng *seamEngi
 		t.Fatalf("Setup: chat store: %v", err)
 	}
 	b.leases = openRunLeaseStore(ctx, db)
-	b.tabs = openTabStore(ctx, db, root)
+	b.tabs = openTabStore(ctx, db, settingsAt(root).Now().HistoryWindow())
 	reaper := kirosession.New(b.sessionsDir, b.workDir, true)
 	b.h = agent.New(ctx, b.workDir, src, b.chats,
 		agent.WithConfigDir(root),
+		agent.WithSettings(settingsAt(root)),
 		agent.WithSessionReaper(reaper),
 		agent.WithRunLeases(b.leases),
 		agent.WithTabs(b.tabs))
@@ -458,7 +469,7 @@ func bootSeamOn(t *testing.T, root string, src agent.EngineSource, eng *seamEngi
 	listenerBound := make(chan struct{})
 	close(listenerBound)
 	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), time.Time{}, listenerBound)
-	b.sched = wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
+	b.sched = wireRetention(ctx, settingsAt(root), b.chats, b.h,
 		&retentionStores{reaper: reaper, clock: clockOfARunningOne(t), removes: true})
 	b.schedCtx, b.schedStop = context.WithCancel(ctx)
 	b.mux = http.NewServeMux()

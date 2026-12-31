@@ -34,10 +34,10 @@ func (s *Server) handlePolicyProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleProfileView reads config.json, KAS's sessionless preset-stores read and the permission files it names,
+// handleProfileView reads the settings, KAS's sessionless preset-stores read and the permission files it names,
 // never an observer pass, because the pill reads it on every chat it opens.
 func (s *Server) handleProfileView(w http.ResponseWriter, r *http.Request) {
-	profile, _ := s.agent.SecurityProfileChoice(r.Context())
+	profile, _ := s.agent.SecurityProfileChoice()
 	httpserver.WriteJSON(w, marotte.SecurityProfileView{
 		Profiles:    securityProfileCatalog(),
 		Default:     profile,
@@ -139,10 +139,7 @@ func (s *Server) writeCustomizeError(ctx context.Context, w http.ResponseWriter,
 }
 
 func (s *Server) profiles() *securityprofile.Store {
-	store := &securityprofile.Store{ConfigDir: s.configDir, WorkDir: s.workDir}
-	if s.agent != nil {
-		store.Publish = s.agent.Broadcast
-	}
+	store := &securityprofile.Store{Settings: s.settings, WorkDir: s.workDir}
 	if s.policy != nil {
 		store.List = s.policy.PolicyList
 	}

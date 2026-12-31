@@ -50,7 +50,7 @@ func (rt *Runtime) ensureChatMessaging(ctx context.Context, chatID marotte.ChatI
 	if !ok {
 		return
 	}
-	on := chatMessagingOn(rt.readSessionSettings(ctx).Features.Messaging, rec)
+	on := chatMessagingOn(rt.readSessionSettings().Features.Messaging, rec)
 	err = sb.use(ctx, func(ctx context.Context, s engineSession) error { return s.EnsureMessaging(ctx, on) })
 	switch {
 	case err == nil:

@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -21,7 +20,7 @@ import (
 // startCloseHub is a runtime with a tab store and c1 a Bot draft in an open tab, its sessions on br.
 func startCloseHub(t *testing.T, br *fakeBridge) (*Runtime, *testChatStore, *tabs.Store, marotte.TabSubject) {
 	t.Helper()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}

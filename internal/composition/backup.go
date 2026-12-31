@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/push"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
@@ -28,7 +29,7 @@ import (
 )
 
 // setupParts are the tables in marotte.db.
-var setupParts = []sqlitestore.Part{forges.Part, specapproval.Part, agePart, signin.Part, secretstore.Part, push.Part}
+var setupParts = slices.Concat(settings.Parts, []sqlitestore.Part{forges.Part, specapproval.Part, agePart, signin.Part, secretstore.Part, push.Part})
 
 // StoreCommand is the subcommand a person uses on the server while marotte is stopped: it checks the chats, makes a
 // backup and brings one back.

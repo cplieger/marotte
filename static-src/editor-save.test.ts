@@ -267,11 +267,11 @@ describe("saving from the editor", () => {
 });
 
 describe("a save whose file's owner wrote other bytes than were sent", () => {
-  const CONFIG = "/config/config.json";
+  const CONFIG = "/config/tools.json";
   const OTHER = "/workspace/other.txt";
   const READ = '{"theme":"dark"}\n';
   const SENT = '{"theme":"light"}\n';
-  // config.json's owner keeps its own key order and stamps the next version.
+  // The file's owner keeps its own key order and stamps the next version.
   const WRITTEN = '{\n  "settings_epoch": "e1",\n  "settings_version": 8,\n  "theme": "light"\n}\n';
 
   const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
@@ -289,7 +289,7 @@ describe("a save whose file's owner wrote other bytes than were sent", () => {
     renamable: true,
   });
 
-  /** Open config.json as READ, replace the buffer with SENT, and press Save. */
+  /** Open the file as READ, replace the buffer with SENT, and press Save. */
   function saveSent(): ReturnType<typeof freshState> {
     const state = openForEdit(READ, CONFIG);
     area().value = SENT;

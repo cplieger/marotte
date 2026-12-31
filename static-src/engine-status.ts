@@ -91,8 +91,8 @@ export function reasonRow(reason: string): EngineRow | null {
 
 const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 
-/** The pending banner's sentence for `reasons`; `configUnreadable` says the restart waits for config.json. */
-export function restartPendingText(reasons: readonly string[], configUnreadable = false): string {
+/** The pending banner's sentence for `reasons`. */
+export function restartPendingText(reasons: readonly string[]): string {
   const version = reasons.includes(REASON_KIRO_CLI_VERSION);
   const account = reasons.includes(REASON_ACCOUNT_SWITCH);
   const signOut = reasons.includes(REASON_SIGN_OUT);
@@ -121,12 +121,7 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
   if (provider) {
     sentences.push("The organization sign-in change applies after the agent engine restarts.");
   }
-  sentences.push(
-    configUnreadable
-      ? "config.json cannot be read, so the restart waits. After you fix the file, choose Restart now, or send a " +
-          "message or change a setting and it restarts by itself when nothing is running."
-      : "It restarts by itself when nothing is running.",
-  );
+  sentences.push("It restarts by itself when nothing is running.");
   return sentences.join(" ");
 }
 
@@ -225,7 +220,7 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   [
     "workspace_trust_unknown",
-    "marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+    "marotte cannot tell which Workspace trust you chose: what you saved cannot be read, or it is neither Trusted nor Untrusted. Choose Workspace trust in Settings again. If that cannot be saved, marotte's log says why.",
   ],
 ]);
 
@@ -352,7 +347,7 @@ function paintBanner(s: EngineStatus | null): void {
   showBanner(
     GLOBAL_BANNER,
     PENDING_CODE,
-    restartPendingText(s.restart.reasons, s.restart.config_unreadable),
+    restartPendingText(s.restart.reasons),
     "info",
     false,
     {

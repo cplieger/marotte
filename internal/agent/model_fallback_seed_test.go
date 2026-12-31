@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fallbackView is a _kiro/configuration/state notification over one of the kiro-cli 3.2.1 connection views in
@@ -82,40 +83,20 @@ func (w *fallbackWrites) sorted() []string {
 	return slices.Sorted(slices.Values(w.got))
 }
 
-func seededModels(t *testing.T, dir string) []string {
+func seededModels(t *testing.T, set *settings.Store) (out []string) {
 	t.Helper()
-	doc, err := settings.Stored(dir)
-	if err != nil {
-		t.Fatalf("read config.json: %v", err)
-	}
-	var out []string
-	if raw, ok := doc[settings.KeyModelFallbackSeeded]; ok {
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatalf("decode %s: %v", settings.KeyModelFallbackSeeded, err)
-		}
-	}
+	set.Recall(settings.KeyModelFallbackSeeded, &out)
 	return out
 }
 
-func writeConfig(t *testing.T, dir string, doc map[string]any) {
+func seedHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *fallbackWrites, *settings.Store) {
 	t.Helper()
-	body, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatalf("marshal config.json: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, settings.Filename), body, 0o600); err != nil {
-		t.Fatalf("write config.json: %v", err)
-	}
-}
-
-func seedHub(t *testing.T, opts ...Option) (*Runtime, *fakeBridge, *fallbackWrites, string) {
-	t.Helper()
-	dir := t.TempDir()
-	h, _, br := newTestHub(t, append([]Option{WithConfigDir(dir)}, opts...)...)
+	set := testsupport.Settings(t, `{}`)
+	h, _, br := newTestHub(t, append([]Option{WithSettings(set)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	w := &fallbackWrites{}
 	br.setOnCall(w.hook)
-	return h, br, w, dir
+	return h, br, w, set
 }
 
 func pushView(t *testing.T, h *Runtime, msg *marotte.RPCResponse) {
@@ -131,7 +112,7 @@ func pushView(t *testing.T, h *Runtime, msg *marotte.RPCResponse) {
 var capturedVendorSeeds = []string{"model-a=model-k", "model-b=model-j", "model-i=model-k", "model-p=model-k"}
 
 func TestSeedModelFallbacks_WritesKirosDefaultOncePerModel(t *testing.T) {
-	h, _, w, dir := seedHub(t)
+	h, _, w, set := seedHub(t)
 
 	pushView(t, h, fallbackView(t, "connection", nil))
 
@@ -139,7 +120,7 @@ func TestSeedModelFallbacks_WritesKirosDefaultOncePerModel(t *testing.T) {
 		t.Errorf("fallback writes = %v, want Kiro's default for each model that has one: %v", got, capturedVendorSeeds)
 	}
 	want := []string{"model-a", "model-b", "model-i", "model-p"}
-	if got := seededModels(t, dir); !slices.Equal(got, want) {
+	if got := seededModels(t, set); !slices.Equal(got, want) {
 		t.Errorf("%s = %v, want %v", settings.KeyModelFallbackSeeded, got, want)
 	}
 	for _, f := range h.config.ModelFallbacks() {
@@ -156,7 +137,7 @@ func TestSeedModelFallbacks_WritesKirosDefaultOncePerModel(t *testing.T) {
 }
 
 func TestSeedModelFallbacks_RecordsAChosenRowWithoutWritingIt(t *testing.T) {
-	h, _, w, dir := seedHub(t)
+	h, _, w, set := seedHub(t)
 
 	pushView(t, h, fallbackView(t, "connection_configured", nil))
 
@@ -164,13 +145,13 @@ func TestSeedModelFallbacks_RecordsAChosenRowWithoutWritingIt(t *testing.T) {
 	if got := w.sorted(); !slices.Equal(got, want) {
 		t.Errorf("fallback writes = %v, want %v: model-a already has the account's model-b", got, want)
 	}
-	if got := seededModels(t, dir); !slices.Contains(got, "model-a") {
+	if got := seededModels(t, set); !slices.Contains(got, "model-a") {
 		t.Errorf("%s = %v, want model-a recorded, so clearing it later is not undone", settings.KeyModelFallbackSeeded, got)
 	}
 }
 
 func TestSeedModelFallbacks_LeavesALockedRowAndAuto(t *testing.T) {
-	h, _, w, dir := seedHub(t)
+	h, _, w, set := seedHub(t)
 
 	pushView(t, h, fallbackView(t, "connection", func(rows []map[string]any) {
 		for _, r := range rows {
@@ -187,21 +168,21 @@ func TestSeedModelFallbacks_LeavesALockedRowAndAuto(t *testing.T) {
 	if got := w.sorted(); slices.Contains(got, "model-a=model-k") || slices.Contains(got, "auto=model-k") {
 		t.Errorf("fallback writes = %v, want none for model-a, whose row is locked, nor for Auto", got)
 	}
-	if got := seededModels(t, dir); slices.Contains(got, "model-a") {
+	if got := seededModels(t, set); slices.Contains(got, "model-a") {
 		t.Errorf("%s = %v, want model-a unrecorded, so it is seeded once unlocked", settings.KeyModelFallbackSeeded, got)
 	}
 }
 
 func TestSeedModelFallbacks_SkippedWithoutAKiroAccountOrTheSwitch(t *testing.T) {
 	t.Run("model fallback off", func(t *testing.T) {
-		h, _, w, dir := seedHub(t)
-		writeConfig(t, dir, map[string]any{settings.KeyModelFallback: false})
+		h, _, w, set := seedHub(t)
+		writeSetting(t, set, settings.KeyModelFallback, false)
 		pushView(t, h, fallbackView(t, "connection", nil))
 		if got := w.sorted(); len(got) != 0 {
 			t.Errorf("fallback writes = %v, want none while Model fallback is off", got)
 		}
 		// Turned on, the restarted engine reports the very same rows.
-		writeConfig(t, dir, map[string]any{settings.KeyModelFallback: true})
+		writeSetting(t, set, settings.KeyModelFallback, true)
 		pushView(t, h, fallbackView(t, "connection", nil))
 		if got := w.sorted(); !slices.Equal(got, capturedVendorSeeds) {
 			t.Errorf("fallback writes once Model fallback is on = %v, want %v", got, capturedVendorSeeds)
@@ -214,9 +195,10 @@ func TestSeedModelFallbacks_SkippedWithoutAKiroAccountOrTheSwitch(t *testing.T) 
 			t.Errorf("fallback writes = %v, want none: an API key cannot write the account layer", got)
 		}
 	})
-	t.Run("no config dir", func(t *testing.T) {
+	t.Run("the settings were not read", func(t *testing.T) {
 		h, _, br := newTestHub(t)
 		t.Cleanup(func() { shutdownHub(t, h) })
+		h.lifecycle.settings = testsupport.UnreadSettings(t)
 		w := &fallbackWrites{}
 		br.setOnCall(w.hook)
 		pushView(t, h, fallbackView(t, "connection", nil))
@@ -227,11 +209,11 @@ func TestSeedModelFallbacks_SkippedWithoutAKiroAccountOrTheSwitch(t *testing.T) 
 }
 
 func TestSeedModelFallbacks_AFailedWriteIsTriedAgain(t *testing.T) {
-	h, br, w, dir := seedHub(t)
+	h, br, w, set := seedHub(t)
 	br.setCallRPCErr(methodKiroConfigurationSet, &marotte.RPCError{Code: -32000, Message: "Fallback preference not stored: try again"})
 
 	pushView(t, h, fallbackView(t, "connection", nil))
-	if got := seededModels(t, dir); len(got) != 0 {
+	if got := seededModels(t, set); len(got) != 0 {
 		t.Errorf("%s after refused writes = %v, want nothing recorded", settings.KeyModelFallbackSeeded, got)
 	}
 

@@ -10,7 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/settings"
 )
 
-// extraRootHub is a hub whose config.json grants f.extra, holding one file.
+// extraRootHub is a hub that grants f.extra, holding one file.
 func extraRootHub(t *testing.T) (h *Runtime, br *respondingBridge, f agentRootsFixture, file string) {
 	t.Helper()
 	f = newAgentRootsFixture(t)
@@ -18,7 +18,7 @@ func extraRootHub(t *testing.T) (h *Runtime, br *respondingBridge, f agentRootsF
 	if err := os.WriteFile(file, []byte("one\ntwo\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h, br = hubForFSTest(t, f.work, WithConfigDir(f.config))
+	h, br = hubForFSTest(t, f.work, WithConfigDir(f.config), WithSettings(f.set))
 	return h, br, f, file
 }
 
@@ -180,7 +180,7 @@ func TestAdditionalDirectory_DotDotTraversalIsRefused(t *testing.T) {
 	t.Parallel()
 	h, br, f, _ := extraRootHub(t)
 	// The config directory sits beside the additional directory, so one ".." reaches it.
-	escape := f.extra + "/../" + filepath.Base(f.config) + "/" + settings.Filename
+	escape := f.extra + "/../" + filepath.Base(f.config) + "/" + "mcp.json"
 	if got, err := rootRead(t, h, br, escape); err == nil {
 		t.Errorf("read %s = %q, want refused", escape, got)
 	}
@@ -190,19 +190,15 @@ func TestAdditionalDirectory_DotDotTraversalIsRefused(t *testing.T) {
 	if dir, err := termCwd(t, h, br, f.extra+"/../"+filepath.Base(f.config)); err == nil {
 		t.Errorf("a shell started through .. in %q", dir)
 	}
-	got, _, err := settings.FieldStrict[[]string](t.Context(), f.config, settings.KeyAdditionalDirectories)
-	if err != nil || len(got) != 1 || got[0] != f.extra {
-		t.Errorf("config.json after the refused write holds %v (%v), want it unchanged", got, err)
-	}
 }
 
-// A hand-edited config.json naming the config directory grants nothing there.
+// A stored list that names the config directory grants nothing there.
 func TestAdditionalDirectory_ConfigDirectoryCanNeverBeAdded(t *testing.T) {
 	t.Parallel()
 	f := newAgentRootsFixture(t)
-	writeSetting(t, f.config, settings.KeyAdditionalDirectories, []string{f.config, filepath.Dir(f.config)})
-	h, br := hubForFSTest(t, f.work, WithConfigDir(f.config))
-	target := filepath.Join(f.config, settings.Filename)
+	f.set = storedSecurity(t, map[string]any{settings.KeyAdditionalDirectories: []string{f.config, filepath.Dir(f.config)}})
+	h, br := hubForFSTest(t, f.work, WithConfigDir(f.config), WithSettings(f.set))
+	target := filepath.Join(f.config, "mcp.json")
 	if got, err := rootRead(t, h, br, target); err == nil {
 		t.Errorf("read %s = %q, want refused", target, got)
 	}
@@ -212,7 +208,7 @@ func TestAdditionalDirectory_ConfigDirectoryCanNeverBeAdded(t *testing.T) {
 	if dir, err := termCwd(t, h, br, f.config); err == nil {
 		t.Errorf("a shell started in the config directory, in %q", dir)
 	}
-	if got := h.readSessionSettings(t.Context()).AdditionalDirectories; len(got) != 0 {
+	if got := h.readSessionSettings().AdditionalDirectories; len(got) != 0 {
 		t.Errorf("a session door would carry %v, want none", got)
 	}
 }
@@ -225,7 +221,7 @@ func TestRemovingTheSetting_RevokesAccessForNewSessions_AtTheBridge(t *testing.T
 	if _, err := rootRead(t, h, br, file); err != nil {
 		t.Fatalf("read %s with the directory granted = %v, want nil", file, err)
 	}
-	writeSetting(t, f.config, settings.KeyAdditionalDirectories, []string{})
+	writeSetting(t, f.set, settings.KeyAdditionalDirectories, []string{})
 	if got, err := rootRead(t, h, br, file); err == nil {
 		t.Errorf("read %s after the removal = %q, want refused", file, got)
 	}
@@ -240,7 +236,7 @@ func TestRemovingTheSetting_RevokesAccessForNewSessions_AtTheBridge(t *testing.T
 	}
 }
 
-// A hand-edited list may name a directory and one inside it, in either order. Only the earlier
+// A stored list may name a directory and one inside it, in either order. Only the earlier
 // of the pair is granted, so no delete reaches a granted root as a path inside another.
 func TestAdditionalDirectory_OverlappingEntriesNeverLetADeleteRemoveAGrantedRoot(t *testing.T) {
 	t.Parallel()
@@ -252,16 +248,17 @@ func TestAdditionalDirectory_OverlappingEntriesNeverLetADeleteRemoveAGrantedRoot
 		{"the inner one first", func(outer, inner string) []string { return []string{inner, outer} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br, f, _ := extraRootHub(t)
+			f := newAgentRootsFixture(t)
 			parent := filepath.Join(f.extra, "parent")
 			inner := filepath.Join(parent, "project")
 			if err := os.MkdirAll(inner, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			writeSetting(t, f.config, settings.KeyAdditionalDirectories, tc.order(f.extra, inner))
-			granted, _, err := settings.AgentDirs{Workspace: f.work, Config: f.config}.Granted(t.Context())
-			if err != nil || len(granted) == 0 {
-				t.Fatalf("Granted = %v, %v; want a granted root", granted, err)
+			f.set = storedSecurity(t, map[string]any{settings.KeyAdditionalDirectories: tc.order(f.extra, inner)})
+			h, br := hubForFSTest(t, f.work, WithConfigDir(f.config), WithSettings(f.set))
+			granted, _, _ := settings.AgentDirs{Workspace: f.work, Config: f.config}.Assess(tc.order(f.extra, inner))
+			if len(granted) == 0 {
+				t.Fatal("no granted root")
 			}
 			for _, p := range []string{inner, parent, f.extra} {
 				_ = rootDelete(t, h, br, p)

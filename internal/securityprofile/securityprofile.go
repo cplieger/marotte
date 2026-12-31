@@ -1,8 +1,6 @@
 // Package securityprofile selects the security profile every session opens with and runs
-// Customize, the one profile change that writes a policy file. The profile id lives in
-// config.json; Customize copies the presets in force into the USER permissions file, then
-// persists custom. A write's settings event goes out through Store.Publish; callers own the rest
-// of what follows a change: recycling sessions and the permissions event.
+// Customize, the one profile change that writes a policy file: it copies the presets in force into the USER permissions
+// file, then persists custom. Callers own what follows a change: recycling sessions and the permissions event.
 package securityprofile
 
 import (
@@ -38,44 +36,34 @@ var (
 )
 
 // Store resolves and changes the profile for one workspace. List reads the live policy of a
-// session opened with the active profile; nil means no live policy. Publish gets the
-// settings_updated event of each profile write (settings.Update's publish); nil sends none.
+// session opened with the active profile; nil means no live policy.
 type Store struct {
-	List      func(ctx context.Context, scope string) ([]marotte.PolicyRule, error)
-	Publish   func(context.Context, marotte.ServerEvent)
-	ConfigDir string
-	WorkDir   string
+	List     func(ctx context.Context, scope string) ([]marotte.PolicyRule, error)
+	Settings *settings.Store
+	WorkDir  string
 }
 
-// Active is the profile config.json names now, read fresh for a profile write's decision:
-// policyfile.DefaultProfile while it names no known profile or cannot be read. Views read
-// agent.Runtime.SecurityProfileChoice instead.
-func (s *Store) Active(ctx context.Context) string {
-	var id string
-	if !settings.FieldInto(ctx, s.ConfigDir, settings.KeySecurityProfile, &id) {
-		return policyfile.DefaultProfile
-	}
+// Active is the profile chosen, policyfile.DefaultProfile while no known one is.
+func (s *Store) Active() string {
+	id := s.Settings.Now().SecurityProfile
 	if _, ok := policyfile.ProfileFor(id); !ok {
 		return policyfile.DefaultProfile
 	}
 	return id
 }
 
-// Select persists id into config.json; an unreadable document refuses. It writes no policy file.
+// Select persists id. It writes no policy file.
 func (s *Store) Select(ctx context.Context, id string) error {
 	raw, err := json.Marshal(id)
 	if err != nil {
 		return err
 	}
-	_, err = settings.Update(ctx, s.ConfigDir, func(doc map[string]json.RawMessage) error {
-		doc[settings.KeySecurityProfile] = raw
-		return nil
-	}, s.Publish)
+	_, err = s.Settings.Patch(ctx, settings.ByPage, map[string]json.RawMessage{settings.KeySecurityProfile: raw})
 	return err
 }
 
 // switchMu serializes every switch to Custom in the process, whichever Store runs it: the
-// decision reads the profile from config.json and then writes the user file and config.json, so
+// decision reads the profile and then writes the user file and the profile, so
 // of two concurrent switches only the first may copy the presets.
 var switchMu sync.Mutex
 
@@ -94,7 +82,7 @@ var (
 func (s *Store) Customize(ctx context.Context) error {
 	switchMu.Lock()
 	defer switchMu.Unlock()
-	if s.Active(ctx) == policyfile.ProfileCustom {
+	if s.Active() == policyfile.ProfileCustom {
 		return ErrNoLivePolicy
 	}
 	return s.customize(ctx)
@@ -171,7 +159,7 @@ func (s *Store) presetRulesInForce(ctx context.Context) ([]policyfile.Rule, erro
 	if s.List == nil {
 		return nil, ErrNoLivePolicy
 	}
-	profile, _ := policyfile.ProfileFor(s.Active(ctx))
+	profile, _ := policyfile.ProfileFor(s.Active())
 	live, err := s.List(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoLivePolicy, err)

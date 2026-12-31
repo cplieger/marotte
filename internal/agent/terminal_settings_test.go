@@ -6,30 +6,23 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// writeAgentSettings replaces config.json by rename, as the settings writer does: an in-place rewrite of the same
-// size inside one file-timestamp tick keeps the identity the read cache keys on.
-func writeAgentSettings(t *testing.T, dir, body string) {
-	t.Helper()
-	rewriteConfigByHand(t, dir, body)
-}
-
-func TestFeatures_TakesValidValuesAndDefaultsTheRest(t *testing.T) {
+func TestFeatures_CarryWhatIsChosenAndDefaultTheRest(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeAgentSettings(t, dir, `{
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{
 		"spec_planning": "quick",
 		"spec_planning_ask_first": true,
 		"work_validation": "off",
-		"cloudformation_safety_check": "monitor",
 		"auto_routing": "on",
-		"auto_delegation": true,
+		"auto_delegation": "off",
 		"model_fallback_enabled": true,
-		"terminal_command_timeout_ms": 500
+		"terminal_command_timeout_ms": 5000
 	}`)
 
-	session := sessionFeatures(docAt(t, dir))
+	session := sessionFeatures(set.Now())
 	wantSession := marotte.SessionFeatures{
 		SpecPlan:             settings.SpecPlanningQuick,
 		SpecAskClarification: true,
@@ -43,13 +36,14 @@ func TestFeatures_TakesValidValuesAndDefaultsTheRest(t *testing.T) {
 	if session != wantSession {
 		t.Errorf("sessionFeatures() = %+v, want %+v", session, wantSession)
 	}
-	engine := engineFeatures(docAt(t, dir))
+	engine := engineFeatures(set.Now())
 	wantEngine := marotte.EngineFeatures{
-		AutoRouting:   settings.FeatureOn,
-		ModelFallback: true,
+		AutoRouting:              settings.FeatureOn,
+		AutoDelegation:           settings.FeatureOff,
+		TerminalCommandTimeoutMs: 5000,
+		ModelFallback:            true,
 		// Absent: Code intelligence defaults on, as kiro-cli's own client sends it.
 		CodeIntelligence: true,
-		// Invalid values fall back, so KAS's own experiment and 120 s decide.
 	}
 	if !reflect.DeepEqual(engine, wantEngine) {
 		t.Errorf("engineFeatures() = %+v, want %+v", engine, wantEngine)
@@ -64,11 +58,10 @@ func TestFeatures_WorkflowsFollowsTheToggle(t *testing.T) {
 	}{
 		{`{}`, true},
 		{`{"workflows_enabled": false}`, false},
-		{`{"workflows_enabled": "off"}`, true},
 	} {
-		dir := t.TempDir()
-		writeAgentSettings(t, dir, tc.body)
-		if got := sessionFeatures(docAt(t, dir)).Workflows; got != tc.want {
+		set := testsupport.Settings(t, `{}`)
+		testsupport.Set(t, set, tc.body)
+		if got := sessionFeatures(set.Now()).Workflows; got != tc.want {
 			t.Errorf("sessionFeatures(%s).Workflows = %v, want %v", tc.body, got, tc.want)
 		}
 	}
@@ -85,12 +78,11 @@ func TestSessionFeatures_BackgroundJobsDefaultsOn(t *testing.T) {
 		{"absent", `{}`, true, true},
 		{"off", `{"background_jobs": false, "background_jobs_auto_move": true}`, false, false},
 		{"on", `{"background_jobs": true}`, true, true},
-		{"invalid", `{"background_jobs": "yes"}`, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			got := sessionFeatures(docAt(t, dir))
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			got := sessionFeatures(set.Now())
 			if got.BackgroundJobs != tc.wantJobs || got.BackgroundJobsAutoMove != tc.wantMove {
 				t.Errorf("sessionFeatures(%s) BackgroundJobs, BackgroundJobsAutoMove = %v, %v, want %v, %v",
 					tc.body, got.BackgroundJobs, got.BackgroundJobsAutoMove, tc.wantJobs, tc.wantMove)
@@ -110,12 +102,11 @@ func TestFeatures_MessagingFollowsTheToggle(t *testing.T) {
 		{"absent", `{}`, false},
 		{"on", `{"chat_messaging_enabled": true}`, true},
 		{"off", `{"chat_messaging_enabled": false}`, false},
-		{"invalid", `{"chat_messaging_enabled": "on"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := sessionFeatures(docAt(t, dir)).Messaging; got != tc.want {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := sessionFeatures(set.Now()).Messaging; got != tc.want {
 				t.Errorf("sessionFeatures(%s).Messaging = %v, want %v", tc.body, got, tc.want)
 			}
 		})
@@ -131,11 +122,10 @@ func TestEngineFeatures_ModelFallbackDefaultsOn(t *testing.T) {
 	}{
 		{`{}`, true},
 		{`{"model_fallback_enabled": false}`, false},
-		{`{"model_fallback_enabled": "off"}`, true},
 	} {
-		dir := t.TempDir()
-		writeAgentSettings(t, dir, tc.body)
-		if got := engineFeatures(docAt(t, dir)).ModelFallback; got != tc.want {
+		set := testsupport.Settings(t, `{}`)
+		testsupport.Set(t, set, tc.body)
+		if got := engineFeatures(set.Now()).ModelFallback; got != tc.want {
 			t.Errorf("engineFeatures(%s).ModelFallback = %v, want %v", tc.body, got, tc.want)
 		}
 	}
@@ -152,12 +142,11 @@ func TestFeatures_AwarenessFollowsTheToggle(t *testing.T) {
 		{"absent", `{}`, false},
 		{"on", `{"chat_awareness_enabled": true}`, true},
 		{"off", `{"chat_awareness_enabled": false}`, false},
-		{"invalid", `{"chat_awareness_enabled": "on"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := sessionFeatures(docAt(t, dir)).Awareness; got != tc.want {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := sessionFeatures(set.Now()).Awareness; got != tc.want {
 				t.Errorf("sessionFeatures(%s).Awareness = %v, want %v", tc.body, got, tc.want)
 			}
 		})
@@ -175,12 +164,11 @@ func TestSessionFeatures_CreatorEffortOnlyWithWorkflows(t *testing.T) {
 		{"absent", `{}`, ""},
 		{"stated", `{"workflow_creator_effort": "high"}`, "high"},
 		{"workflows off", `{"workflow_creator_effort": "high", "workflows_enabled": false}`, ""},
-		{"invalid", `{"workflow_creator_effort": "extreme"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := sessionFeatures(docAt(t, dir)).WorkflowCreatorEffort; got != tc.want {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := sessionFeatures(set.Now()).WorkflowCreatorEffort; got != tc.want {
 				t.Errorf("sessionFeatures(%s).WorkflowCreatorEffort = %q, want %q", tc.body, got, tc.want)
 			}
 		})
@@ -199,13 +187,11 @@ func TestEngineFeatures_MessageDeliveryLimitWithholdsTheDefault(t *testing.T) {
 		{"kiro-cli's default", `{"chat_message_delivery_limit": 50}`, 0},
 		{"set", `{"chat_message_delivery_limit": 12}`, 12},
 		{"ceiling", `{"chat_message_delivery_limit": 500}`, 500},
-		{"over the ceiling", `{"chat_message_delivery_limit": 501}`, 0},
-		{"invalid", `{"chat_message_delivery_limit": "12"}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := engineFeatures(docAt(t, dir)).MessageDeliveryLimit; got != tc.want {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := engineFeatures(set.Now()).MessageDeliveryLimit; got != tc.want {
 				t.Errorf("engineFeatures(%s).MessageDeliveryLimit = %d, want %d", tc.body, got, tc.want)
 			}
 		})
@@ -213,8 +199,8 @@ func TestEngineFeatures_MessageDeliveryLimitWithholdsTheDefault(t *testing.T) {
 }
 
 // The Knowledge base indexing rows reach the engine only away from kiro-cli's own values (best, every file, 10000
-// files, 512/128 words), and a value KAS would not build with is withheld rather than sent.
-func TestEngineFeatures_KnowledgeTuningWithholdsDefaultsAndInvalid(t *testing.T) {
+// files, 512/128 words).
+func TestEngineFeatures_KnowledgeTuningWithholdsDefaults(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
@@ -235,18 +221,11 @@ func TestEngineFeatures_KnowledgeTuningWithholdsDefaultsAndInvalid(t *testing.T)
 			Chunking:        marotte.KnowledgeChunking{Size: 256, Overlap: 0},
 		}},
 		{"best stated", `{"knowledge_index_type": "best"}`, marotte.KnowledgeTuning{IndexType: settings.KnowledgeIndexBest}},
-		{"legacy accurate", `{"knowledge_index_type": "accurate"}`, marotte.KnowledgeTuning{}},
-		{"empty pattern", `{"knowledge_include_patterns": ["**/*.md", ""]}`, marotte.KnowledgeTuning{}},
-		{"padded pattern", `{"knowledge_exclude_patterns": [" drafts/**"]}`, marotte.KnowledgeTuning{}},
-		{"no files", `{"knowledge_max_files": 0}`, marotte.KnowledgeTuning{}},
-		{"chunk under 64 words", `{"knowledge_chunking": {"size": 63, "overlap": 0}}`, marotte.KnowledgeTuning{}},
-		{"overlap as large as the chunk", `{"knowledge_chunking": {"size": 64, "overlap": 64}}`, marotte.KnowledgeTuning{}},
-		{"overlap missing", `{"knowledge_chunking": {"size": 256}}`, marotte.KnowledgeTuning{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := engineFeatures(docAt(t, dir)).Knowledge; !reflect.DeepEqual(got, tc.want) {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := engineFeatures(set.Now()).Knowledge; !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("engineFeatures(%s).Knowledge = %+v, want %+v", tc.body, got, tc.want)
 			}
 		})
@@ -256,9 +235,9 @@ func TestEngineFeatures_KnowledgeTuningWithholdsDefaultsAndInvalid(t *testing.T)
 // The CloudFormation check's fourth choice, enforce, reaches the engine as itself.
 func TestEngineFeatures_CloudFormationTakesEnforce(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeAgentSettings(t, dir, `{"cloudformation_safety_check": "enforce"}`)
-	if got := engineFeatures(docAt(t, dir)).InfraSafety; got != settings.FeatureEnforce {
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{"cloudformation_safety_check": "enforce"}`)
+	if got := engineFeatures(set.Now()).InfraSafety; got != settings.FeatureEnforce {
 		t.Errorf("engineFeatures().InfraSafety = %q, want %q", got, settings.FeatureEnforce)
 	}
 }
@@ -272,13 +251,12 @@ func TestSessionFeatures_WorkflowLaunchFollowsTheSetting(t *testing.T) {
 	}{
 		{"absent", `{}`, marotte.WorkflowLaunchWhenAsked},
 		{"stored", `{"workflow_launch": "delegate-all"}`, marotte.WorkflowLaunchDelegateAll},
-		{"invalid", `{"workflow_launch": "sometimes"}`, marotte.WorkflowLaunchWhenAsked},
 		{"workflows off", `{"workflows_enabled": false, "workflow_launch": "large-tasks"}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeAgentSettings(t, dir, tc.body)
-			if got := sessionFeatures(docAt(t, dir)).WorkflowLaunch; got != tc.want {
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			if got := sessionFeatures(set.Now()).WorkflowLaunch; got != tc.want {
 				t.Errorf("sessionFeatures(%s).WorkflowLaunch = %q, want %q", tc.body, got, tc.want)
 			}
 		})
@@ -287,10 +265,10 @@ func TestSessionFeatures_WorkflowLaunchFollowsTheSetting(t *testing.T) {
 
 func TestFeatures_SpecPlanningOffSendsNoWorkflow(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
-	writeAgentSettings(t, dir, `{"spec_planning": "off"}`)
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{"spec_planning": "off"}`)
 
-	if got := sessionFeatures(docAt(t, dir)).SpecPlan; got != "" {
+	if got := sessionFeatures(set.Now()).SpecPlan; got != "" {
 		t.Errorf("sessionFeatures().SpecPlan = %q, want empty for off", got)
 	}
 }

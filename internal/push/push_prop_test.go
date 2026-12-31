@@ -12,7 +12,7 @@ import (
 // TestSubscriptionLifecycle_RapidInvariants exercises arbitrary sequences of
 // Subscribe/Unsubscribe operations and asserts lifecycle invariants.
 func TestSubscriptionLifecycle_RapidInvariants(t *testing.T) {
-	svc := newService(t.Context(), t, t.TempDir())
+	svc := newService(t.Context(), t)
 	rapid.Check(t, func(rt *rapid.T) {
 		svc.forget(slices.Collect(maps.Keys(svc.subs))...)
 

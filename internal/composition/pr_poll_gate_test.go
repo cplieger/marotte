@@ -5,9 +5,7 @@ package composition
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -19,7 +17,6 @@ import (
 	"github.com/cplieger/marotte/internal/liveness"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/push"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -43,16 +40,7 @@ type gateFixture struct {
 
 func listingsInOneDiscoveryInterval(t *testing.T, f gateFixture) (listed, present int32) {
 	t.Helper()
-	dir := t.TempDir()
-	if f.prStatusOn {
-		doc, err := json.Marshal(map[string]bool{settings.KeyNotifyPRStatus: true})
-		if err != nil {
-			t.Fatalf("Setup: marshal config.json: %v", err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "config.json"), doc, 0o600); err != nil {
-			t.Fatalf("Setup: write config.json: %v", err)
-		}
-	}
+	set := testsupport.Settings(t, fmt.Sprintf(`{"notifications_enabled": true, "notify_pr_status": %v}`, f.prStatusOn))
 	db := testsupport.SetupDB(t, push.Part)
 	// Before the bubble, since it is closed after it.
 	if _, err := db.Keys().Sealer(t.Context()); err != nil {
@@ -60,7 +48,7 @@ func listingsInOneDiscoveryInterval(t *testing.T, f gateFixture) (listed, presen
 	}
 	synctest.Test(t, func(t *testing.T) {
 		presence := push.NewPresence()
-		svc := push.New(t.Context(), dir, db.Setup(), db.Keys(), "mailto:test@example.com", push.WithPresence(presence))
+		svc := push.New(t.Context(), set, db.Setup(), db.Keys(), "mailto:test@example.com", push.WithPresence(presence))
 		defer svc.Close()
 		if f.subscribed {
 			svc.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/gate"})

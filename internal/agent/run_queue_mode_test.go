@@ -7,6 +7,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // Beside a steerable turn the header's send is steer whatever the instance default, so the composer can offer both
@@ -30,15 +31,14 @@ func TestSubmit_ASendsModeDecidesBesideASteerableTurn(t *testing.T) {
 			name: "steer setting, a queue send", setting: `{"interrupt_mode":"steer"}`,
 			mode: marotte.InterruptQueue, want: marotte.SendQueue,
 		},
-		{name: "an unknown setting reads as steer", setting: `{"interrupt_mode":"later"}`, want: marotte.SendSteer},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			set := testsupport.Settings(t, `{}`)
 			if tc.setting != "" {
-				writeAgentSettings(t, dir, tc.setting)
+				testsupport.Set(t, set, tc.setting)
 			}
-			h, cs, _ := newTestHub(t, WithConfigDir(dir))
+			h, cs, _ := newTestHub(t, WithSettings(set))
 			t.Cleanup(func() { shutdownHub(t, h) })
 			seedChat(t, cs, "c1")
 			h.coord.launchEntry = func(context.Context, marotte.ChatID, *command.EntryLaunch) (string, error) {
@@ -48,7 +48,7 @@ func TestSubmit_ASendsModeDecidesBesideASteerableTurn(t *testing.T) {
 				Row:    marotte.QueuedPrompt{ID: "m-new", Text: "hello"},
 				Origin: marotte.RunFromPrompt, Kind: marotte.SendPlain, Mode: tc.mode, Wait: true, Composer: true,
 			}
-			mode := h.coord.sendMode(t.Context(), s)
+			mode := h.coord.sendMode(s)
 			lc := h.coord.turns.testLifecycle("c1")
 			lc.mu.Lock()
 			defer lc.mu.Unlock()

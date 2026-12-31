@@ -12,11 +12,12 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
+
+const testHistoryWindow = 24 * time.Hour
 
 // newChats is an empty chat store.
 func newChats(t testing.TB) *chat.Store {
@@ -31,7 +32,7 @@ func newChats(t testing.TB) *chat.Store {
 // openTabs is the tabs of the database chats is in, as marotte keeps both.
 func openTabs(t testing.TB, chats interface{ Dir() string }) *tabs.Store {
 	t.Helper()
-	return openTabsWithin(t, chats, settings.DefaultHistoryWindow)
+	return openTabsWithin(t, chats, testHistoryWindow)
 }
 
 // openTabsWithin is openTabs with a History window of its own.

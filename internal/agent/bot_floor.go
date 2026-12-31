@@ -14,7 +14,6 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/policyfile"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -49,7 +48,7 @@ func (rt *Runtime) permissionWithBotFloor(inner askHandler) askHandler {
 func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acpID int64, turnID string, params json.RawMessage) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-	approve, delegated := readBotAutoApprove(ctx, rt.lifecycle.configDir), rt.botSessionDelegated(chatID)
+	approve, delegated := rt.lifecycle.settings.Now().BotAutoApprove, rt.botSessionDelegated(chatID)
 	// After the reads: a person's steer accepted during them keeps the ask. The claim decides the race with a person
 	// on the page, as the run floor's does.
 	if !rt.coord.turns.stillUnattended(chatID, turnID) {
@@ -84,18 +83,6 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 func (rt *Runtime) botSessionDelegated(chatID marotte.ChatID) bool {
 	sb := rt.bridge.mgr.get(chatID)
 	return sb == nil || sb.delegatesToSafetyCheck()
-}
-
-// readBotAutoApprove is the floor's read of `bot_auto_approve`: botAutoApprove, a var for tests.
-var readBotAutoApprove = botAutoApprove
-
-// Off by default, and off over a config.json the config watch settled as absent or unreadable.
-func botAutoApprove(ctx context.Context, configDir string) bool {
-	var b bool
-	if !settings.FieldInto(ctx, configDir, settings.KeyBotAutoApprove, &b) {
-		return false
-	}
-	return b
 }
 
 // unattendedTurn names chatID's own turn while nobody watches it.

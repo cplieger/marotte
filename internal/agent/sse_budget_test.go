@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/go/sse/v3/ssetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
@@ -43,7 +42,7 @@ func newBudgetRuntime(t *testing.T, opts ...Option) *Runtime {
 	t.Helper()
 	dir := t.TempDir()
 	cs := newTestChatStore(t)
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("tabs.NewStore(%q): %v", dir, err)
 	}

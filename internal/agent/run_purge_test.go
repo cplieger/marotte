@@ -19,7 +19,6 @@ import (
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -36,7 +35,7 @@ func newEngineRig(
 	scan func(context.Context, chat.OwnerScan) chat.OwnerScan,
 ) (*Runtime, *deleteRig) {
 	t.Helper()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -378,7 +377,7 @@ func TestPurgeFinishedRuns_RemovesWhileTheEngineNeverAnswers(t *testing.T) {
 		methodKiroWorkflowList: never, methodKiroWorkflowInspect: never, methodKiroWorkflowDelete: never,
 		methodKiroWorkflowCancel: never,
 	}}
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
@@ -695,7 +694,7 @@ func TestPurgeFinishedRuns_RemovesNothingWhatItCannotRule(t *testing.T) {
 		t.Parallel()
 		ended, cancel := context.WithCancel(t.Context())
 		cancel()
-		st, _ := tabs.NewStore(ended, testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+		st, _ := tabs.NewStore(ended, testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 		d := newDiskRigOver(t, st)
 		d.write(t, diskRun{id: "wf_1", status: "completed", parent: "sess_host", ended: daysAgo(8)})
 		d.h.PurgeFinishedRuns(t.Context(), sevenDayRetention)

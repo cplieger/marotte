@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -24,14 +25,19 @@ const (
 	firefoxDevice = "https://updates.push.services.mozilla.com/b"
 )
 
-// newService is a Service on a database of its own.
-func newService(ctx context.Context, t testing.TB, configDir string, opts ...Option) *Service {
+// newService is a Service on a database of its own, with notifications switched on.
+func newService(ctx context.Context, t testing.TB, opts ...Option) *Service {
 	t.Helper()
-	return serviceOn(ctx, testsupport.SetupDB(t, Part), configDir, opts...)
+	return serviceOn(ctx, t, testsupport.SetupDB(t, Part), opts...)
 }
 
-func serviceOn(ctx context.Context, db *store.DB, configDir string, opts ...Option) *Service {
-	return New(ctx, configDir, db.Setup(), db.Keys(), testSubject, opts...)
+func serviceOn(ctx context.Context, t testing.TB, db *store.DB, opts ...Option) *Service {
+	t.Helper()
+	return New(ctx, on(t), db.Setup(), db.Keys(), testSubject, opts...)
+}
+
+func on(t testing.TB) *settings.Store {
+	return testsupport.Settings(t, `{"notifications_enabled": true}`)
 }
 
 func statement(t *testing.T, db *store.DB, text string, args ...any) {
@@ -92,10 +98,10 @@ func wantDevices(t *testing.T, s *Service, what string, endpoints ...string) {
 
 func TestTheKeyAndTheDevicesSurviveARestart(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	first := serviceOn(t.Context(), db, t.TempDir())
+	first := serviceOn(t.Context(), t, db)
 	subscribed(t, first, chromeDevice, firefoxDevice)
 	first.forget(firefoxDevice)
-	second := serviceOn(t.Context(), db, t.TempDir())
+	second := serviceOn(t.Context(), t, db)
 	if second.publicKey() == "" || second.publicKey() != first.publicKey() {
 		t.Errorf("the public key is %q after a restart, want %q", second.publicKey(), first.publicKey())
 	}
@@ -105,18 +111,18 @@ func TestTheKeyAndTheDevicesSurviveARestart(t *testing.T) {
 // Another key file can lie there by mistake, and no backup holds the key for notifications.
 func TestAKeyThatDoesNotOpenIsKept(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	first := serviceOn(t.Context(), db, t.TempDir())
+	first := serviceOn(t.Context(), t, db)
 	subscribed(t, first, chromeDevice)
 	kept := savedKey(t, db)
 	statement(t, db, "update push_key set private = 'sealed with another key'")
-	if s := serviceOn(t.Context(), db, t.TempDir()); s.publicKey() != "" || s.HasSubscribers() {
+	if s := serviceOn(t.Context(), t, db); s.publicKey() != "" || s.HasSubscribers() {
 		t.Errorf("public key %q, want push off", s.publicKey())
 	}
 	if now := savedKey(t, db); now != "sealed with another key" {
 		t.Errorf("the row now holds %q", now)
 	}
 	statement(t, db, "update push_key set private = ?", kept)
-	again := serviceOn(t.Context(), db, t.TempDir())
+	again := serviceOn(t.Context(), t, db)
 	if again.publicKey() != first.publicKey() {
 		t.Error("the key is another one once the key file is back, so every browser is left behind")
 	}
@@ -125,15 +131,15 @@ func TestAKeyThatDoesNotOpenIsKept(t *testing.T) {
 
 func TestARestoredFileGetsANewKey(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	first := serviceOn(t.Context(), db, t.TempDir())
+	first := serviceOn(t.Context(), t, db)
 	subscribed(t, first, chromeDevice)
 	statement(t, db, "update push_key set private = null")
 	statement(t, db, "update push_devices set subscription = null")
-	second := serviceOn(t.Context(), db, t.TempDir())
+	second := serviceOn(t.Context(), t, db)
 	if second.publicKey() == "" || second.publicKey() == first.publicKey() || second.HasSubscribers() {
 		t.Errorf("public key %q, devices %v, want a new key and none", second.publicKey(), second.HasSubscribers())
 	}
-	if third := serviceOn(t.Context(), db, t.TempDir()); third.publicKey() != second.publicKey() {
+	if third := serviceOn(t.Context(), t, db); third.publicKey() != second.publicKey() {
 		t.Error("the new key was not saved")
 	}
 }
@@ -141,13 +147,13 @@ func TestARestoredFileGetsANewKey(t *testing.T) {
 // A device can be one that a looser version let in, or one whose text does not open or is gone.
 func TestADeviceThatCannotBeUsedIsLeftOut(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	s := serviceOn(t.Context(), db, t.TempDir())
+	s := serviceOn(t.Context(), t, db)
 	const local, gone = "http://localhost:6379/SHUTDOWN", "https://web.push.apple.com/gone"
 	subscribed(t, s, chromeDevice, firefoxDevice, local, gone)
 	statement(t, db, "update push_devices set subscription = 'sealed with another key' where id = ?", deviceID(firefoxDevice))
 	statement(t, db, "update push_devices set subscription = null where id = ?", deviceID(gone))
 	text := pushLogs(t)
-	wantDevices(t, serviceOn(t.Context(), db, t.TempDir()), "after a restart", chromeDevice)
+	wantDevices(t, serviceOn(t.Context(), t, db), "after a restart", chromeDevice)
 	if strings.Contains(text.String(), "localhost") || strings.Count(text.String(), "a saved device cannot be used") != 2 {
 		t.Errorf("want one line for each of the two, without the address:\n%s", text)
 	}
@@ -190,7 +196,7 @@ func TestPushIsOffWhileNothingCanBeReadOrSaved(t *testing.T) {
 			db := testsupport.SetupDB(t, Part)
 			d, k := &brokenDisk{file: db.Setup()}, keys(db.Keys())
 			at(d, &k)
-			s := New(t.Context(), t.TempDir(), d, k, testSubject)
+			s := New(t.Context(), on(t), d, k, testSubject)
 			if s.publicKey() != "" {
 				t.Errorf("public key %q, want push off", s.publicKey())
 			}
@@ -204,7 +210,7 @@ func TestPushIsOffWhileNothingCanBeReadOrSaved(t *testing.T) {
 func TestADeviceThatIsNotSavedIsRefused(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
 	d := &brokenDisk{file: db.Setup()}
-	s := New(t.Context(), t.TempDir(), d, db.Keys(), testSubject)
+	s := New(t.Context(), on(t), d, db.Keys(), testSubject)
 	subscribed(t, s, chromeDevice)
 	d.save = errDisk
 	if err := s.Subscribe(marotte.PushSubscription{Endpoint: firefoxDevice}); !errors.Is(err, errNotSaved) {
@@ -221,7 +227,7 @@ func TestTheFileHoldsNoAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	subscribed(t, serviceOn(t.Context(), db, t.TempDir()), chromeDevice)
+	subscribed(t, serviceOn(t.Context(), t, db), chromeDevice)
 	err = db.Setup().Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, found, err := sqlitestore.One(ctx, tx, func(*sql.Rows) (struct{}, error) { return struct{}{}, nil }, "select 1 from push_devices")
 		if !found {

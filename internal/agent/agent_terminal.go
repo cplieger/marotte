@@ -692,7 +692,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	}
 	dir := at.lifecycle.workDir
 	if params.Cwd != "" {
-		abs, err := at.lifecycle.resolveCwd(ctx, params.Cwd)
+		abs, err := at.lifecycle.resolveCwd(params.Cwd)
 		if err != nil {
 			at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args,
 				"cwd is outside the workspace and every additional directory: ", err)

@@ -7,10 +7,12 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// resendFixture builds a runtime over configDir whose engine lane is seeded before the engine starts.
-func resendFixture(t *testing.T, configDir string, seedLane func(lane *fakeBridge), seedSession func(*fakeBridge)) (*Runtime, *fakeEngineSource) {
+// resendFixture builds a runtime over set whose engine lane is seeded before the engine starts.
+func resendFixture(t *testing.T, set *settings.Store, seedLane func(lane *fakeBridge), seedSession func(*fakeBridge)) (*Runtime, *fakeEngineSource) {
 	t.Helper()
 	lane := newFakeBridge()
 	if seedLane != nil {
@@ -24,7 +26,7 @@ func resendFixture(t *testing.T, configDir string, seedLane func(lane *fakeBridg
 		return br
 	}, lane)
 	cs := newTestChatStore(t)
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	return h, src
@@ -41,12 +43,12 @@ func TestEngineLive_APushTheEngineMissedIsResentAtTheNextOpen(t *testing.T) {
 		{name: "terminal_timeout", body: `{"terminal_command_timeout_ms":300000}`, method: marotte.MethodTerminalSettingsChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			h, src := resendFixture(t, configDir, nil, nil)
+			set := testsupport.Settings(t, `{}`)
+			h, src := resendFixture(t, set, nil, nil)
 			openChat(t, h, "c1")
 			lane := src.lane
 			lane.setNotifyErr(tc.method, errors.New("broken pipe"))
-			rewriteConfigByHand(t, configDir, tc.body)
+			testsupport.Set(t, set, tc.body)
 			openChat(t, h, "c1")
 			lane.setNotifyErr(tc.method, nil)
 
@@ -80,16 +82,16 @@ func TestEngineLive_ASettingTheEngineStartFailedToSendIsSentAtTheNextOpen(t *tes
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			rewriteConfigByHand(t, configDir, tc.boot)
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.boot)
 			lane := newFakeBridge()
 			lane.setNotifyErr(tc.method, errors.New("broken pipe"))
 			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, lane)
 			if tc.midway != "" {
-				src.afterInitialize = func() { rewriteConfigByHand(t, configDir, tc.midway) }
+				src.afterInitialize = func() { testsupport.Set(t, set, tc.midway) }
 			}
 			cs := newTestChatStore(t)
-			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(configDir))
+			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithSettings(set))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			lane.setNotifyErr(tc.method, nil)
@@ -107,13 +109,13 @@ func TestEngineLive_ASettingTheEngineStartFailedToSendIsSentAtTheNextOpen(t *tes
 
 func TestOpenBridge_AFailedContentCollectionNotifyIsResentAtTheNextOpen(t *testing.T) {
 	t.Parallel()
-	configDir := t.TempDir()
-	rewriteConfigByHand(t, configDir, `{"content_collection_enabled":false}`)
-	h, src := resendFixture(t, configDir, nil, nil)
+	set := testsupport.Settings(t, `{}`)
+	testsupport.Set(t, set, `{"content_collection_enabled":false}`)
+	h, src := resendFixture(t, set, nil, nil)
 	openChat(t, h, "c1")
 	lane := src.lane
 	lane.setNotifyErr(marotte.MethodContentCollectionSettingsChanged, errors.New("broken pipe"))
-	rewriteConfigByHand(t, configDir, `{"content_collection_enabled":true}`)
+	testsupport.Set(t, set, `{"content_collection_enabled":true}`)
 	openChat(t, h, "c1")
 	lane.setNotifyErr(marotte.MethodContentCollectionSettingsChanged, nil)
 
@@ -130,31 +132,6 @@ func TestOpenBridge_AFailedContentCollectionNotifyIsResentAtTheNextOpen(t *testi
 	}
 }
 
-func TestOpenBridge_AMissedPushIsHeldOverAnUnreadableDocumentAndResentOnceItParses(t *testing.T) {
-	t.Parallel()
-	configDir := t.TempDir()
-	h, src := resendFixture(t, configDir, nil, nil)
-	openChat(t, h, "c1")
-	lane := src.lane
-	lane.setNotifyErr(marotte.MethodTerminalSettingsChanged, errors.New("broken pipe"))
-	rewriteConfigByHand(t, configDir, `{"terminal_command_timeout_ms":300000}`)
-	openChat(t, h, "c1")
-	lane.setNotifyErr(marotte.MethodTerminalSettingsChanged, nil)
-
-	rewriteConfigByHand(t, configDir, "{half typed")
-	openChat(t, h, "c1")
-	if frames := lane.notified(marotte.MethodTerminalSettingsChanged); len(frames) != 0 {
-		t.Errorf("the resend over an unparseable config.json sent %v; it answers the default timeout, not the user's", frames)
-	}
-
-	rewriteConfigByHand(t, configDir, `{"terminal_command_timeout_ms":300000}`)
-	openChat(t, h, "c1")
-	want := []string{jsonOf(t, marotte.TerminalSettingsParams(300000))}
-	if got := lane.notified(marotte.MethodTerminalSettingsChanged); !slices.Equal(got, want) {
-		t.Errorf("once config.json parsed again with the same timeout the engine was sent %v, want %v", got, want)
-	}
-}
-
 // The engine starts on the resolved value, which initialize carries, so a start sends no notification.
 func TestEngineSpawn_StartsOnTheResolvedContentCollection(t *testing.T) {
 	t.Parallel()
@@ -168,9 +145,9 @@ func TestEngineSpawn_StartsOnTheResolvedContentCollection(t *testing.T) {
 		{name: "stored_on", body: `{"content_collection_enabled":true}`, want: marotte.ContentCollection{Enabled: true, OptIn: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			rewriteConfigByHand(t, configDir, tc.body)
-			h, src := resendFixture(t, configDir, nil, nil)
+			set := testsupport.Settings(t, `{}`)
+			testsupport.Set(t, set, tc.body)
+			h, src := resendFixture(t, set, nil, nil)
 			openChat(t, h, "c1")
 			e := src.current()
 			e.mu.Lock()

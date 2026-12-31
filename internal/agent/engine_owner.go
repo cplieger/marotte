@@ -33,13 +33,11 @@ const (
 )
 
 // engineSpec is what one spawn resolves: the options and the fingerprint of everything in them that is not live.
-// source says whether the options came from config.json, its last readable generation or the defaults.
 type engineSpec struct {
 	opts        *marotte.EngineOpts
 	fingerprint map[marotte.EngineReason]string
-	source      docSource
-	// trustUnknown says opts.Untrusted is not the owner's choice: config.json was never read since boot, or its
-	// workspace_trust holds neither value. storeResolveLocked settles it from the last known trust.
+	// trustUnknown says opts.Untrusted is not the owner's choice: the settings could not be read, or the stored
+	// workspace_trust is neither value. storeResolveLocked settles it from the last known trust.
 	trustUnknown bool
 }
 
@@ -47,16 +45,13 @@ type engineSpec struct {
 // at once.
 var errTrustSuperseded = errors.New("engine start superseded: workspace trust moved to untrusted during it")
 
-// errTrustUnknown fails a start whose workspace trust no read since boot settled; trusted would be a guess that loads
+// errTrustUnknown fails a start whose workspace trust nobody knows; trusted would be a guess that loads
 // repository content the owner may have turned off.
-var errTrustUnknown = errors.New("the agent engine waits: config.json cannot be read, or its workspace_trust holds " +
+var errTrustUnknown = errors.New("the agent engine waits: the settings cannot be read, or the stored workspace_trust is " +
 	"neither trusted nor untrusted, so marotte does not know which Workspace trust to start with")
 
 // exitCauseTrustUnknown is the EngineExit.Cause of a start errTrustUnknown failed; the down banner words its remedy.
 const exitCauseTrustUnknown = "workspace_trust_unknown"
-
-// errRestartHeld: a confirmed restart would apply queued reasons while config.json cannot be read.
-var errRestartHeld = errors.New("engine restart held: config.json cannot be read")
 
 // errRestartRunning: a restart is already running, or shutdown began.
 var errRestartRunning = errors.New("engine restart already running")
@@ -104,10 +99,6 @@ type engineHooks struct {
 	// exit ends generation gen's authority as its engine ends: on the read loop before any of its requests fails,
 	// and after a failed Start. It may run twice for one generation.
 	exit func(gen uint64)
-	// configReadable reads config.json through the configDoc owner and reports whether it reads; configHeld is that
-	// owner's last verdict, true while it cannot be read, with no I/O. Nil means readable and not held.
-	configReadable func(ctx context.Context) bool
-	configHeld     func() bool
 	// passClosed removes a closed observer pass's persisted session state, which nothing loads again; nil keeps it.
 	passClosed func(id marotte.SessionID)
 }
@@ -168,8 +159,7 @@ type engineOwner struct {
 	throughputOff marotte.ThroughputOff
 	// reasons is diffReasons(spawnedWith, latest), nil while spawnedWith is; written only with either, under mu.
 	reasons []marotte.EngineReason
-	// latest is the newest resolve's fingerprint and latestHeld whether its values were not config.json's; both are
-	// written together by every resolve, under resolveLock and mu, so they describe the newest resolve in lock order.
+	// latest is the newest resolve's fingerprint, written by every resolve under resolveLock and mu, so in lock order.
 	latest      map[marotte.EngineReason]string
 	resolveLock surfaceLock
 	liveLock    surfaceLock
@@ -188,11 +178,6 @@ type engineOwner struct {
 	statusMu sync.Mutex
 	// unavailable: no kiro-cli at construction and no managed install to wait for, so the engine never starts.
 	unavailable bool
-	latestHeld  bool
-	// recovering is set while the one recovery reconcile poke launched is in flight.
-	recovering bool
-	// heldPublished is the config verdict the last publish carried.
-	heldPublished bool
 	// untrusted is the workspace trust the newest generation was spawned with, set before its Start.
 	untrusted bool
 	// codeIntel is the Code intelligence value the newest generation was spawned with, set before its Start.
@@ -330,9 +315,9 @@ func (o *engineOwner) backoff(ctx context.Context, attempt int) bool {
 	return ctx.Err() == nil
 }
 
-// resolveSpawn resolves generation gen's spec and records the trust it applies; the trust hook's error fails the
+// resolveSpawn resolves the next spec and records the trust it applies; the trust hook's error fails the
 // start.
-func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64) (engineSpec, error) {
+func (o *engineOwner) resolveSpawn(ctx context.Context, path string) (engineSpec, error) {
 	o.resolveLock.lock(context.WithoutCancel(ctx))
 	spec := o.hooks.resolve(ctx, path)
 	o.mu.Lock()
@@ -351,13 +336,6 @@ func (o *engineOwner) resolveSpawn(ctx context.Context, path string, gen uint64)
 		if err := o.hooks.trust(ctx, spec.opts.Untrusted); err != nil {
 			return spec, err
 		}
-	}
-	if spec.source != fromDocument {
-		from := "last readable"
-		if spec.source == fromDefaults {
-			from = "defaults"
-		}
-		slog.Warn("engine starting while config.json cannot be read", "generation", gen, "settings", from)
 	}
 	return spec, nil
 }
@@ -378,7 +356,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	if o.hooks.spawned != nil {
 		o.hooks.spawned()
 	}
-	spec, err := o.resolveSpawn(ctx, path, gen)
+	spec, err := o.resolveSpawn(ctx, path)
 	if err != nil {
 		return nil, gen, err
 	}
@@ -451,7 +429,6 @@ func (o *engineOwner) storeResolveLocked(spec *engineSpec) {
 		spec.fingerprint[reasonWorkspaceTrust] = strconv.FormatBool(o.knownUntrusted)
 	}
 	o.latest = spec.fingerprint
-	o.latestHeld = spec.source != fromDocument
 	if o.spawnedWith != nil {
 		o.reasons = diffReasons(o.spawnedWith, o.latest)
 	}
@@ -859,42 +836,31 @@ func (o *engineOwner) stop(ctx context.Context) error {
 	return awaitBounded(ctx, "agent engine teardown", h.Stop)
 }
 
-// reconcile is refresh, then poke: it restarts at once when quiescent and config.json reads.
+// reconcile is refresh, then poke: it restarts at once when quiescent.
 func (o *engineOwner) reconcile(ctx context.Context) {
 	o.refresh(ctx)
 	o.poke()
 }
 
 // refresh resolves under resolveLock and stores the result as the newest resolve, so two refreshes, or a refresh and
-// a spawn's resolve, never store out of order; it never restarts. It reports whether the stored values were not
-// config.json's (the queue was computed held). The lock is taken past ctx's end, so a caller re-reads before deciding.
-func (o *engineOwner) refresh(ctx context.Context) (held bool) {
+// a spawn's resolve, never store out of order; it never restarts. The lock is taken past ctx's end, so a caller
+// re-reads before deciding.
+func (o *engineOwner) refresh(ctx context.Context) {
 	if o.hooks.resolve == nil {
-		return o.configHeld()
+		return
 	}
 	rctx := context.WithoutCancel(ctx)
 	o.resolveLock.lock(rctx)
 	spec := o.hooks.resolve(rctx, o.source.CLIPath())
-	configHeld := o.configHeld()
 	o.mu.Lock()
 	before := o.reasons
 	o.storeResolveLocked(&spec)
-	held = o.latestHeld
-	changed := !slices.Equal(before, o.reasons) || o.heldPublished != configHeld
+	changed := !slices.Equal(before, o.reasons)
 	o.mu.Unlock()
 	o.resolveLock.unlock()
 	if changed {
 		o.publish()
 	}
-	return held
-}
-
-func (o *engineOwner) configHeld() bool {
-	return o.hooks.configHeld != nil && o.hooks.configHeld()
-}
-
-func (o *engineOwner) configReadable(ctx context.Context) bool {
-	return o.hooks.configReadable == nil || o.hooks.configReadable(ctx)
 }
 
 // diffReasons is every key whose value differs, in a stable order.
@@ -913,57 +879,9 @@ func diffReasons(spawned, now map[marotte.EngineReason]string) []marotte.EngineR
 	return out
 }
 
-// poke is the edge-triggered quiescence check: every edge that can end the last running thing calls it. While
-// config.json cannot be read, or the queue was computed while it could not, it recovers instead of applying.
+// poke requests an automatic restart for a pending queue on a ready, quiescent engine. Every edge that can end the last
+// running thing calls it.
 func (o *engineOwner) poke() {
-	configHeld := o.configHeld()
-	o.mu.Lock()
-	held := configHeld || o.latestHeld
-	o.mu.Unlock()
-	if held {
-		o.recover()
-		return
-	}
-	o.apply()
-}
-
-// recover re-reads config.json; once it reads, it launches one reconcile off the caller, whose refresh re-diffs the
-// queue on the repaired values before its poke applies anything. At most one runs: recovering is cleared by that
-// reconcile, or at once when the launch is refused.
-func (o *engineOwner) recover() {
-	if !o.configReadable(o.lt.shutdownCtx) {
-		o.mu.Lock()
-		pending := len(o.reasons) > 0
-		o.mu.Unlock()
-		if pending {
-			o.publish()
-		}
-		return
-	}
-	o.mu.Lock()
-	if o.recovering {
-		o.mu.Unlock()
-		return
-	}
-	o.recovering = true
-	o.mu.Unlock()
-	if !o.lt.goUnlessDraining(func() {
-		o.reconcile(o.lt.shutdownCtx)
-		o.clearRecovering()
-	}) {
-		o.clearRecovering()
-	}
-}
-
-func (o *engineOwner) clearRecovering() {
-	o.mu.Lock()
-	o.recovering = false
-	o.mu.Unlock()
-}
-
-// apply requests an automatic restart for a pending queue on a ready, quiescent engine. Its config.json probe catches
-// a file that broke since the last read before restart closes the gate.
-func (o *engineOwner) apply() {
 	o.mu.Lock()
 	pending := len(o.reasons) > 0
 	ready := o.state == marotte.EngineReady
@@ -977,10 +895,6 @@ func (o *engineOwner) apply() {
 		return
 	}
 	if busy := o.busyNow(); !busy.quiet() {
-		o.publish()
-		return
-	}
-	if !o.configReadable(o.lt.shutdownCtx) {
 		o.publish()
 		return
 	}
@@ -1074,18 +988,13 @@ func (o *engineOwner) restart(cause *restartCause) {
 	<-done
 }
 
-// reread is every restart's last check: it refreshes and decides on the queue it re-diffed, so none applies while
-// config.json cannot be read and none applies as computed while it could not. ok is false for a restart to cancel: held
-// with a queue, or automatic and held or with the queue now empty.
+// reread is every restart's last check: it refreshes and answers the queue it re-diffed. ok is false for a restart to
+// cancel: automatic, with the queue now empty.
 func (o *engineOwner) reread(kind restartKind) (reasons []marotte.EngineReason, ok bool) {
-	held := o.refresh(o.lt.shutdownCtx)
+	o.refresh(o.lt.shutdownCtx)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	queued := len(o.reasons) > 0
-	if (held && (kind == restartAuto || queued)) || (kind == restartAuto && !queued) {
-		return nil, false
-	}
-	return slices.Clone(o.reasons), true
+	return slices.Clone(o.reasons), kind == restartConfirmed || len(o.reasons) > 0
 }
 
 // cancelRestart reopens the gate of a restart whose premise no longer holds; the queued reasons stay.
@@ -1111,26 +1020,11 @@ func (o *engineOwner) doorsIdleLocked() <-chan struct{} {
 	return o.doorsIdle
 }
 
-// confirmRestart admits the person's restart. A ready engine first re-reads config.json (refresh), so a repaired file
-// releases the hold and the restart applies the queue on the repaired values; over an unreadable file a queue is
-// refused with errRestartHeld. A down or starting engine only has its respawn woken.
-func (o *engineOwner) confirmRestart(ctx context.Context) error {
+// confirmRestart admits the person's restart. A down or starting engine only has its respawn woken.
+func (o *engineOwner) confirmRestart() error {
 	o.mu.Lock()
-	ready := o.state == marotte.EngineReady
-	o.mu.Unlock()
-	if ready {
-		o.refresh(ctx)
-	}
-	configHeld := o.configHeld()
-	o.mu.Lock()
-	held := configHeld || o.latestHeld
-	ready = o.state == marotte.EngineReady
-	queued := len(o.reasons) > 0
 	reasons := slices.Clone(o.reasons)
 	o.mu.Unlock()
-	if ready && held && queued {
-		return errRestartHeld
-	}
 	if !o.requestRestart(restartCause{Kind: restartConfirmed, Reasons: reasons}) {
 		return errRestartRunning
 	}
@@ -1203,7 +1097,6 @@ func (o *engineOwner) status() marotte.EngineStatus {
 	o.statusMu.Lock()
 	defer o.statusMu.Unlock()
 	busy := o.busyNow()
-	held := o.configHeld()
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	obs.EngineUp(o.state == marotte.EngineReady)
@@ -1217,7 +1110,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Version: marotte.EngineStatusVersion{BootMS: o.boot, Seq: o.statusSeq},
 		State:   o.state,
 		Since:   o.since,
-		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons), ConfigUnreadable: held},
+		Restart: marotte.EngineRestart{Pending: len(o.reasons) > 0, Reasons: slices.Clone(o.reasons)},
 		Busy:    marotte.EngineBusy{Turns: busy.turns, Runs: busy.runs, Jobs: busy.jobs},
 
 		Unavailable:       o.unavailable,
@@ -1249,8 +1142,5 @@ func (o *engineOwner) publish() {
 	if o.hooks.publish == nil {
 		return
 	}
-	o.mu.Lock()
-	o.heldPublished = st.Restart.ConfigUnreadable
-	o.mu.Unlock()
 	o.hooks.publish(&st)
 }

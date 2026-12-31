@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -51,7 +50,7 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Setup: seed c-old: %v", err)
 	}
-	closedAt := time.Now().Add(-settings.DefaultHistoryWindow + 3*time.Second).UnixMilli()
+	closedAt := time.Now().Add(-24*time.Hour + 3*time.Second).UnixMilli()
 	testsupport.ChatSQL(t, cfg.ConfigDir, `insert into recent(chat, place, closed_at) values('c-old', 0, ?)`, closedAt)
 	testsupport.CloseChatDB(t, cfg.ConfigDir)
 

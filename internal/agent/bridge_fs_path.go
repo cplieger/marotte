@@ -89,8 +89,8 @@ func (t fsTarget) release() {
 // upload as `Attached file: <path>`. A relative p resolves against the workspace only. A root
 // other than the workspace is opened for the call. A path no root holds reports the
 // workspace's error.
-func (lt *lifetime) confine(ctx context.Context, p string, access fsAccess) (fsTarget, error) {
-	roots := append([]string{lt.workDir}, lt.grantedDirs(ctx)...)
+func (lt *lifetime) confine(p string, access fsAccess) (fsTarget, error) {
+	roots := append([]string{lt.workDir}, lt.grantedDirs()...)
 	if access == fsRead && lt.uploadsDir != "" {
 		roots = append(roots, lt.uploadsDir)
 	}

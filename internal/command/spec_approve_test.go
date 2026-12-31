@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type approvalCall struct{ dir, phase, hash, user string }
@@ -51,7 +52,7 @@ func seedSpec(t *testing.T, docs map[string]string) (Workspace, map[string]strin
 		sum := sha256.Sum256([]byte(body))
 		hashes[file] = hex.EncodeToString(sum[:])
 	}
-	return Workspace{Dir: root, ConfigDir: t.TempDir()}, hashes
+	return Workspace{Dir: root, Settings: testsupport.Settings(t, `{}`)}, hashes
 }
 
 // approveReq builds the command envelope with NO chat id: a spec is

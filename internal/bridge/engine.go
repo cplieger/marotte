@@ -122,7 +122,7 @@ type Engine struct {
 	reapSession  func(marotte.SessionID)
 	// contentCollection is EngineOpts.ContentCollection, immutable after Start. contentCollectionMu spans a resolve and
 	// its notification, so KAS always ends on the newest resolution.
-	contentCollection func(context.Context) (marotte.ContentCollection, bool)
+	contentCollection func(context.Context) marotte.ContentCollection
 	// stdin is the process's write end, published atomically: startProcess assigns it, writeFrame writes, teardown and
 	// cmd.Cancel close it, on different goroutines.
 	stdin      atomic.Pointer[stdinPipe]
@@ -386,7 +386,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	defer cancel()
 	e.resolveTerminalTimeout(hctx, o.TerminalTimeout)
 	if e.contentCollection != nil {
-		e.spawn.ContentCollection, _ = e.contentCollection(hctx)
+		e.spawn.ContentCollection = e.contentCollection(hctx)
 	}
 	if err := e.initialize(hctx); err != nil {
 		return handshakeTimeout(err, "agent engine start", handshakeBudget)
@@ -536,19 +536,18 @@ func (e *Engine) reapplyTerminalTimeout(ctx context.Context, resolve func(contex
 }
 
 // RefreshContentCollection notifies KAS of the resolved content-collection value when KAS does not hold it. KAS keeps
-// one value per process, so no session carries it. Over unreadable settings it keeps the value KAS holds. It reports
-// the resolved value; no resolver sends nothing.
+// one value per process, so no session carries it. It reports the resolved value; no resolver sends nothing.
 func (e *Engine) RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error) {
 	if e.contentCollection == nil {
 		return marotte.ContentCollection{}, nil
 	}
 	e.contentCollectionMu.Lock()
 	defer e.contentCollectionMu.Unlock()
-	cc, readable := e.contentCollection(ctx)
+	cc := e.contentCollection(ctx)
 	e.mu.Lock()
 	applied, known := e.contentCollectionApplied, e.contentCollectionKnown
 	e.mu.Unlock()
-	if known && (!readable || applied == cc) {
+	if known && applied == cc {
 		return cc, nil
 	}
 	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))

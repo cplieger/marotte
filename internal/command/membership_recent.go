@@ -120,7 +120,7 @@ func (m *Membership) applyStaleWindow(ctx context.Context) (retryAt time.Time) {
 	return time.Time{}
 }
 
-// applyHistoryWindow reads the setting outside mu, since it reads config.json, then applies it under mu and emits the
+// applyHistoryWindow reads the setting, then applies it under mu and emits the
 // list alone when it changed.
 func (m *Membership) applyHistoryWindow(ctx context.Context) error {
 	window := m.historyWindow(ctx)

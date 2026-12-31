@@ -9,6 +9,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 )
 
 // retentionStores is what the deletion by age reads beside the chat store and the runtime.
@@ -25,12 +26,12 @@ func (s *retentionStores) byAge(ctx context.Context) bool {
 }
 
 // wireRetention builds the retention scheduler with every hook it runs with.
-func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h *agent.Runtime, stores *retentionStores) *archive.PurgeScheduler {
+func wireRetention(appCtx context.Context, set *settings.Store, chatStore *chat.Store, h *agent.Runtime, stores *retentionStores) *archive.PurgeScheduler {
 	runs := func(ctx context.Context) agent.RunRetention {
 		if !stores.byAge(ctx) {
 			return agent.RunRetention{}
 		}
-		return runRetention(ctx, cfg.ConfigDir)
+		return runRetention(set)
 	}
 	sched := archive.NewPurgeScheduler(&archive.Config{
 		Chats: chatStore,
@@ -38,7 +39,7 @@ func wireRetention(appCtx context.Context, cfg *Config, chatStore *chat.Store, h
 			if stores.clock.waits(appCtx, time.Now()) {
 				return 0
 			}
-			return chatRetention(appCtx, cfg.ConfigDir)
+			return chatRetention(set)
 		},
 		Unfinished: stores.reaper.UnfinishedParents,
 		Delete:     unlessDraining(h.HoldUnlessDraining, h.Membership().DeleteByAge),

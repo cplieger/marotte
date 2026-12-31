@@ -30,7 +30,7 @@ func (h hostRouter) RoundTrip(req *http.Request) (*http.Response, error) {
 // host's in-memory server through routes.
 func newRoutedPushService(t *testing.T, routes hostRouter) *Service {
 	t.Helper()
-	s := newService(context.Background(), t, t.TempDir())
+	s := newService(context.Background(), t)
 	t.Cleanup(s.Close)
 	s.client.Transport = routes
 	return s

@@ -214,7 +214,7 @@ func (e *fakeEngine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	}
 	var collect marotte.ContentCollection
 	if o.ContentCollection != nil {
-		collect, _ = o.ContentCollection(ctx)
+		collect = o.ContentCollection(ctx)
 	}
 	lane := e.src.lane
 	lane.mu.Lock()
@@ -446,12 +446,12 @@ func (e *fakeEngine) RefreshContentCollection(ctx context.Context) (marotte.Cont
 	if o == nil || o.ContentCollection == nil {
 		return marotte.ContentCollection{}, nil
 	}
-	cc, readable := o.ContentCollection(ctx)
+	cc := o.ContentCollection(ctx)
 	lane := e.src.lane
 	lane.mu.Lock()
 	applied, known := lane.contentCollectionApplied, lane.contentCollectionKnown
 	lane.mu.Unlock()
-	if known && (!readable || applied == cc) {
+	if known && applied == cc {
 		return cc, nil
 	}
 	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))

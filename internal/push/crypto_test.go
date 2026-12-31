@@ -19,8 +19,7 @@ import (
 )
 
 func TestVAPIDHeader(t *testing.T) {
-	dir := t.TempDir()
-	s := newService(t.Context(), t, dir)
+	s := newService(t.Context(), t)
 
 	header, err := s.vapidHeader("https://fcm.googleapis.com/fcm/send/abc123")
 	if err != nil {
@@ -81,8 +80,7 @@ func decodeBigInt(b []byte) *big.Int {
 
 // TestVAPIDHeader_ExpWithin12h pins exp inside the 12h window, below RFC 8292's 24h ceiling.
 func TestVAPIDHeader_ExpWithin12h(t *testing.T) {
-	dir := t.TempDir()
-	s := newService(t.Context(), t, dir)
+	s := newService(t.Context(), t)
 	before := time.Now().Unix()
 	header, err := s.vapidHeader("https://fcm.googleapis.com/fcm/send/x")
 	if err != nil {

@@ -56,6 +56,16 @@ func ownerFixture(t *testing.T, src EngineSource, hooks engineHooks) *engineOwne
 	return o
 }
 
+// readyOwner is an owner whose first generation is ready.
+func readyOwner(t *testing.T) *engineOwner {
+	t.Helper()
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	o := ownerFixture(t, src, engineHooks{})
+	o.start()
+	waitReady(t, o, 1)
+	return o
+}
+
 func waitGenerations(t *testing.T, src *fakeEngineSource, n int) *fakeEngine {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -851,71 +861,6 @@ func TestEngineOwner_AValueMovedDuringARespawnsStartIsQueuedAndApplied(t *testin
 	}
 }
 
-// configModel stands in for the configDoc owner over a file the test breaks and repairs: every read sets the verdict
-// from the file, and configHeld answers the verdict without reading, so it goes stale until the next read. Its resolver
-// answers {"k": value}, a live key, with the source a broken file gives.
-type configModel struct {
-	o         *engineOwner
-	gate      chan struct{}
-	value     string
-	published []marotte.EngineState
-	entries   int
-	mu        sync.Mutex
-	broken    bool
-	held      bool
-}
-
-func (m *configModel) resolve(context.Context, string) engineSpec {
-	m.mu.Lock()
-	m.held = m.broken
-	src := fromDocument
-	if m.broken {
-		src = fromLastReadable
-	}
-	m.entries++
-	gate, v := m.gate, m.value
-	m.mu.Unlock()
-	if gate != nil {
-		<-gate
-	}
-	return engineSpec{opts: &marotte.EngineOpts{Lifetime: m.o.lt.shutdownCtx}, fingerprint: map[marotte.EngineReason]string{"k": v}, source: src}
-}
-
-func (m *configModel) readable(context.Context) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.held = m.broken
-	return !m.broken
-}
-
-func (m *configModel) isHeld() bool { m.mu.Lock(); defer m.mu.Unlock(); return m.held }
-
-func (m *configModel) record(st *marotte.EngineStatus) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.published = append(m.published, st.State)
-}
-
-func (m *configModel) set(f func(m *configModel)) { m.mu.Lock(); f(m); m.mu.Unlock() }
-
-func (m *configModel) restartingPublished() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return slices.Contains(m.published, marotte.EngineRestarting)
-}
-
-// heldOwner is a ready generation 1 over a configModel on {"k": "v1"}.
-func heldOwner(t *testing.T) (*engineOwner, *fakeEngineSource, *configModel) {
-	t.Helper()
-	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	m := &configModel{value: "v1"}
-	o := ownerFixture(t, src, engineHooks{resolve: m.resolve, configReadable: m.readable, configHeld: m.isHeld, publish: m.record})
-	m.o = o
-	o.start()
-	waitReady(t, o, 1)
-	return o, src, m
-}
-
 func holdEngineDoor(t *testing.T, o *engineOwner) func() {
 	t.Helper()
 	_, _, release, err := o.acquire(t.Context())
@@ -923,337 +868,6 @@ func holdEngineDoor(t *testing.T, o *engineOwner) func() {
 		t.Fatalf("Setup: acquire: %v", err)
 	}
 	return release
-}
-
-// driveRestart runs one restart synchronously, as requestRestart's goroutine does.
-func driveRestart(o *engineOwner, kind restartKind) {
-	o.restartMu.Lock()
-	defer o.restartMu.Unlock()
-	o.restart(&restartCause{Kind: kind, Reasons: []marotte.EngineReason{"k"}})
-}
-
-func assertGenerationOneKeepsItsQueue(t *testing.T, o *engineOwner, src *fakeEngineSource, after string) {
-	t.Helper()
-	if h, gen := o.current(); h == nil || gen != 1 || src.generations() != 1 {
-		t.Errorf("after %s the engine is generation %d (ready %v, %d spawned), want generation 1 ready", after, gen, h != nil, src.generations())
-	}
-	if got := o.status().Restart.Reasons; !slices.Equal(got, []marotte.EngineReason{"k"}) {
-		t.Errorf("after %s reasons = %v, want [k] kept", after, got)
-	}
-}
-
-func TestEngineOwner_AnUnreadableSpecQueuesReasonsAndHoldsEveryRestart(t *testing.T) {
-	t.Parallel()
-	t.Run("held_edges_and_restarts_keep_the_engine", func(t *testing.T) {
-		o, src, m := heldOwner(t)
-		release := holdEngineDoor(t, o)
-		m.set(func(m *configModel) { m.broken, m.value = true, "v2" })
-		o.reconcile(t.Context())
-		release()
-		assertGenerationOneKeepsItsQueue(t, o, src, "a held reconcile and a door release")
-		if m.restartingPublished() {
-			t.Error("a held edge published restarting")
-		}
-		if !o.status().Restart.ConfigUnreadable {
-			t.Error("status does not say config.json cannot be read")
-		}
-		driveRestart(o, restartAuto)
-		assertGenerationOneKeepsItsQueue(t, o, src, "an automatic restart")
-		driveRestart(o, restartConfirmed)
-		assertGenerationOneKeepsItsQueue(t, o, src, "a confirmed restart with a queue")
-	})
-	t.Run("a_stale_verdict_is_caught_before_the_gate_closes", func(t *testing.T) {
-		o, src, m := heldOwner(t)
-		release := holdEngineDoor(t, o)
-		m.set(func(m *configModel) { m.value = "v2" })
-		o.reconcile(t.Context())
-		m.set(func(m *configModel) { m.broken = true })
-		release()
-		assertGenerationOneKeepsItsQueue(t, o, src, "a release over a file that broke since the last read")
-		if m.restartingPublished() {
-			t.Error("the restart closed the gate before it saw the file is broken")
-		}
-		if !o.status().Restart.ConfigUnreadable {
-			t.Error("status does not say config.json cannot be read")
-		}
-	})
-	t.Run("the_repair_recovers_at_the_next_edge_once", func(t *testing.T) {
-		o, src, m := heldOwner(t)
-		release := holdEngineDoor(t, o)
-		m.set(func(m *configModel) { m.broken, m.value = true, "v2" })
-		o.reconcile(t.Context())
-		gate := make(chan struct{})
-		m.set(func(m *configModel) { m.broken, m.gate, m.entries = false, gate, 0 })
-		release()
-		for range 10 {
-			holdEngineDoor(t, o)()
-		}
-		close(gate)
-		waitGenerations(t, src, 2)
-		waitReady(t, o, 2)
-		time.Sleep(quietWindow)
-		m.mu.Lock()
-		entries := m.entries
-		m.mu.Unlock()
-		// One recovery reconcile, the restart's own re-read, and generation 2's spawn.
-		if entries != 3 {
-			t.Errorf("resolves after the repair = %d, want 3: ten edges launch one recovery", entries)
-		}
-	})
-	t.Run("a_confirmed_restart_with_nothing_queued_respawns_on_what_runs", func(t *testing.T) {
-		o, src, m := heldOwner(t)
-		m.set(func(m *configModel) { m.broken = true })
-		o.reconcile(t.Context())
-		if err := o.confirmRestart(t.Context()); err != nil {
-			t.Fatalf("confirmRestart with nothing queued = %v, want nil", err)
-		}
-		waitGenerations(t, src, 2)
-		waitReady(t, o, 2)
-		if got := spawnedK(o); got != "v1" {
-			t.Errorf("generation 2 started on k=%q, want what generation 1 ran, v1", got)
-		}
-	})
-	t.Run("the_status_wire", func(t *testing.T) {
-		o, _, m := heldOwner(t)
-		m.set(func(m *configModel) { m.broken = true })
-		o.reconcile(t.Context())
-		for _, tc := range []struct {
-			want   string
-			broken bool
-		}{{`"config_unreadable":true`, true}, {`"config_unreadable":false`, false}} {
-			m.set(func(m *configModel) { m.broken = tc.broken })
-			o.configReadable(t.Context())
-			raw, err := json.Marshal(o.status())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !strings.Contains(string(raw), tc.want) {
-				t.Errorf("status with the file broken=%v = %s, want %s", tc.broken, raw, tc.want)
-			}
-		}
-	})
-}
-
-// scriptRead is one config.json read the scripted cache settles: a generation, its heap marker and its verdict.
-type scriptRead struct {
-	gen      uint64
-	heap     int
-	readable bool
-}
-
-// scriptedCache wires the owner's hooks to a real lastReadable with the production expressions: every read settles
-// the next scripted arrival (the last one again once the script is spent), configHeld is held, and the resolver answers
-// {"heap": the settled heap, "live": a live key the test moves}.
-type scriptedCache struct {
-	o         *engineOwner
-	live      string
-	script    []scriptRead
-	last      scriptRead
-	published []marotte.EngineState
-	l         lastReadable
-	mu        sync.Mutex
-}
-
-func (c *scriptedCache) push(reads ...scriptRead) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.script = append(c.script, reads...)
-}
-
-func (c *scriptedCache) next() (configDocument, docSource) {
-	c.mu.Lock()
-	if len(c.script) > 0 {
-		c.last, c.script = c.script[0], c.script[1:]
-	}
-	r := c.last
-	c.mu.Unlock()
-	return c.l.settle(heapDoc(r.heap), r.gen, r.readable)
-}
-
-func (c *scriptedCache) setLive(v string) { c.mu.Lock(); c.live = v; c.mu.Unlock() }
-
-func (c *scriptedCache) resolve(context.Context, string) engineSpec {
-	doc, src := c.next()
-	c.mu.Lock()
-	live := c.live
-	c.mu.Unlock()
-	return engineSpec{
-		opts:        &marotte.EngineOpts{Lifetime: c.o.lt.shutdownCtx},
-		fingerprint: map[marotte.EngineReason]string{"heap": strconv.Itoa(doc.engine.heapMiB), "live": live},
-		source:      src,
-	}
-}
-
-func (c *scriptedCache) readable(context.Context) bool {
-	_, src := c.next()
-	return src == fromDocument
-}
-
-func (c *scriptedCache) record(st *marotte.EngineStatus) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.published = append(c.published, st.State)
-}
-
-// scriptedOwner is a ready generation 1 whose spawn read boot.
-func scriptedOwner(t *testing.T, boot scriptRead) (*engineOwner, *fakeEngineSource, *scriptedCache) {
-	t.Helper()
-	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-	c := &scriptedCache{live: "a", script: []scriptRead{boot}}
-	o := ownerFixture(t, src, engineHooks{resolve: c.resolve, configReadable: c.readable, configHeld: c.l.held, publish: c.record})
-	c.o = o
-	o.start()
-	waitReady(t, o, 1)
-	return o, src, c
-}
-
-func reasonsOf(o *engineOwner) []marotte.EngineReason { return o.status().Restart.Reasons }
-
-func TestEngineOwner_TheHoldFollowsTheCacheVerdict(t *testing.T) {
-	t.Parallel()
-	t.Run("an_older_readable_read_during_an_unordered_failure_admits_no_restart", func(t *testing.T) {
-		o, src, c := scriptedOwner(t, scriptRead{5, 2048, true})
-		release := holdEngineDoor(t, o)
-		c.setLive("b")
-		o.reconcile(t.Context())
-		c.l.settle(&configDocument{}, 0, false)
-		c.push(scriptRead{4, 1024, true})
-		release()
-		o.restartMu.Lock()
-		o.restart(&restartCause{Kind: restartAuto, Reasons: []marotte.EngineReason{"live"}})
-		o.restartMu.Unlock()
-		if h, gen := o.current(); h == nil || gen != 1 || src.generations() != 1 {
-			t.Errorf("after a late older readable read the engine is generation %d (%d spawned), want generation 1", gen, src.generations())
-		}
-		if got := reasonsOf(o); !slices.Equal(got, []marotte.EngineReason{"live"}) || !c.l.held() {
-			t.Errorf("reasons = %v, held %v, want [live] kept and the hold on", got, c.l.held())
-		}
-		c.push(scriptRead{5, 2048, true})
-		o.poke()
-		waitGenerations(t, src, 2)
-		waitReady(t, o, 2)
-	})
-	t.Run("an_unordered_failure_admits_only_a_restart_with_nothing_queued", func(t *testing.T) {
-		o, src, c := scriptedOwner(t, scriptRead{5, 2048, true})
-		c.push(scriptRead{0, 0, false})
-		if err := o.confirmRestart(t.Context()); err != nil {
-			t.Fatalf("confirmRestart with nothing queued = %v, want nil", err)
-		}
-		waitGenerations(t, src, 2)
-		waitReady(t, o, 2)
-		o.mu.Lock()
-		spawned := maps.Clone(o.spawnedWith)
-		o.mu.Unlock()
-		if want := map[marotte.EngineReason]string{"heap": "2048", "live": "a"}; !maps.Equal(spawned, want) {
-			t.Errorf("generation 2 started on %v, want generation 1's %v", spawned, want)
-		}
-		c.setLive("b")
-		if err := o.confirmRestart(t.Context()); !errors.Is(err, errRestartHeld) {
-			t.Errorf("confirmRestart with a queue over an unordered failure = %v, want errRestartHeld", err)
-		}
-	})
-}
-
-// A queue diffed on the last readable values is re-diffed on the repaired document before anything applies it.
-func TestEngineOwner_AQueueComputedHeldIsReDiffedBeforeItApplies(t *testing.T) {
-	t.Parallel()
-	setup := func(t *testing.T) (*engineOwner, *fakeEngineSource, *scriptedCache) {
-		t.Helper()
-		o, src, c := scriptedOwner(t, scriptRead{5, 0, true})
-		c.push(scriptRead{6, 1024, true})
-		o.refresh(t.Context())
-		c.push(scriptRead{7, 0, false})
-		o.refresh(t.Context())
-		if got := reasonsOf(o); !slices.Equal(got, []marotte.EngineReason{"heap"}) {
-			t.Fatalf("Setup: reasons = %v, want [heap]", got)
-		}
-		// Another cached reader (a session door) reads the repair, which reverted the heap.
-		c.l.settle(heapDoc(0), 8, true)
-		c.push(scriptRead{8, 0, true})
-		return o, src, c
-	}
-	t.Run("poke_re_diffs_first", func(t *testing.T) {
-		o, src, c := setup(t)
-		o.poke()
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			o.mu.Lock()
-			done := !o.recovering && len(o.reasons) == 0
-			o.mu.Unlock()
-			if done {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the recovery reconcile never re-diffed the queue")
-			}
-			time.Sleep(time.Millisecond)
-		}
-		time.Sleep(quietWindow)
-		c.mu.Lock()
-		restarting := slices.Contains(c.published, marotte.EngineRestarting)
-		c.mu.Unlock()
-		if restarting || src.generations() != 1 {
-			t.Errorf("restarting published %v, %d generations, want no restart for a reverted value", restarting, src.generations())
-		}
-	})
-	t.Run("restart_re_diffs_first", func(t *testing.T) {
-		o, src, _ := setup(t)
-		o.restartMu.Lock()
-		o.restart(&restartCause{Kind: restartAuto, Reasons: []marotte.EngineReason{"heap"}})
-		o.restartMu.Unlock()
-		time.Sleep(quietWindow)
-		if h, gen := o.current(); h == nil || gen != 1 || src.generations() != 1 || len(reasonsOf(o)) != 0 {
-			t.Errorf("after the restart the engine is generation %d (%d spawned), reasons %v, want generation 1 and none",
-				gen, src.generations(), reasonsOf(o))
-		}
-	})
-}
-
-// A confirmed restart whose request was cancelled still waits for the resolve lock and re-reads before it decides.
-func TestEngineOwner_ACancelledConfirmedRestartStillReReads(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
-		var l lastReadable
-		release := make(chan struct{})
-		var calls atomic.Int32
-		o := ownerFixture(t, src, engineHooks{
-			configHeld: l.held,
-			resolve: func(context.Context, string) engineSpec {
-				var src docSource
-				if calls.Add(1) == 1 {
-					<-release
-					_, src = l.settle(&configDocument{}, 6, false)
-				} else {
-					_, src = l.settle(heapDoc(0), 7, true)
-				}
-				return engineSpec{fingerprint: map[marotte.EngineReason]string{"k": "v2"}, source: src}
-			},
-		})
-		o.mu.Lock()
-		o.state = marotte.EngineReady
-		o.spawnedWith = map[marotte.EngineReason]string{"k": "v1"}
-		o.latest = map[marotte.EngineReason]string{"k": "v2"}
-		o.latestHeld = true
-		o.reasons = []marotte.EngineReason{"k"}
-		o.mu.Unlock()
-		l.settle(heapDoc(0), 5, true)
-		l.settle(&configDocument{}, 6, false)
-
-		go o.refresh(t.Context())
-		synctest.Wait()
-		cancelled, cancel := context.WithCancel(t.Context())
-		cancel()
-		errc := make(chan error, 1)
-		go func() { errc <- o.confirmRestart(cancelled) }()
-		synctest.Wait()
-		close(release)
-		synctest.Wait()
-
-		if err := <-errc; err != nil {
-			t.Errorf("confirmRestart over a repaired file = %v, want nil: its refresh must re-read", err)
-		}
-	})
 }
 
 // A run the ended engine interrupted is busy on the next one, so the post-spawn poke publishes instead of restarting.
@@ -1414,8 +1028,8 @@ func (s *trustScript) resolve(o **engineOwner) func(context.Context, string) eng
 	}
 }
 
-// Untrusted was saved, but config.json cannot be read at boot: no engine starts on the trusted guess, the start fails
-// naming why, and the engine starts untrusted once config.json reads.
+// Untrusted was saved, but nobody can read it at the start: no engine starts on the trusted guess, the start fails naming
+// why, and the engine starts untrusted once the trust is known.
 func TestEngineOwner_AnUnknownTrustAtBootStartsNoEngine(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
@@ -1452,7 +1066,7 @@ func TestEngineOwner_AnUnknownTrustAtBootStartsNoEngine(t *testing.T) {
 	waitGenerations(t, src, 1)
 	waitReady(t, o, o.gen)
 	if !o.untrustedNow() {
-		t.Error("the engine started once config.json read is trusted, want the saved untrusted")
+		t.Error("the engine that started once the trust was known is trusted, want the saved untrusted")
 	}
 }
 
@@ -1472,7 +1086,7 @@ func TestEngineOwner_AnUnknownTrustKeepsTheLastKnownOne(t *testing.T) {
 	if st := o.status(); st.Restart.Pending {
 		t.Errorf("restart reasons = %v over an unknown trust, want none", st.Restart.Reasons)
 	}
-	if err := o.confirmRestart(t.Context()); err != nil {
+	if err := o.confirmRestart(); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
 	waitGenerations(t, src, 2)
@@ -1505,7 +1119,7 @@ func TestEngineOwner_AgentCommandsKeepTheMemoryLimitTheEngineStartedWith(t *test
 	if got := o.agentMemoryMiBNow(); got != 2048 {
 		t.Errorf("after a saved change: %d MiB, want the 2048 the engine started with", got)
 	}
-	if err := o.confirmRestart(t.Context()); err != nil {
+	if err := o.confirmRestart(); err != nil {
 		t.Fatalf("restart: %v", err)
 	}
 	waitGenerations(t, src, 2)

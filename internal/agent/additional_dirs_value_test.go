@@ -10,7 +10,7 @@ import (
 func TestSessionDirs_ARefusedEntryIsLoggedByPosition(t *testing.T) {
 	logs := capture.Default(t)
 	lt := &lifetime{workDir: t.TempDir(), configDir: t.TempDir()}
-	if got := lt.sessionDirs([]string{"/", "rel-s3cr3t"}, false); len(got) != 0 {
+	if got := lt.sessionDirs([]string{"/", "rel-s3cr3t"}); len(got) != 0 {
 		t.Errorf("sessionDirs() = %v, want nothing granted", got)
 	}
 	for _, m := range logs.Messages() {

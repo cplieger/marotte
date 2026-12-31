@@ -290,7 +290,7 @@ describe("additional directories", () => {
   });
 });
 
-// The write path refuses a repeat, but a config.json edited on disk can still hold one.
+// The server refuses to save a repeat.
 describe("a stored list that repeats a directory", () => {
   it("shows each directory and its refusal once, and leaves no stale chip when the list moves on", () => {
     applyAgentDirs(

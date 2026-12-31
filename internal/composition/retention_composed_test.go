@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -73,7 +72,7 @@ func TestRetention_Composed(t *testing.T) {
 		"recently_closed_lists_nothing_with_retention_off_across_a_restart": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b1 := bootSeam(t, root, eng, logs)
 			b1.create(t, "c-1", sess("c-1"))
-			writeConfig(t, filepath.Join(root, "config.json"), `{"chat_retention_days":0}`)
+			testsupport.Set(t, settingsAt(root), `{"chat_retention_days":0}`)
 			b1.closeTab(t, "c-1")
 			b1.shutdown(t)
 			b := bootSeam(t, root, eng, logs)
@@ -107,8 +106,7 @@ func TestRetention_Composed(t *testing.T) {
 		}},
 		"recently_closed_the_history_window_survives_a_restart": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			setWindow := func(hours int) {
-				writeConfig(t, filepath.Join(root, "config.json"),
-					fmt.Sprintf(`{"chat_retention_days":%d,"history_window_hours":%d}`, seamRetentionDays, hours))
+				testsupport.Set(t, settingsAt(root), fmt.Sprintf(`{"chat_retention_days":%d,"history_window_hours":%d}`, seamRetentionDays, hours))
 			}
 			setWindow(72)
 			b1 := bootSeam(t, root, eng, logs)
@@ -140,7 +138,7 @@ func TestRetention_Composed(t *testing.T) {
 		"recently_closed_lists_nothing_with_retention_off": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b := bootSeam(t, root, eng, logs)
 			b.create(t, "c-1", sess("c-1"))
-			writeConfig(t, filepath.Join(root, "config.json"), `{"chat_retention_days":0}`)
+			testsupport.Set(t, settingsAt(root), `{"chat_retention_days":0}`)
 			b.closeTab(t, "c-1")
 			if got := b.tabs.Recent(); len(got) != 0 {
 				t.Errorf("Recent() after a close with retention off = %+v, want empty", got)

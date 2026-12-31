@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -662,17 +662,17 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		}
 	})
 	t.Run("the switch is off", func(t *testing.T) {
-		dir := t.TempDir()
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed = %d, want 0", n)
 		}
 	})
 	t.Run("the switch is turned off while it waits", func(t *testing.T) {
-		dir := t.TempDir()
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		ids := listed(h)
 		if len(ids) != 1 {
@@ -692,7 +692,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 			return lc.kas.may().admit
 		})
 		joinInflight(h)
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
 		h.ReconcileSessionSettings(t.Context())
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed after the switch went off = %d, want 0", n)
@@ -705,8 +705,8 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		}
 	})
 	t.Run("the switch is turned off while a messaging push hangs", func(t *testing.T) {
-		dir := t.TempDir()
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		sb, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
@@ -726,7 +726,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		br.messagingHang = true
 		before := len(br.messagingEnsures)
 		br.mu.Unlock()
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
 		h.reconcileSessionSettings(t.Context(), "session settings", time.Now().Add(100*time.Millisecond))
 		br.mu.Lock()
 		br.messagingHang = false

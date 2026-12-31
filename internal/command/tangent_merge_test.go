@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type promptKey struct {
@@ -356,9 +357,7 @@ func (b *promptParamsBridge) CallAt(_ context.Context, method string, params any
 // reply to the findings is the user's to read, so that prompt keeps it.
 func TestMergeTangent_OnlyTheFindingsPromptCarriesTheOutputStyle(t *testing.T) {
 	f := newMergeFixture(t)
-	dir := t.TempDir()
-	writeConfig(t, dir, `{"output_style":"concise"}`)
-	f.roles.workspace.ConfigDir = dir
+	f.roles.workspace.Settings = testsupport.Settings(t, `{"output_style":"concise"}`)
 	bridges := &promptParamsBridges{bridgeAccess: f.roles.bridges, params: map[marotte.ChatID]map[string]any{}}
 	f.roles.bridges = bridges
 

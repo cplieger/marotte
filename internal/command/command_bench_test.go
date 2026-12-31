@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 )
 
 type benchDeps struct {
@@ -381,7 +382,7 @@ func promptRolesOf(d hostDouble) *promptRoles {
 		bridges:     d,
 		chats:       d,
 		bus:         d,
-		workspace:   Workspace{Dir: "/tmp", ConfigDir: "/tmp"},
+		workspace:   Workspace{Dir: "/tmp", Settings: settings.InMemory(settings.AgentDirs{})},
 		lifecycle:   d,
 		admission:   d,
 		turnOutcome: d,

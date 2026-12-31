@@ -71,8 +71,8 @@ func (c *engineGrantChange) DeleteSessions(ctx context.Context) error {
 }
 
 // End lifts the fence, then restarts the engine after a deletion. The refresh comes first so the fenced generation's
-// reason is queued whatever the restart answers: held over an unreadable config.json, or a restart already under way
-// whose next generation began before the fence ended, it applies when the engine is next idle.
+// reason is queued whatever the restart answers: when one is under way already whose next generation began before the
+// fence ended, it applies when the engine is next idle.
 func (c *engineGrantChange) End() {
 	c.IdentityProviderChange.End()
 	if !c.deleted {
@@ -80,7 +80,7 @@ func (c *engineGrantChange) End() {
 	}
 	ctx := c.rt.lifecycle.shutdownCtx
 	c.rt.engine.refresh(ctx)
-	if err := c.rt.engine.confirmRestart(ctx); err != nil {
+	if err := c.rt.engine.confirmRestart(); err != nil {
 		slog.Info("organization provider changed; the agent engine restarts once it can", "error", err)
 	}
 }

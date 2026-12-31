@@ -2,11 +2,11 @@ package composition
 
 import (
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/chattest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -19,7 +19,7 @@ func TestWarmChats_OpensTheLogOfEachOpenChat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Setup: chat store: %v", err)
 	}
-	tabStore, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, dir), settings.DefaultHistoryWindow)
+	tabStore, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, dir), 24*time.Hour)
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}

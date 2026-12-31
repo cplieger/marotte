@@ -35,20 +35,15 @@ func (rt *Runtime) engineHooks() engineHooks {
 				}),
 			}
 		},
-		attach:    rt.attachEngineLane,
-		interrupt: rt.snapshotInterrupted,
-		claim:     rt.claimInterrupt,
-		resume:    rt.resumeInterrupted,
-		busy:      rt.engineBusy,
-		publish:   rt.publishEngineStatus,
-		ready:     rt.onEngineReady,
-		ended:     rt.onEngineEnded,
-		exit:      rt.onEngineExit,
-		configReadable: func(ctx context.Context) bool {
-			_, src := rt.configDocument(ctx)
-			return src == fromDocument
-		},
-		configHeld: rt.configDoc.held,
+		attach:     rt.attachEngineLane,
+		interrupt:  rt.snapshotInterrupted,
+		claim:      rt.claimInterrupt,
+		resume:     rt.resumeInterrupted,
+		busy:       rt.engineBusy,
+		publish:    rt.publishEngineStatus,
+		ready:      rt.onEngineReady,
+		ended:      rt.onEngineEnded,
+		exit:       rt.onEngineExit,
 		passClosed: func(id marotte.SessionID) { rt.reapSessions([]string{string(id)}) },
 	}
 }

@@ -165,9 +165,6 @@ func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {
 	if len(roots) != len(want) || roots[0] != want[0] || roots[1] != want[1] {
 		t.Errorf("additionalDirRoots() = %v, want %v", roots, want)
 	}
-	if got := additionalDirRoots([]string{"/srv/b"}, []int{1}, os.ErrPermission); got != nil {
-		t.Errorf("additionalDirRoots() with a read error = %v, want nil", got)
-	}
 }
 
 func TestRunPaths_KiroHomeAboveHomeIsNotLogged(t *testing.T) {

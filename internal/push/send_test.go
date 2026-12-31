@@ -25,8 +25,7 @@ import (
 func TestSendFailureLogCarriesTheTagNotTheEndpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rec := capture.Default(t)
-		dir := t.TempDir()
-		s := newService(t.Context(), t, dir)
+		s := newService(t.Context(), t)
 		defer s.Close()
 
 		// Control bytes make the URL invalid, so the send fails with no network I/O, which keeps
@@ -181,8 +180,7 @@ func TestSend_UnknownKindRejected(t *testing.T) {
 }
 
 func TestSend_SkipsWhilePushIsOff(t *testing.T) {
-	dir := t.TempDir()
-	s := newService(t.Context(), t, dir)
+	s := newService(t.Context(), t)
 	s.mu.Lock()
 	s.vapidPriv = nil
 	s.mu.Unlock()
@@ -206,8 +204,7 @@ func TestSend_StatusCodePruning(t *testing.T) {
 				w.WriteHeader(tt.status)
 			}))
 
-			dir := t.TempDir()
-			s := newService(t.Context(), t, dir)
+			s := newService(t.Context(), t)
 			defer s.Close()
 			s.client = srv.Client()
 			s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -448,8 +445,7 @@ func TestSend_TruncatesOversizePayload(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 
-	dir := t.TempDir()
-	s := newService(t.Context(), t, dir)
+	s := newService(t.Context(), t)
 	defer s.Close()
 	s.client = srv.Client()
 	s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -487,7 +483,7 @@ func TestSend_OversizeTruncationWarn(t *testing.T) {
 	const warnMsg = "push: payload too large, truncating"
 
 	t.Run("small_does_not_warn", func(t *testing.T) {
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		capLog := capture.Default(t)
 		send(t, s, &marotte.NotificationPayload{Kind: marotte.PushKindAgentFinished, Title: "aa", Body: "bb"})
@@ -497,7 +493,7 @@ func TestSend_OversizeTruncationWarn(t *testing.T) {
 	})
 
 	t.Run("oversize_warns_with_total_bytes", func(t *testing.T) {
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		capLog := capture.Default(t)
 		send(t, s, &marotte.NotificationPayload{Kind: marotte.PushKindAgentFinished, Title: strings.Repeat("a", 10), Body: strings.Repeat("b", 4000)})
@@ -512,7 +508,7 @@ func TestSend_OversizeTruncationWarn(t *testing.T) {
 
 	t.Run("marshaled_at_cap_does_not_warn", func(t *testing.T) {
 		// The title is sized so the envelope marshals to exactly pushBodyCap: not over, so no warn.
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		capLog := capture.Default(t)
 		// Raise mints an id and raise and send times of these lengths, so the sizing counts them.
@@ -566,7 +562,7 @@ func TestPush_PayloadSizeBoundary(t *testing.T) {
 // TestPush_BodyCapacityStaysPositive verifies the RFC 8291 body capacity never goes
 // negative (which would panic) across payload sizes.
 func TestPush_BodyCapacityStaysPositive(t *testing.T) {
-	s := newService(t.Context(), t, t.TempDir())
+	s := newService(t.Context(), t)
 	defer s.Close()
 	s.client = &http.Client{Transport: errRoundTripper{}}
 	sub := pushSubscriptionWithValidKeys(t, "https://fcm.googleapis.com/fcm/send/cap")
@@ -626,7 +622,7 @@ func TestSend_ResultStatusLogging(t *testing.T) {
 				w.WriteHeader(tc.status)
 			}))
 
-			s := newService(t.Context(), t, t.TempDir())
+			s := newService(t.Context(), t)
 			defer s.Close()
 			s.client = srv.Client()
 			s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -672,7 +668,7 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 		}))
 
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.client = srv.Client()
 		s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -695,7 +691,7 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 		}))
 
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.client = srv.Client()
 		s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -720,7 +716,7 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}))
 
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.client = srv.Client()
 		s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -742,7 +738,7 @@ func TestSend_RetriesThenSucceeds(t *testing.T) {
 			w.WriteHeader(http.StatusCreated)
 		}))
 
-		s := newService(t.Context(), t, t.TempDir())
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.client = srv.Client()
 		s.Subscribe(pushSubscriptionWithValidKeys(t, srv.URL))
@@ -792,7 +788,7 @@ func TestPush_MergesCancelledServiceCtx(t *testing.T) {
 	}))
 	t.Cleanup(func() { close(unblock) })
 
-	s := newService(t.Context(), t, t.TempDir())
+	s := newService(t.Context(), t)
 	defer s.Close()
 	s.client = srv.Client()
 	sub := pushSubscriptionWithValidKeys(t, srv.URL)

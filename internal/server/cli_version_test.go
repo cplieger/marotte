@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func getVersion(t *testing.T, s *Server) map[string]string {
@@ -25,7 +27,7 @@ func getVersion(t *testing.T, s *Server) map[string]string {
 // version is that line's last field, so the answer is the program name and the active version.
 func TestHandleVersion_AnswersTheActiveVersionWithoutSpawning(t *testing.T) {
 	runner := &fakeCLIRunner{stdout: "kiro-cli 0.0.1"}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 	WithKiroVersion(func() string { return "3.5.0" })(s)
 
 	body := getVersion(t, s)
@@ -47,7 +49,7 @@ func TestHandleVersion_NoActiveVersionOmitsTheField(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			runner := &fakeCLIRunner{stdout: "kiro-cli 3.5.0"}
-			s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts()}
+			s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 			for _, o := range opts {
 				o(s)
 			}

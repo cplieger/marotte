@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // termCreateMsgArgs builds a terminal/create with explicit control over whether `args`
@@ -134,7 +135,7 @@ func TestTermCreate_RunsTheCommandUnderTheMemoryLimit(t *testing.T) {
 	h.engine.mu.Lock()
 	h.engine.agentMemoryMiB = 1024
 	h.engine.mu.Unlock()
-	h.lifecycle.configDir = writeSettings(t, `{"`+settings.KeyAgentCommandMemoryMiB+`":2048}`)
+	h.lifecycle.settings = testsupport.Settings(t, `{"`+settings.KeyAgentCommandMemoryMiB+`":2048}`)
 	got := waitForTermExit(t, h, termCreateMsgArgs(t, 1, `ulimit -S -d; echo "${`+agentshell.DataLimitVar+`-unset}"`, nil))
 	if got != "1048576\nunset\n" {
 		t.Errorf("the command printed %q, want its soft data limit, 1048576 KiB, and no variable", got)
