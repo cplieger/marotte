@@ -367,6 +367,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
+	set.CountsLosses(countsLosses(chatStore, sessionReaper, removes))
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) { h.RunStepLogPrune(ctx, stores.prunesStepLogs(set)) })

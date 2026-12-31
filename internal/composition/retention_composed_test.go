@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/command"
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -40,6 +43,28 @@ func TestRetention_Composed(t *testing.T) {
 			b.kept(t, "c-open", sess("c-open"))
 			if b.tabOf(t, "c-open") == "" {
 				t.Error("the open tab was lost")
+			}
+		}},
+		"losses_are_what_goes": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
+			b := bootSeam(t, root, eng, logs)
+			b.create(t, "c-open", sess("c-open"))
+			b.seed(t, "c-1", sess("c-1"))
+			b.onDisk(t, "wf_1", "completed", "sess_gone")
+			b.age(t, "c-open", 10*24*time.Hour)
+			b.age(t, "c-1", 10*24*time.Hour)
+			reaper := kirosession.New(b.sessionsDir, b.workDir, true)
+			for days, want := range map[int]int{0: 1, 3: 2, 10: 2, 12: 0} {
+				lost, err := countsLosses(b.chats, reaper, true)(t.Context(), days)
+				if old := time.Since(lost.OldestAt).Round(24 * time.Hour); err != nil || lost.Count != want || want > 0 && old != 10*24*time.Hour {
+					t.Errorf("%d days = %+v, %v; want %d, the oldest 10 days old", days, lost, err, want)
+				}
+			}
+			if lost, err := countsLosses(b.chats, reaper, false)(t.Context(), 3); err != nil || lost.Count != 1 {
+				t.Errorf("where no workflow goes by age = %+v, %v; want the chat alone", lost, err)
+			}
+			b.pass(t)
+			if _, err := os.Stat(filepath.Join(b.sessionsDir, "hash01", "workflows", "wf_1", "workflow-state.json")); b.present(t, "c-1") || !b.present(t, "c-open") || err == nil {
+				t.Errorf("the purge: c-1 there %v, c-open there %v, the workflow: %v", b.present(t, "c-1"), b.present(t, "c-open"), err)
 			}
 		}},
 		"tab_set": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
