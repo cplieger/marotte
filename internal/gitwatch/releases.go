@@ -32,11 +32,8 @@ func (l *look) releases(ctx context.Context, spec *rule.Spec, t *rule.Trigger) e
 	if err != nil {
 		return err
 	}
-	switch {
-	case l.first:
-		l.found = nil
-	case !l.last.Whole:
-		// One below all that were known has come into sight because a newer one was removed.
+	if !l.last.Whole {
+		// One below all that were known has come into sight because a newer one was removed. The first look knows none.
 		l.found = l.found[:above]
 	}
 	l.next.Whole = rows < releaseRows
