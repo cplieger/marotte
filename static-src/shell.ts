@@ -3,7 +3,11 @@
 // wire protocol and reconnect; marotte keeps only the panel chrome and its lifecycle (device-view persistence,
 // bounded reattach, the target choice).
 
-import { createTerminal, localScrollbackStorage } from "@cplieger/web-terminal-ui";
+import {
+  clearLocalScrollback,
+  createTerminal,
+  localScrollbackStorage,
+} from "@cplieger/web-terminal-ui";
 import { presetSingle } from "@cplieger/web-terminal-ui/presets/single";
 import { mobileToolbar } from "@cplieger/web-terminal-ui/features/mobile-toolbar";
 import type { MobileToolbarApi } from "@cplieger/web-terminal-ui/features/mobile-toolbar";
@@ -74,7 +78,18 @@ const SHELL_FONT_READY = '14px "Monaspace Neon NF"';
 
 // The scrollback store is built at MODULE load, not inside ensureTerminal, even though the terminal
 // itself stays lazy.
-const shellScrollback = localScrollbackStorage({ prefix: "marotte.shell-scrollback." });
+const SHELL_OUTPUT = { prefix: "marotte.shell-scrollback." };
+const shellScrollback = localScrollbackStorage(SHELL_OUTPUT);
+let keepsOutput = true;
+
+/** Whether this browser keeps the shell's output. Off deletes what it has, and holds although the shell stays open
+ *  behind the sign-in and goes on saving. */
+export function keepShellOutput(on: boolean): void {
+  keepsOutput = on;
+  if (!on) {
+    clearLocalScrollback(SHELL_OUTPUT);
+  }
+}
 
 const SHELL_THEME: Readonly<Record<string, string>> = {
   // The glyph font FIRST, ahead of the text face: it carries only the codepoints that have to tile,
@@ -509,7 +524,16 @@ function ensureTerminal(): void {
     },
     // Restore Local's scrollback from this device rather than pulling it back over the wire; a sandbox's comes from
     // the server's replay.
-    ...(target === LOCAL_SHELL && { persistScrollback: shellScrollback }),
+    ...(target === LOCAL_SHELL && {
+      persistScrollback: {
+        ...shellScrollback,
+        save: (id, entry) => {
+          if (keepsOutput) {
+            shellScrollback.save(id, entry);
+          }
+        },
+      },
+    }),
   });
 }
 
