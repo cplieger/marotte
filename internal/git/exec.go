@@ -54,8 +54,9 @@ func defaultTimeouts() gitTimeouts {
 // --- Credential scrubbing ---
 
 // urlQueryTokenPattern matches the secret-bearing query parameters self-hosted Gitea/Forgejo and GitHub's legacy
-// OAuth flow emit. The value runs to the next `&` or blank, quotes included; the key name is kept for context.
-var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^&\s]+`)
+// OAuth flow emit. The value runs to the next `&`, space, tab or line end, quotes included; the key name is kept for
+// context.
+var urlQueryTokenPattern = regexp.MustCompile(`([?&](?:token|access_token|private_token|api_key|apikey)=)[^& \t\r\n]+`)
 
 // authHeaderPattern matches an echoed Authorization field's whole value: the rest of its line and
 // every folded continuation line (RFC 9112 section 5.2, obs-fold).

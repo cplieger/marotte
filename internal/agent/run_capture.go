@@ -32,10 +32,11 @@ func summarizedRead(raw []byte) ([]byte, error) {
 // summarizeCapture replaces a node's `capturedOutput` by `captureSummary` (captureSummary) and `hasCapture`. A
 // watch's capture, or one that is not a string, stays whole: a watch's is the structured record its row decodes.
 func summarizeCapture(kind string, capture jsontext.Value) []workflow.Member {
-	text, err := jsontext.AppendUnquote(nil, capture)
-	if kind == "watch" || capture.Kind() != '"' || err != nil {
+	if kind == "watch" || capture.Kind() != '"' {
 		return []workflow.Member{{Name: "capturedOutput", Value: capture}}
 	}
+	// The read has parsed it, so what AppendUnquote can still object to is broken UTF-8, which it has replaced.
+	text, _ := jsontext.AppendUnquote(nil, capture)
 	summary, _ := jsontext.AppendQuote(nil, captureSummary(string(text)))
 	return []workflow.Member{{Name: "captureSummary", Value: summary}, {Name: "hasCapture", Value: json.RawMessage("true")}}
 }
