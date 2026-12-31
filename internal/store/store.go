@@ -117,7 +117,7 @@ func (d *DB) open(ctx context.Context) error {
 		}
 	}
 	if err == nil && !d.made() {
-		err = writeMade(ctx, d.madePath())
+		err = writeMade(ctx, d.madePath(), time.Now())
 	}
 	d.set = set
 	d.chats.take(set, err)
@@ -147,19 +147,20 @@ func (d *DB) made() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-func writeMade(ctx context.Context, path string) error {
-	_, err := filesafe.WriteFile(ctx, path, []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), filesafe.WithMode(0o600))
+func writeMade(ctx context.Context, path string, at time.Time) error {
+	_, err := filesafe.WriteFile(ctx, path, []byte(at.UTC().Format(time.RFC3339Nano)+"\n"), filesafe.WithMode(0o600))
 	return err
 }
 
-// Remade has MadeAt answer now, for a command that puts other chats in the place of today's, which can come back later.
-// It comes before the command, so a crash between the two takes nothing. Where no store was made it does nothing.
+// Remade has MadeAt answer an hour from now, for a command that puts other chats in the place of today's, which can come
+// back later. It comes before the command, so a crash between the two takes nothing; the hour is for a clock that was set
+// back and for a marotte that is just stopping. Where no store was made it does nothing.
 func Remade(ctx context.Context, configDir string) error {
 	path := filepath.Join(configDir, madeFile)
 	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return writeMade(ctx, path)
+	return writeMade(ctx, path, time.Now().Add(time.Hour))
 }
 
 // MadeAt is when this store was made, or last took other chats in (Remade). What Kiro kept before that may belong to
