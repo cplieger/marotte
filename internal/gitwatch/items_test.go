@@ -3,6 +3,7 @@ package gitwatch
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,6 +189,57 @@ func TestLook_ADraftWithTheTagOfAnother(t *testing.T) {
 	w.wants("the other one comes out below the draft", "v1.0.0")
 }
 
+// GitLab lets a person change the date of a release that is out.
+func TestLook_AReleaseIsDatedAnew(t *testing.T) {
+	f := &fakeSite{}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	r := release("v1.0.0", at(time.Minute))
+	r.Kind = forgeapi.ReleaseKindCurrent
+	f.rels = append(f.rels, r)
+	w.wants("it comes out", "v1.0.0")
+	f.rels[0].PublishedAt = at(-24 * time.Hour)
+	w.wants("a person dates it back")
+	f.rels[0].CreatedAt = at(12 * time.Minute)
+	w.wants("it was removed and made again with that date", "v1.0.0")
+}
+
+func TestLook_ManyLongTags(t *testing.T) {
+	f := &fakeSite{}
+	for n := range releaseRows {
+		f.rels = append(f.rels, release(fmt.Sprintf("%s-%d", strings.Repeat("a", 200), n), at(-time.Hour)))
+	}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	f.rels = append(f.rels, release("v1.0.0", at(time.Minute)))
+	w.wants("one more", "v1.0.0")
+}
+
+// A draft at the very end keeps its place and its time when it comes out.
+func TestLook_ADraftAtTheEndOfTheList(t *testing.T) {
+	for _, newer := range []int{releaseRows - 1, releaseRows + 20} {
+		f := &fakeSite{size: 30}
+		for n := range newer {
+			r := release(fmt.Sprintf("v1.%d.0", n), at(time.Duration(n-1000)*time.Hour))
+			r.Draft = n == newer-releaseRows
+			f.rels = append(f.rels, r)
+		}
+		draft := release("v0.1.0", at(-2000*time.Hour))
+		draft.Draft = true
+		f.rels = append(f.rels, draft)
+		w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+		w.wants("the first look")
+		want := "v0.1.0"
+		if newer > releaseRows {
+			want = fmt.Sprintf("v1.%d.0", newer-releaseRows)
+		}
+		for i := range f.rels {
+			f.rels[i].Draft = f.rels[i].Draft && f.rels[i].TagName != want
+		}
+		w.wants("the last one it reads comes out", want)
+	}
+}
+
 func TestLook_MoreReleasesThanItReads(t *testing.T) {
 	f := &fakeSite{size: 50}
 	for n := range releaseRows + 20 {
@@ -199,6 +251,8 @@ func TestLook_MoreReleasesThanItReads(t *testing.T) {
 	w.wants("the newest is removed, so an old one comes into sight")
 	f.rels = append(f.rels, release("v1.50.1", at(-949*time.Hour-time.Minute)))
 	w.wants("one from an old tag in between", "v1.50.1")
+	f.rels = append(f.rels, release("v1.18.1", at(-981*time.Hour-time.Minute)))
+	w.wants("one that stands below the newest hundred")
 	w.wants("told once")
 }
 

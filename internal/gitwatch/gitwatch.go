@@ -73,7 +73,7 @@ type note struct {
 	Person string `json:"person"`
 	// Seen are the ones made at or after From that a look has met, with when each was made.
 	Seen map[string]int64 `json:"seen,omitempty"`
-	// Has are the open pull requests or issues that had the label, or the releases that were out.
+	// Has are the open pull requests or issues that had the label, or the releases there were (releaseKey).
 	Has []string `json:"has,omitempty"`
 	// Open are the runs that had not ended.
 	Open []int64 `json:"open,omitempty"`
