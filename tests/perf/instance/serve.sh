@@ -92,7 +92,7 @@ for _ in $(seq 1 900); do
   if sse=$(curl -sf --max-time 2 "http://127.0.0.1:$port/api/test/sse" 2>/dev/null) && grep -q '"clients"' <<<"$sse"; then
     # The fixture's chats are older than its settings, so no agent starts before a person's yes, which only the page
     # gives. A build from before that question has no such route.
-    tag=$(curl -s "http://127.0.0.1:$port/api/settings/sections" | "$python" -c 'import json, sys; print(json.load(sys.stdin)["tag"])' 2>/dev/null)
+    tag=$(curl -s "http://127.0.0.1:$port/api/settings/sections" | "$python" -c 'import json, sys; print(json.load(sys.stdin)["tag"])' 2>/dev/null || true)
     curl -s -o /dev/null -X POST -H "Origin: http://127.0.0.1:$port" -H "If-Match: \"$tag\"" "http://127.0.0.1:$port/api/settings/confirm"
     start=$inst/trigger/trigger-0000-start.json
     printf '{"op":"start"}\n' >"$start"
