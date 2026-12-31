@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -1644,7 +1643,7 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 		g.noWake(t, 0, "a wake on a reached limit")
 	})
 	t.Run("signed out holds until the sign-in", func(t *testing.T) {
-		vault := openVault(t, filemodetest.NewDisk(), newGateBackend())
+		vault := openVault(t, noSignInDB(t), newGateBackend())
 		g := newAttnRig(t, nil, WithSignIn(vault, gateBackendID))
 		g.launch(t, id, "perf")
 		g.read(t, id, retarget(t, reparkFixture, id))
@@ -1656,7 +1655,7 @@ func TestRunAttention_WaitsForAPerson(t *testing.T) {
 		}
 	})
 	t.Run("a refusal while signed in is retried", func(t *testing.T) {
-		vault := openVault(t, filemodetest.NewDisk(), newGateBackend())
+		vault := openVault(t, noSignInDB(t), newGateBackend())
 		g := failed(t, promptSignInRefused, WithSignIn(vault, gateBackendID))
 		(&gateRun{h: g.h, vault: vault}).signIn(t)
 		g.deliver()

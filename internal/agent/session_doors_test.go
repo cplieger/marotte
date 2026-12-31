@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
@@ -201,7 +200,7 @@ func (*flowBackend) Poll(context.Context, signin.DeviceStart, signin.Choose) (si
 
 func TestSignIn_AnotherBackendsSignInLeavesTheEngineSessionsAlone(t *testing.T) {
 	t.Parallel()
-	vault := openVault(t, filemodetest.NewDisk(), &flowBackend{id: "test"}, &flowBackend{id: "other"})
+	vault := openVault(t, noSignInDB(t), &flowBackend{id: "test"}, &flowBackend{id: "other"})
 	h, _ := reopenFixture(t, WithSignIn(vault, "test"))
 	awaitBoot(h)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {

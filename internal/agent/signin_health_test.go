@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sse/v3"
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -60,7 +59,7 @@ type healthHub struct {
 func newHealthHub(t *testing.T, opts ...Option) *healthHub {
 	t.Helper()
 	b := newGateBackend()
-	vault := openVault(t, filemodetest.NewDisk(), b)
+	vault := openVault(t, noSignInDB(t), b)
 	p := &healthPush{}
 	h, cs, _ := newTestHub(t, append([]Option{WithSignIn(vault, gateBackendID), WithPush(p)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
