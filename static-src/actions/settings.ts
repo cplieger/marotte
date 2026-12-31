@@ -111,7 +111,8 @@ export const readSettingSections = apiAction<void, SectionList>({
   scope: "settings",
   request: () => ({ method: "GET", path: "/api/settings/sections" }),
   decode: decodeSections,
-  error: (_args, err) => serverSentence(err, "Could not read the settings"),
+  // The line that asks says it (settings-confirm.ts).
+  error: false,
 });
 
 /** Say that the settings are right as they were at `tag`; the code stale_version says that they are others now. */
@@ -126,7 +127,8 @@ export const confirmSettings = apiAction<{ tag: string }, true>({
   }),
   // The 204 has no body; settings_updated carries what follows.
   decode: () => true,
-  error: (_args, err) => serverSentence(err, "Could not confirm the settings"),
+  // Values that changed meanwhile are no failure (settings-confirm.ts).
+  error: false,
   success: false,
 });
 

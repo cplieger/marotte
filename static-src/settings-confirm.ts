@@ -3,6 +3,7 @@
 
 import { effect } from "@cplieger/reactive";
 import { confirmSettings, readSettingSections } from "./actions/settings.js";
+import { serverSentence } from "./actions/server-sentence.js";
 import { apiGetTyped } from "./api-client.js";
 import { confirm } from "./confirm.js";
 import { setStanding } from "./page-line.js";
@@ -56,11 +57,8 @@ async function look(): Promise<void> {
   for (;;) {
     flushWrites();
     const list = await readSettingSections.dispatch(undefined);
-    if (list === null) {
-      return; // the action says why
-    }
-    const details = await rowsOf(list);
-    if (details === null) {
+    const details = list === null ? null : await rowsOf(list);
+    if (list === null || details === null) {
       toast.error("Could not read the settings. Try again.");
       return;
     }
@@ -74,13 +72,16 @@ async function look(): Promise<void> {
     if (!yes) {
       return;
     }
-    const sent = await confirmSettings.dispatch({ tag: list.tag }, { silent: true }).outcome;
+    const sent = await confirmSettings.dispatch({ tag: list.tag }).outcome;
     if (sent.status === "success") {
       void refreshSettings();
       return;
     }
-    if (sent.status !== "error" || sent.error.code !== "stale_version") {
-      toast.error("Could not confirm the settings. Try again.");
+    if (sent.status !== "error") {
+      return; // the page goes
+    }
+    if (sent.error.code !== "stale_version") {
+      toast.error(serverSentence(sent.error, "Could not confirm the settings"));
       return;
     }
     note = "A setting has just changed, so look at them again. ";
@@ -88,7 +89,7 @@ async function look(): Promise<void> {
 }
 
 async function ask(s: EffectiveSettings): Promise<void> {
-  const list = await readSettingSections.dispatch(undefined, { silent: true });
+  const list = await readSettingSections.dispatch(undefined);
   if (shownSettingsSignal.peek() !== s) {
     return; // a newer one asks
   }

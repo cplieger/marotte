@@ -53,7 +53,7 @@ func TestRetention_Composed(t *testing.T) {
 			b.age(t, "c-open", 10*24*time.Hour)
 			b.age(t, "c-1", 10*24*time.Hour)
 			reaper := kirosession.New(b.sessionsDir, b.workDir, true)
-			for days, want := range map[int]int{0: 1, 3: 2, 10: 2, 12: 0} {
+			for days, want := range map[int]int{0: 1, 3: 2, 11: 2, 12: 0} {
 				lost, err := countsLosses(b.chats, reaper, true)(t.Context(), days)
 				if old := time.Since(lost.OldestAt).Round(24 * time.Hour); err != nil || lost.Count != want || want > 0 && old != 10*24*time.Hour {
 					t.Errorf("%d days = %+v, %v; want %d, the oldest 10 days old", days, lost, err, want)

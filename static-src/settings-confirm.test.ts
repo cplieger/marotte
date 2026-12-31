@@ -3,7 +3,7 @@ import indexHtml from "../static/index.html?raw";
 import type * as Tabs from "./tabs.js";
 import type * as PageLine from "./page-line.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
-import { adoptSettings } from "./persist.js";
+import { adoptSettings, patchSettings } from "./persist.js";
 import { initSettingsConfirm } from "./settings-confirm.js";
 
 const m = vi.hoisted(() => ({ setStanding: vi.fn(), openSettingsView: vi.fn() }));
@@ -79,6 +79,10 @@ function answer(call: string, init: RequestInit | undefined): Response {
       return new Headers(init?.headers).get("If-Match") === `"t${String(days)}"`
         ? new Response(null, { status: 204 })
         : Response.json({ code: "stale_version", message: "others now" }, { status: 412 });
+    case "PATCH /api/settings":
+      return Response.json(
+        settingsPayload({ confirmed: false, settings_epoch: 1, settings_revision: 3 }),
+      );
     default:
       return Response.json(settingsPayload({ settings_epoch: 1, settings_revision: 9 }));
   }
@@ -111,6 +115,8 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
   press("Open settings");
   expect(m.openSettingsView).toHaveBeenCalledWith("general");
 
+  sent.length = 0;
+  void patchSettings({ debug_logs: true }); // still held back by its debounce
   press("Look at them");
   await vi.waitFor(() => {
     expect(dialog()?.querySelector("dl")?.innerText.split("\n")).toEqual([
@@ -124,6 +130,10 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
       "Approve for me",
     ]);
   });
+  expect(sent).toContain("PATCH /api/settings");
+  expect(sent.indexOf("PATCH /api/settings"), "saved before the values are read").toBeLessThan(
+    sent.indexOf("GET /api/settings/chats"),
+  );
   days = 30; // somewhere else, while the question is open
   button("ok");
   await vi.waitFor(() => {

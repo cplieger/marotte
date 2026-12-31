@@ -283,6 +283,15 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
 }
 
+// Also where that could not be written down, as on a full disk.
+func TestStoreMadeAt_IsNowForChatsFromElsewhere(t *testing.T) {
+	db := testsupport.ChatDB(t, t.TempDir())
+	made := storeMadeAt(db, false)
+	if at := storeMadeAt(db, true); !at.After(made) {
+		t.Errorf("for chats from elsewhere = %v, the store was made at %v; want now", at, made)
+	}
+}
+
 // Nobody knows whether the chats came with a restore when the question fails, so the yes from before does not count.
 func TestBuild_AsksAgainWhenItCannotTellWhereTheChatsCameFrom(t *testing.T) {
 	cfg := oldInstallation(t)

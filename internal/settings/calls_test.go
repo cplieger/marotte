@@ -198,6 +198,39 @@ func TestCalls_AFileOutAndIn(t *testing.T) {
 	}
 }
 
+// Only what a file changed waits for the next yes.
+func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
+	folder := t.TempDir()
+	for name, c := range map[string]struct {
+		patch string
+		waits settingsapi.Effect
+	}{
+		"trust": {`{"additional_directories": ["` + folder + `"]}`, settingsapi.Trusts},
+		"start": {`{"workflows_enabled": false}`, settingsapi.Starts},
+	} {
+		from, f := Open(t.Context(), newFile(t), AgentDirs{}, Past{}), newFile(t)
+		mustPatch(t, from, c.patch)
+		_, _, file := call(t, from, true, http.MethodGet, "export", "", "")
+		s := Open(t.Context(), f, AgentDirs{}, Past{})
+		if status, _, body := call(t, s, true, http.MethodPost, "import", "", file); status != http.StatusOK {
+			t.Fatalf("%s: import = %d %s", name, status, body)
+		}
+		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
+			if s.May(c.waits) || !s.May(settingsapi.Deletes) || len(s.Directories()) != 0 {
+				t.Errorf("%s, %s: may %v, may delete %v, folders %v; want it held back alone", name, when, s.May(c.waits), s.May(settingsapi.Deletes), s.Directories())
+			}
+		}
+		s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+		if isClosed(s.WhenStarted()) {
+			t.Errorf("%s: a start before the yes lets the agent begin", name)
+		}
+		confirm(t, s)
+		if want := len(from.Directories()); !isClosed(s.WhenStarted()) || !s.May(c.waits) || len(s.Directories()) != want {
+			t.Errorf("%s: after the yes started %v, folders %v", name, isClosed(s.WhenStarted()), s.Directories())
+		}
+	}
+}
+
 // Whoever types a smaller number has a day to set it right, whichever way it was saved.
 func TestDaysKept_ShorterDeletesNothingForADay(t *testing.T) {
 	for name, save := range map[string]func(*Store){
