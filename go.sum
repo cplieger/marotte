@@ -2,8 +2,8 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
 github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.15 h1:pRjL740ovIZ2L0gzjy+sBp52NC2LaVLXubKR/Q+Lofs=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.15/go.mod h1:co+uyQg8gyfDpxQjF9EvIIg1qSO0DVEqD605cZQuOj8=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.16 h1:+BW8z0+K4XF0/Rg+Z+gaOrrSZX8UeohPdNJifSorDIs=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.16/go.mod h1:co+uyQg8gyfDpxQjF9EvIIg1qSO0DVEqD605cZQuOj8=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.136 h1:zdqV99AMRtb4m+u9j4NL+SCbxJDqVu6vOKmRitmOW2c=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.136/go.mod h1:fBAUrFI5m1TDKFaTszU4K2eIbTpVZqZqbtYSTWX03n0=
 github.com/cplieger/go/apptest v1.0.0-dev.32 h1:bq2I/nhZ8XpjTm7U6CsoiURj3jFLmJblSyHCcAR9vXw=
@@ -52,8 +52,8 @@ github.com/cplieger/toolbelt/v3 v3.16.0-dev.245 h1:MRMNswZT+z57wCSL3/PHljBnIYky7
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.245/go.mod h1:qT/hl030kS7zdqFBbPODHGGiwSKd2abLH6IV4I+1gOQ=
 github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148 h1:WjWAovZLzjACV6MS9YdoAIc6teeGcAg7j78xlgfo8jc=
 github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148/go.mod h1:WivoGoczlqGgkvclHZco9250ZZzcCaIiLov/my6wJgQ=
-github.com/creack/pty v1.1.24 h1:bJrF4RRfyJnbTJqzRLHzcGaZK1NeM5kTC9jGgovnR1s=
-github.com/creack/pty v1.1.24/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
+github.com/creack/pty v1.1.25 h1:CYUNp4Mcd7W4CVCy+zlsCp/bN3L0VVm0VbYDt/FqJK0=
+github.com/creack/pty v1.1.25/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/evanw/esbuild v0.28.2 h1:A2uETn4jrQTcXaT/shwTDTYBxDjl7fV7nXmUrJxfA2w=
