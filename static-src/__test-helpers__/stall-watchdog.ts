@@ -21,6 +21,18 @@ export const RESULT_SLACK_MS = 30_000;
 
 export const CHECK_EVERY_MS = 5_000;
 
+/** The exit code of a run whose browser stopped: its processes used no processor time, so no test and no code of ours
+ *  was at work, and `scripts/test.ts` runs the suite once more. A page that is busy, or a test that waits, exits 1. */
+export const BROWSER_STOPPED = 75;
+
+/** Processor seconds over the snapshot's 5 s from which a process counts as at work. */
+const BUSY_SECONDS = 2;
+
+interface Snapshot {
+  readonly text: string;
+  readonly busy: boolean;
+}
+
 /** Marks an instance across module copies: each project with its own Vite server (every browser project)
  *  evaluates the config, and so this module, again. */
 const BRAND = Symbol.for("marotte.stall-watchdog");
@@ -52,12 +64,12 @@ export class StallWatchdog implements Reporter {
   private last = 0;
   private doing = "";
   private readonly now: () => number;
-  private readonly snapshot: () => string;
+  private readonly snapshot: () => Snapshot;
 
   constructor({
     now = () => performance.now(),
     snapshot = processSnapshot,
-  }: { now?: () => number; snapshot?: () => string } = {}) {
+  }: { now?: () => number; snapshot?: () => Snapshot } = {}) {
     this.now = now;
     this.snapshot = snapshot;
   }
@@ -70,7 +82,8 @@ export class StallWatchdog implements Reporter {
       const stall = this.check(this.now());
       if (stall !== undefined) {
         this.stop();
-        fail(`${stall}\n${this.snapshot()}`);
+        const { text, busy } = this.snapshot();
+        fail(`${stall}\n${text}`, busy ? 1 : BROWSER_STOPPED);
       }
     }, CHECK_EVERY_MS).unref();
   }
@@ -172,17 +185,25 @@ function moduleOf(hook: ReportedHookContext): TestModule {
   return hook.entity.type === "module" ? hook.entity : hook.entity.module;
 }
 
-/** This process's descendants (the browsers) twice, 5 s apart: a renderer whose TIME grows between the
- *  two is busy, one whose TIME holds is blocked. */
-function processSnapshot(): string {
-  const take = (): string => {
+/** This process's descendants (the browsers) twice, 5 s apart: a renderer whose processor seconds grow between
+ *  the two is busy, one whose seconds hold is blocked. */
+function processSnapshot(): Snapshot {
+  const take = (): { text: string; seconds: Map<number, number> } => {
     try {
-      const [header = "", ...rows] = execFileSync("ps", ["-eo", "pid,ppid,stat,time,etime,args"], {
-        encoding: "utf8",
-      }).split("\n");
+      const [header = "", ...rows] = execFileSync(
+        "ps",
+        ["-eo", "pid,ppid,stat,cputimes,etime,args"],
+        { encoding: "utf8" },
+      ).split("\n");
       const procs = rows.map((row) => {
-        const [pid = "0", ppid = "0", , , , ...args] = row.trim().split(/\s+/);
-        return { row, pid: Number(pid), ppid: Number(ppid), args: args.join(" ") };
+        const [pid = "0", ppid = "0", , cpu = "0", , ...args] = row.trim().split(/\s+/);
+        return {
+          row,
+          pid: Number(pid),
+          ppid: Number(ppid),
+          cpu: Number(cpu),
+          args: args.join(" "),
+        };
       });
       const ours = new Set([process.pid]);
       for (let size = 0; size !== ours.size;) {
@@ -192,21 +213,41 @@ function processSnapshot(): string {
       const isThisPs = (p: (typeof procs)[number]): boolean =>
         p.ppid === process.pid && p.args.startsWith("ps -eo");
       const tree = procs.filter((p) => p.pid !== process.pid && ours.has(p.pid) && !isThisPs(p));
-      return [header, ...tree.map((p) => p.row.slice(0, 200))].join("\n");
+      return {
+        text: [header, ...tree.map((p) => p.row.slice(0, 200))].join("\n"),
+        seconds: new Map(tree.map((p) => [p.pid, p.cpu])),
+      };
     } catch (e) {
-      return `ps failed: ${String(e)}`;
+      return { text: `ps failed: ${String(e)}`, seconds: new Map() };
     }
   };
   const first = take();
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_000);
-  return `${first}\n-- 5 s later --\n${take()}`;
+  const second = take();
+  return {
+    text: `${first.text}\n-- 5 s later --\n${second.text}`,
+    busy: atWork(first.seconds, second.seconds),
+  };
 }
 
-/** Exits 1 once the report has reached stderr: a pipe write is asynchronous on POSIX, so exiting at once
+/** Whether a process used the processor between two looks at their seconds by pid. Without a process to look at,
+ *  nothing says that the browser stopped, which counts as at work. */
+export function atWork(
+  first: ReadonlyMap<number, number>,
+  second: ReadonlyMap<number, number>,
+): boolean {
+  return (
+    first.size === 0 ||
+    second.size === 0 ||
+    [...second].some(([pid, s]) => s - (first.get(pid) ?? 0) >= BUSY_SECONDS)
+  );
+}
+
+/** Exits with `code` once the report has reached stderr: a pipe write is asynchronous on POSIX, so exiting at once
  *  can cut it off (https://nodejs.org/api/process.html#a-note-on-process-io). */
-function fail(report: string): void {
-  process.exitCode = 1;
-  process.stderr.write(`\n${report}\n`, () => process.exit(1));
+function fail(report: string, code: number): void {
+  process.exitCode = code;
+  process.stderr.write(`\n${report}\n`, () => process.exit(code));
 }
 
 /** Installs one {@link StallWatchdog} in a `--run` with no inspector, whichever `--reporter` the command
