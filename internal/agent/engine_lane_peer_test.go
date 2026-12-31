@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const peerTarget = "sess_owned"
@@ -133,7 +135,7 @@ func (e *endedEngine) responseTo(id int64) (fakeResponse, bool) {
 // credential, and its ask cannot settle a request of the chat's session.
 func TestEngineLane_APeerHoldAnswersAnEndedGenerationsRequestsOnItsEngine(t *testing.T) {
 	t.Parallel()
-	h, cs, _ := newTestHub(t, WithConfigDir(t.TempDir()))
+	h, cs, _ := newTestHub(t, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	if _, err := cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.RecordSession(peerTarget)

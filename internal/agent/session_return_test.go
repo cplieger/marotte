@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 )
@@ -464,7 +463,7 @@ func TestEnsureResident_ARetryWhoseReloadAHoldDefersStillSpendsIt(t *testing.T) 
 func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T) {
 	t.Parallel()
 	b := newGateBackend()
-	vault := openVault(t, filemodetest.NewDisk(), b)
+	vault := openVault(t, noSignInDB(t), b)
 	h, _, br := returnHub(t, WithSignIn(vault, gateBackendID), fastGateRetries())
 	leaseLaunched(t, h, "wf_2", launchedSession)
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t,

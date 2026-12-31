@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -309,9 +308,10 @@ func newVaultHarness(t *testing.T, account string) *vaultHarness {
 	t.Helper()
 	h := &vaultHarness{t: t, aws: newFakeAWS(t, account)}
 	h.b = backendFor(h.aws)
+	db := testsupport.SetupDB(t, signin.Part)
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	h.v = signin.Open(ctx, t.TempDir(), filemode.OS(), h.b)
+	h.v = signin.Open(ctx, db.Setup(), db.Keys(), h.b)
 	t.Cleanup(func() {
 		cancel()
 		h.v.Wait()

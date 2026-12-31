@@ -193,13 +193,7 @@ func (v *Vault) persist() {
 		case <-retry.C:
 		}
 		// The wake coalesces, so whatever woke the worker, the state decides: clean, or a retry armed.
-		for v.lifetime.Err() == nil {
-			j := v.take()
-			if j == nil {
-				break
-			}
-			v.apply(j)
-		}
+		v.applyAll()
 		err := v.saveDirty(v.lifetime)
 		if err == nil {
 			if failing {
@@ -214,6 +208,16 @@ func (v *Vault) persist() {
 		}
 		delay = min(max(2*delay, v.retryBase), retryMax)
 		retry.Reset(delay)
+	}
+}
+
+func (v *Vault) applyAll() {
+	for v.lifetime.Err() == nil {
+		j := v.take()
+		if j == nil {
+			return
+		}
+		v.apply(j)
 	}
 }
 

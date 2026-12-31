@@ -20,9 +20,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -2312,6 +2313,8 @@ func (f *cellFaults) onWriteFault(w writeFault) {
 // holdCell is one runtime of a cell: the gate's vault, KAS's run, and the cell's faults.
 type holdCell struct {
 	*gateRun
+	// signIns is the store of the cell's vaults. Another cell may have had it before, so each boot sets what is saved.
+	signIns *store.DB
 	t       *testing.T
 	k       *kasRun
 	f       *cellFaults
@@ -2402,12 +2405,12 @@ func (c *holdCell) watchMarks(vault *signin.Vault, pre bool) {
 // holdCellSeq numbers the cells, whose runs and chats are named apart so their logs route apart.
 var holdCellSeq atomic.Int64
 
-// newHoldCell boots a cell's first runtime over a fresh KAS run, signed in as the cell's boot says.
-func newHoldCell(t *testing.T, c holdCombo) *holdCell {
+// newHoldCell boots a cell's first runtime over a fresh KAS run, signed in on signIns as the cell's boot says.
+func newHoldCell(t *testing.T, signIns *store.DB, c holdCombo) *holdCell {
 	t.Helper()
 	n := holdCellSeq.Add(1)
 	cell := &holdCell{
-		t: t, c: c, id: fmt.Sprintf("wf_hold_%d", n), chat: marotte.ChatID(fmt.Sprintf("chat_hold_%d", n)),
+		t: t, c: c, signIns: signIns, id: fmt.Sprintf("wf_hold_%d", n), chat: marotte.ChatID(fmt.Sprintf("chat_hold_%d", n)),
 		session: fmt.Sprintf("sess_hold_%d", n), logs: &cellLog{},
 		f: &cellFaults{gateRow: c.gate(), blocks: make(chan *holdBlock, 16)},
 	}
@@ -2446,12 +2449,16 @@ func newHoldCell(t *testing.T, c holdCombo) *holdCell {
 // boot starts a runtime for the cell over its KAS run, the vault answerable at boot when signedIn.
 func (c *holdCell) boot(t *testing.T, signedIn bool) {
 	t.Helper()
-	disk := filemodetest.NewDisk()
 	if signedIn {
-		disk = signedInDisk()
+		testsupport.SaveSignIn(t, c.signIns, string(gateBackendID), `{}`, false)
+	} else if err := c.signIns.Setup().Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `delete from kiro_sign_ins`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 	b := newGateBackend()
-	vault := openVault(t, disk, b)
+	vault := openVault(t, c.signIns, b)
 	c.watchMarks(vault, true)
 	h, br := agentRunOnChatAs(t, c.id, c.chat, c.session, c.k.door().(*fakeBridge), holdCellOptions(vault)...)
 	h.runs.grantLease(t.Context(), c.id, "publish", c.chat)
@@ -2509,8 +2516,6 @@ func agentRunOnChatAs(
 	}
 	return h, br
 }
-
-var signedInAtBoot = `{"backends":{"test":{"data":{}}}}`
 
 // signInNow and signOutNow move the gate from inside a transition's hook, off the test's goroutine.
 func (c *holdCell) signInNow() {
@@ -3275,7 +3280,7 @@ func (c *holdCell) run(t *testing.T, steps []gateHoldStep) {
 // shared by every door would remove the replacement (removeIfBridge) and open a further generation.
 func TestGateHold_EachDoorOpensItsOwnHandleOverTheCellsRun(t *testing.T) {
 	t.Parallel()
-	c := newHoldCell(t, holdCombo{form: formGate})
+	c := newHoldCell(t, noSignInDB(t), holdCombo{form: formGate})
 	reopen := func() *sharedBridge {
 		t.Helper()
 		c.h.markSessionsForReload("a test's reload")
@@ -3329,7 +3334,7 @@ func TestGateHold_APauseItsWriterCannotReadAtItsOpeningEdgeIsResumedOnceItLands(
 func pausedAtItsWritersOpeningEdge(t *testing.T, onPause func(c *holdCell)) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
-		c := newHoldCell(t, holdCombo{form: formGate, land: landAfter})
+		c := newHoldCell(t, noSignInDB(t), holdCombo{form: formGate, land: landAfter})
 		c.k.set(func(k *kasRun) { k.onPause = func() { onPause(c) } })
 		c.lapse(t)
 		c.awaitInfo(t, "sign-in gate: paused a running run until the agent's sign-in can be answered")
@@ -3380,18 +3385,23 @@ func TestGateHold_EveryCell(t *testing.T) {
 		}
 		byRow[c.rowName()] = append(byRow[c.rowName()], c)
 	}
-	sem := make(chan struct{}, holdCellsAtOnce)
+	// Making a store costs more than a cell, so as many as run at once are shared. They and their keys are made here,
+	// outside the cells' bubbles.
+	stores := make(chan *store.DB, holdCellsAtOnce)
+	for range holdCellsAtOnce {
+		stores <- signedInDB(t)
+	}
 	for _, row := range rows {
 		t.Run(row, func(t *testing.T) {
 			var wg sync.WaitGroup
 			for _, c := range byRow[row] {
-				sem <- struct{}{}
+				db := <-stores
 				wg.Go(func() {
-					defer func() { <-sem }()
+					defer func() { stores <- db }()
 					t.Run(c.name(), func(t *testing.T) {
 						synctest.Test(t, func(t *testing.T) {
 							steps, _ := holdModel(c)
-							newHoldCell(t, c).run(t, steps)
+							newHoldCell(t, db, c).run(t, steps)
 						})
 					})
 				})

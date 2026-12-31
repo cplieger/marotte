@@ -55,7 +55,7 @@ func (k *Keys) Sealer(ctx context.Context) (*sealed.Sealer, error) {
 		switch {
 		case err != nil:
 		case holds:
-			err = fmt.Errorf("the key file %s is missing, and what is saved encrypted opens with no other. Put it back, or remove what needs it and set it up again", k.path)
+			err = fmt.Errorf("the key file %s is missing, and what is saved encrypted opens with no other. Put it back", k.path)
 		default:
 			err = held.Create(ctx)
 		}

@@ -15,7 +15,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -190,7 +189,7 @@ func TestAnswerConnectionRequest_OnceShutdownBeganAnswersAtOnceWithoutJoiningInf
 // refusal, while the engine's stop leaves it to the next boot.
 func TestAnswerConnectionRequest_OnceShutdownBeganAnswersASignInAskWithTheCredential(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	asker := g.currentSession()
 	beginDraining(g.h)
@@ -217,7 +216,7 @@ func TestAnswerConnectionRequest_OnceShutdownBeganAnswersASignInAskWithTheCreden
 func TestAnswerConnectionRequest_OnceShutdownBeganCutsAHangingRenewalShortAtTheBound(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g := newGateRun(t, filemodetest.NewDisk())
+		g := newGateRun(t, noSignInDB(t))
 		g.signIn(t)
 		g.b.set(false, false, nil)
 		g.b.setHang(true)

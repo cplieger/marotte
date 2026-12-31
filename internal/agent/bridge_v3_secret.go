@@ -134,12 +134,12 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 }
 
 // A miss and a nil store both answer null, never an error.
-func secretGetResult(store *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
+func secretGetResult(secrets *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
 	p := decodeSecretKey(params)
 	if store == nil || p.Key == "" {
 		return secretGetBody{}
 	}
-	v, ok := store.Get(gen, p.Key)
+	v, ok := secrets.Get(gen, p.Key)
 	if !ok {
 		return secretGetBody{}
 	}
@@ -148,7 +148,7 @@ func secretGetResult(store *secretstore.Store, gen uint64, params json.RawMessag
 
 // secretStoreResult answers `_kiro/secret/store` with `{}`, or an error: KAS rethrows it into
 // MCP connect, so a full disk surfaces instead of an empty read-back.
-func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
+func secretStoreResult(ctx context.Context, secrets *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	var p secretStoreParams
 	if params != nil {
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -164,7 +164,7 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64
 		slog.Warn("v3 secret store: no store configured, credential not persisted", "key", p.Key)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: no credential store configured"}
 	}
-	if err := store.Set(ctx, gen, p.Key, p.Value); err != nil {
+	if err := secrets.Set(ctx, gen, p.Key, p.Value); err != nil {
 		// Key only: the value is a secret.
 		logSecretWriteFailure("v3 secret store: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: " + err.Error()}
@@ -173,7 +173,7 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64
 }
 
 // secretDeleteResult answers `_kiro/secret/delete` with `{}`, or an error KAS rethrows. An absent key succeeds.
-func secretDeleteResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
+func secretDeleteResult(ctx context.Context, secrets *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	p := decodeSecretKey(params)
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/delete: key is required"}
@@ -182,7 +182,7 @@ func secretDeleteResult(ctx context.Context, store *secretstore.Store, gen uint6
 		// Nothing was stored, so the key is already absent.
 		return map[string]any{}, nil
 	}
-	if err := store.Delete(ctx, gen, p.Key); err != nil {
+	if err := secrets.Delete(ctx, gen, p.Key); err != nil {
 		logSecretWriteFailure("v3 secret delete: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/delete: " + err.Error()}
 	}

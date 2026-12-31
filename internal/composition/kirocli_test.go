@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/kirocli"
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -383,8 +382,9 @@ func waitKiroReason(t *testing.T, kiro *kiroRuntime, want pin.Reason) {
 // Open panics on a duplicate backend id or host callback, so building the compiled-in set is the check that none
 // ships; the engine's backend must be among them, or the engine spawns with no sign-in.
 func TestCompiledBackends_AreUnique(t *testing.T) {
+	db := testsupport.SetupDB(t, signin.Part)
 	ctx, cancel := context.WithCancel(context.Background())
-	vault := signin.Open(ctx, t.TempDir(), filemode.OS(), signinBackends()...)
+	vault := signin.Open(ctx, db.Setup(), db.Keys(), signinBackends()...)
 	t.Cleanup(func() {
 		cancel()
 		vault.Wait()

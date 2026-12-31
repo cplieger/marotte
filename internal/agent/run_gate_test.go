@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,10 +15,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const gateBackendID signin.BackendID = "test"
@@ -131,7 +130,7 @@ func (*gateBackend) Refusal(r signin.Refusal) *marotte.RPCError {
 	return &marotte.RPCError{Code: -32000, Message: r.String()}
 }
 
-// gateRun is a restart-paused run of parkChat's session chain on a runtime whose sign-in vault opened on dir.
+// gateRun is a restart-paused run of parkChat's session chain on a runtime with a sign-in vault.
 type gateRun struct {
 	h     *Runtime
 	br    *fakeBridge
@@ -141,15 +140,34 @@ type gateRun struct {
 
 const gateRunID = "wf_1"
 
-// vaultDir is the state dir every test vault keeps signin.json in, on its own in-memory disk.
-const vaultDir = "/state"
+// noSignInDB is a store nobody has signed in on yet.
+func noSignInDB(t *testing.T) *store.DB {
+	t.Helper()
+	return testsupport.SetupDB(t, signin.Part)
+}
 
-// openVault opens a vault on disk and joins its goroutines before the cleanups registered ahead of it: the vault
+// signedInDB is a store whose sign-in the vault reads at boot.
+func signedInDB(t *testing.T) *store.DB {
+	t.Helper()
+	db := noSignInDB(t)
+	testsupport.SaveSignIn(t, db, string(gateBackendID), `{}`, false)
+	return db
+}
+
+// lapsedDB is a store whose sign-in the identity provider rejected before the restart.
+func lapsedDB(t *testing.T) *store.DB {
+	t.Helper()
+	db := noSignInDB(t)
+	testsupport.SaveSignIn(t, db, string(gateBackendID), `{}`, true)
+	return db
+}
+
+// openVault opens a vault on db and joins its goroutines before the cleanups registered ahead of it: the vault
 // saves as its lifetime ends, so on t.Context() that save would outlive the test.
-func openVault(t *testing.T, disk filemode.Disk, backends ...signin.Backend) *signin.Vault {
+func openVault(t *testing.T, db *store.DB, backends ...signin.Backend) *signin.Vault {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	vault := signin.Open(ctx, vaultDir, disk, backends...)
+	vault := signin.Open(ctx, db.Setup(), db.Keys(), backends...)
 	t.Cleanup(func() {
 		cancel()
 		vault.Wait()
@@ -157,10 +175,10 @@ func openVault(t *testing.T, disk filemode.Disk, backends ...signin.Backend) *si
 	return vault
 }
 
-func newGateRun(t *testing.T, disk filemode.Disk, opts ...Option) *gateRun {
+func newGateRun(t *testing.T, db *store.DB, opts ...Option) *gateRun {
 	t.Helper()
 	b := newGateBackend()
-	vault := openVault(t, disk, b)
+	vault := openVault(t, db, b)
 	h, br := agentRunOnChat(t, gateRunID, append([]Option{WithSignIn(vault, gateBackendID)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	h.runs.grantLease(t.Context(), gateRunID, "publish", parkChat)
@@ -307,18 +325,11 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// lapsedDisk holds a signin.json whose record the identity provider rejected before the restart.
-func lapsedDisk() *filemodetest.Disk {
-	d := filemodetest.NewDisk()
-	d.WriteFile(filepath.Join(vaultDir, "signin.json"), []byte(`{"backends":{"test":{"data":{},"lapsed":true}}}`), 0o600)
-	return d
-}
-
 // A boot with no sign-in resumes nothing it would fail: the rehydrate sweep holds the restart-paused run, and the
 // sign-in that commits resumes it exactly once.
 func TestSignInGate_ABootWithNoSignInHoldsTheRunUntilTheSignIn(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	resumes := countResumes(t, g.br, gateRunID)
 
 	g.h.runs.resumeInterruptedRuns(t.Context(), g.h.coord.turns.testLifecycle(parkChat), parkChat)
@@ -330,7 +341,7 @@ func TestSignInGate_ABootWithNoSignInHoldsTheRunUntilTheSignIn(t *testing.T) {
 
 func TestSignInGate_ALapsedSignInAtBootHoldsTheRun(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, lapsedDisk())
+	g := newGateRun(t, lapsedDB(t))
 	if st := g.vault.Status(gateBackendID); st.Kind != signin.StatusSignedOut {
 		t.Fatalf("Setup: Status = %v, want the lapsed record read as signed out", st.Kind)
 	}
@@ -346,7 +357,7 @@ func TestSignInGate_ALapsedSignInAtBootHoldsTheRun(t *testing.T) {
 // An API key authenticates the engine, so the vault's sign-in never holds a run.
 func TestSignInGate_APIKeyModePassesTheGate(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk(), WithAPIKey(true))
+	g := newGateRun(t, noSignInDB(t), WithAPIKey(true))
 	resumes := countResumes(t, g.br, gateRunID)
 	if _, err := g.h.runs.admitRunWork(refuseClosed, gateRunID, ""); err != nil {
 		t.Errorf("admission with an API key = %v, want none", err)
@@ -360,7 +371,7 @@ func TestSignInGate_APIKeyModePassesTheGate(t *testing.T) {
 // resumes it.
 func TestSignInGate_ALapsePausesTheRunningRunAndTheNextSignInResumesIt(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.listed(marotte.RunStatusRunning)
 	g.br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, gateRunID, marotte.RunStatusRunning, ""))
@@ -397,7 +408,7 @@ func TestSignInGate_AnUnreachableProviderPausesThenResumesOnTheNextRenewal(t *te
 }
 
 func unreachableProviderPausesThenResumes(t *testing.T) {
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.listed(marotte.RunStatusRunning)
 	g.br.setCallResult(methodKiroWorkflowInspect, inspectReply(t, gateRunID, marotte.RunStatusRunning, ""))
@@ -432,7 +443,7 @@ func unreachableProviderPausesThenResumes(t *testing.T) {
 // reply, so a read outside the lock would resume it again.
 func TestResume_EveryAutomaticResumerAtOnceResumesOnce(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk(), withHealBaseDelay(time.Millisecond))
+	g := newGateRun(t, noSignInDB(t), withHealBaseDelay(time.Millisecond))
 	var resumes atomic.Int32
 	running := inspectReply(t, gateRunID, marotte.RunStatusRunning, "")
 	g.br.mu.Lock()
@@ -466,7 +477,7 @@ func TestResume_EveryAutomaticResumerAtOnceResumesOnce(t *testing.T) {
 // Every driving verb a person sends while the gate is closed is refused unwritten, with the sign-in's reason.
 func TestSignInGate_AUserResumeIsRefusedUnwritten(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	resumes := countResumes(t, g.br, gateRunID)
 
 	err := g.h.runs.resume(t.Context(), gateRunID, callerPage)
@@ -570,7 +581,7 @@ func TestHealBudget_ASpentRunIsNotResumedByItsChatsSweep(t *testing.T) {
 // With the gate closed no run is created: a launch is refused before workflow/new, with the sign-in's reason.
 func TestSignInGate_ALaunchIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	if _, err := g.h.runs.admitRunWork(refuseClosed, gateRunID, ""); !errors.Is(err, errRunsNeedSignIn) {
 		t.Fatalf("admission signed out = %v, want the sign-in refusal", err)
 	}

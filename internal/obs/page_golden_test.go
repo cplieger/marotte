@@ -72,7 +72,7 @@ func TestMetricsPage_GoldenChild(t *testing.T) {
 
 	due := time.Date(2026, time.November, 9, 2, 0, 0, 0, time.UTC)
 	SignInBackend("golden-backend")
-	SignInSaveFailed("golden-backend", SignInWriteFailed)
+	SignInSaveFailed("golden-backend")
 	EngineUp(true)
 	EngineExited("crash")
 	PromptFailed("auth")

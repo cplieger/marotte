@@ -34,7 +34,7 @@ func ChatDB(t testing.TB, dir string) *store.DB {
 	held, _ := openChats.LoadOrStore(dir, &openedChats{})
 	o, _ := held.(*openedChats)
 	o.once.Do(func() {
-		if o.err = copyEmptyStore(dir); o.err != nil {
+		if o.err = copyEmpty(dir, nil); o.err != nil {
 			return
 		}
 		if o.db, o.err = store.Open(context.WithoutCancel(t.Context()), dir, "test"); o.err == nil {
@@ -58,8 +58,8 @@ func SetupFile(t testing.TB, parts ...sqlitestore.Part) *store.File {
 func SetupDB(t testing.TB, parts ...sqlitestore.Part) *store.DB {
 	t.Helper()
 	dir := t.TempDir()
-	if err := copyEmptyStore(dir, parts...); err != nil {
-		t.Fatal(err)
+	if err := copyEmpty(dir, parts); err != nil {
+		t.Fatalf("make the files of a store: %v", err)
 	}
 	db, err := store.Open(context.WithoutCancel(t.Context()), dir, "test", parts...)
 	if err == nil {
@@ -76,22 +76,23 @@ func SetupDB(t testing.TB, parts ...sqlitestore.Part) *store.DB {
 	return db
 }
 
-// emptyStores are the files of a store nothing was saved to, for each set of parts. Copying them takes a third of the time
-// of making one, and thousands of tests open one.
-var emptyStores sync.Map // names of the parts to func() (map[string][]byte, error)
+// empties holds emptyStore for each set of parts, by their names.
+var empties sync.Map
 
-func emptyStore(parts []sqlitestore.Part) (files map[string][]byte, err error) {
-	names := make([]string, len(parts))
+// emptyStore answers the files of a store with parts that nothing was saved to. Copying them takes a tenth of the time of
+// making one, and thousands of tests open one.
+func emptyStore(parts []sqlitestore.Part) (map[string][]byte, error) {
+	var names strings.Builder
 	for i := range parts {
-		names[i] = parts[i].Name
+		names.WriteString(parts[i].Name + "\n")
 	}
-	made, _ := emptyStores.LoadOrStore(strings.Join(names, " "), sync.OnceValues(func() (map[string][]byte, error) { return makeStore(parts) }))
-	get, _ := made.(func() (map[string][]byte, error))
-	return get()
+	made, _ := empties.LoadOrStore(names.String(), sync.OnceValues(func() (map[string][]byte, error) { return makeEmpty(parts) }))
+	files, _ := made.(func() (map[string][]byte, error))
+	return files()
 }
 
-func makeStore(parts []sqlitestore.Part) (files map[string][]byte, err error) {
-	dir, err := os.MkdirTemp("", "marotte-empty-store-")
+func makeEmpty(parts []sqlitestore.Part) (files map[string][]byte, err error) {
+	dir, err := os.MkdirTemp("", "marotte-empty-chats-")
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +114,8 @@ func makeStore(parts []sqlitestore.Part) (files map[string][]byte, err error) {
 	})
 }
 
-// copyEmptyStore puts them into dir unless it holds a store.
-func copyEmptyStore(dir string, parts ...sqlitestore.Part) error {
+// copyEmpty puts them into dir unless it holds a store.
+func copyEmpty(dir string, parts []sqlitestore.Part) error {
 	if _, err := os.Lstat(filepath.Join(dir, store.DirName)); err == nil {
 		return nil
 	}

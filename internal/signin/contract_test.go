@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -52,12 +51,13 @@ func TestOpen_PanicsOnADuplicateDeclaration(t *testing.T) {
 		{"two_self_auth_backends", func() []Backend { return []Backend{newFake(nil, "a", ""), newFake(nil, "b", "")} }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			db := testsupport.SetupDB(t, Part)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			var v *Vault
 			panicked := func() (p bool) {
 				defer func() { p = recover() != nil }()
-				v = Open(ctx, t.TempDir(), filemode.OS(), tc.backends()...)
+				v = Open(ctx, db.Setup(), db.Keys(), tc.backends()...)
 				return false
 			}()
 			if panicked != tc.wantPanic {
