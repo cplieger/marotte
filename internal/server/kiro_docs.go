@@ -449,10 +449,8 @@ func scanDocsSkills(ctx context.Context, root fs.FS, prefix string, guard pathGu
 			sc.truncated = true
 			return sc
 		}
-		// A linked directory too, as KAS loads one; the guard refuses a link out of the tree. A dot
-		// directory is skipped, as steering's skill list skips it.
-		if (!e.IsDir() && e.Type()&fs.ModeSymlink == 0) || strings.HasPrefix(e.Name(), ".") ||
-			strings.ContainsRune(e.Name(), 0) {
+		// A linked directory too, as KAS loads one; the guard refuses a link out of the tree.
+		if (!e.IsDir() && e.Type()&fs.ModeSymlink == 0) || strings.ContainsRune(e.Name(), 0) {
 			continue
 		}
 		doc, ok := skillRow(root, prefix, e.Name(), skills, guard)
@@ -474,7 +472,8 @@ func skillRow(root fs.FS, prefix, name, skills string, guard pathGuard) (KiroDoc
 	}
 	manifest := dir + "/SKILL.md"
 	data, _, modified, rErr := readGuardedFS(root, manifest, guard)
-	if rErr != nil && !holdsFiles(root, dir, guard) {
+	// KAS loads a skill out of a dot directory like any other; one without a manifest is a tool's own, such as .git.
+	if rErr != nil && (strings.HasPrefix(name, ".") || !holdsFiles(root, dir, guard)) {
 		return KiroDoc{}, false
 	}
 	fm := steering.Parse(data)

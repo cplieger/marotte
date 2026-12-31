@@ -132,10 +132,11 @@ func TestScanKiroDocs_SkillsAreManifestsOnly(t *testing.T) {
 		"skills/nomanifest/notes.md":           {Data: []byte("# Notes\n")},
 		"skills/emptied":                       {Mode: fs.ModeDir},
 		"skills/.git/config":                   {Data: []byte("[core]\n")},
+		"skills/.quiet/SKILL.md":               {Data: []byte("---\nname: quiet\ndescription: Loaded all the same\n---\n")},
 	}
 	skills := docsByCategory(scanKiroDocsFS(t.Context(), fsys, "ws/.kiro", nil).docs, catSkill)
-	if len(skills) != 2 {
-		t.Fatalf("got %d skill rows, want 2 (one per directory, manifests only): %+v", len(skills), skills)
+	if len(skills) != 3 {
+		t.Fatalf("got %d skill rows, want 3 (one per directory, manifests only): %+v", len(skills), skills)
 	}
 	j, ok := findDoc(skills, "triage")
 	if !ok {
@@ -158,7 +159,10 @@ func TestScanKiroDocs_SkillsAreManifestsOnly(t *testing.T) {
 		t.Errorf("an empty skill directory got a row: %+v", d)
 	}
 	if d, gOK := findDoc(skills, ".git"); gOK {
-		t.Errorf("a dot directory got a row: %+v", d)
+		t.Errorf("a dot directory without SKILL.md got a row: %+v", d)
+	}
+	if _, qOK := findDoc(skills, "quiet"); !qOK {
+		t.Error("a skill in a dot directory has no row, and kiro-cli loads it")
 	}
 	for _, s := range skills {
 		if strings.Contains(s.Path, "/references/") || strings.Contains(s.Path, "/regulations/") {

@@ -131,6 +131,18 @@ describe("loadAccountUsage", () => {
     expect($.acctOverage.textContent).toBe("Overages off");
   });
 
+  it("says nothing of overages on a plan that cannot have them", async () => {
+    mockApiGetTyped.mockResolvedValue({
+      plan_name: "KIRO FREE",
+      breakdowns: [],
+      overages_enabled: false,
+      no_overages: true,
+    } satisfies AccountUsage);
+    loadAccountUsage(true);
+    await flush();
+    expect($.acctOverage.textContent).toBe("");
+  });
+
   it("names the credits beside the plan's, and drops them with the next account", async () => {
     mockApiGetTyped.mockResolvedValue({
       plan_name: "KIRO POWER",
@@ -139,6 +151,7 @@ describe("loadAccountUsage", () => {
         { name: "Welcome bonus", used: 12.4, total: 500, ends: "in 6 days" },
         { used: 40, total: 100, ends: "Mar 05, 2027" },
         { used: 0, total: 100 },
+        { used: 1, total: 100, ends: "Dec 01, 2026", ended: true },
       ],
       overages_enabled: false,
     } satisfies AccountUsage);
@@ -149,6 +162,7 @@ describe("loadAccountUsage", () => {
       "Welcome bonus: 12 / 500 cr, ends in 6 days",
       "Credit pack: 40 / 100 cr, ends Mar 05, 2027",
       "Credit pack: 0 / 100 cr",
+      "Credit pack: 1 / 100 cr, ended Dec 01, 2026",
     ]);
 
     resetAccountUsage();

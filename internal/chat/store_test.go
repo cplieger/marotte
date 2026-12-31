@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,17 +100,22 @@ func TestLock_AnExistingChatAllocatesNothing(t *testing.T) {
 }
 
 // mallocs is the total heap allocations n calls of f make after one warmup call, on one P as testing.AllocsPerRun
-// runs. AllocsPerRun divides that total by n as integers, so an allocation on fewer than every call reads 0.
+// runs. AllocsPerRun divides that total by n as integers, so an allocation on fewer than every call reads 0. The
+// counter is the whole process's, so this is the least of five looks: what another goroutine allocates is not in all.
 func mallocs(n int, f func()) uint64 {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
 	f()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	for range n {
-		f()
+	least := uint64(math.MaxUint64)
+	for range 5 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		for range n {
+			f()
+		}
+		runtime.ReadMemStats(&after)
+		least = min(least, after.Mallocs-before.Mallocs)
 	}
-	runtime.ReadMemStats(&after)
-	return after.Mallocs - before.Mallocs
+	return least
 }
 
 func TestMutate_CreatesChatAndBroadcasts(t *testing.T) {

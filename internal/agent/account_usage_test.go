@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -59,6 +60,23 @@ func TestParseAccountUsage(t *testing.T) {
 		}
 		if !slices.Equal(u.Extras, want) {
 			t.Errorf("Extras = %+v, want %+v", u.Extras, want)
+		}
+	})
+
+	t.Run("NoOverages", func(t *testing.T) {
+		for fields, want := range map[string]bool{
+			`"overageCapable":false,"overagesEnabled":false`: true,
+			`"overageCapable":false,"overagesEnabled":true`:  false,
+			`"overageCapable":true,"overagesEnabled":false`:  false,
+			`"overagesEnabled":false`:                        false,
+		} {
+			u, err := parseAccountUsage(json.RawMessage(`{"success":true,"data":{"usageBreakdowns":[],` + fields + `}}`))
+			if err != nil {
+				t.Fatalf("parseAccountUsage: %v", err)
+			}
+			if u.NoOverages != want {
+				t.Errorf("%s: NoOverages = %v, want %v", fields, u.NoOverages, want)
+			}
 		}
 	})
 
@@ -162,4 +180,29 @@ func TestAccountUsage_HandsBackWhatTheBridgeReported(t *testing.T) {
 			t.Errorf("AccountUsage returned %+v alongside an error, want no snapshot", got)
 		}
 	})
+}
+
+func TestPackEnded(t *testing.T) {
+	t.Parallel()
+	at := func(s string) time.Time {
+		v, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		day, now string
+		want     bool
+	}{
+		{"Mar 05, 2027", "2027-03-05T23:59:00Z", false},
+		{"Mar 05, 2027", "2027-03-05T23:59:00-12:00", false},
+		{"Mar 05, 2027", "2027-03-06T00:01:00-12:00", true},
+		{"", "2027-03-05T12:00:00Z", false},
+		{"in two weeks", "2027-03-05T12:00:00Z", false},
+	} {
+		if got := packEnded(tc.day, at(tc.now)); got != tc.want {
+			t.Errorf("packEnded(%q) at %s = %v, want %v", tc.day, tc.now, got, tc.want)
+		}
+	}
 }

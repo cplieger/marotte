@@ -186,7 +186,7 @@ func TestBotFloor_ARuleTurnsAskIsRefusedByDefault(t *testing.T) {
 	const goOn = "Do not reach the refused effect by another route. If the task needs it, " +
 		"name the exact step a person would run; then find another allowed way and continue."
 	reason := rejectionReasonOf(o)
-	if !strings.Contains(reason, "no one watching") || !strings.HasSuffix(reason, goOn) || strings.Contains(reason, "stop") {
+	if !strings.Contains(reason, "no one watching") || !strings.Contains(reason, "Nothing of that call took effect") || !strings.HasSuffix(reason, goOn) || strings.Contains(reason, "stop") {
 		t.Errorf("rejectionReason = %q, want why it was refused, then how to go on: %q", reason, goOn)
 	}
 	if got := logs.String(); !strings.Contains(got, `"outcome":"refused","chat_id":"c1"`) ||

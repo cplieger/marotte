@@ -76,6 +76,21 @@ describe("buildUserInputCard", () => {
     expect(onSubmit).toHaveBeenCalledWith("answered", "Thorough [Tests, Bench]");
   });
 
+  it("keeps what was typed while an option's details are looked at", () => {
+    const card = mount(
+      payload({ options: [{ title: "Thorough", sub_options: [{ title: "Tests" }] }] }),
+      vi.fn(),
+    );
+    const box = card.querySelector("textarea") as HTMLTextAreaElement;
+    box.value = "only the parser";
+    (card.querySelector(".user-input-option") as HTMLButtonElement).click();
+    expect(box.closest<HTMLElement>(".dock-ask-editor")?.hidden).toBe(true);
+    [...card.querySelectorAll("button")].find((b) => b.textContent === "Back")?.click();
+    expect(card.querySelector("textarea")).toBe(box);
+    expect(box.closest<HTMLElement>(".dock-ask-editor")?.hidden).toBe(false);
+    expect(box.value).toBe("only the parser");
+  });
+
   it("Back returns from the sub-select to the option cards", () => {
     const card = mount(
       payload({ options: [{ title: "Thorough", sub_options: [{ title: "Tests" }] }] }),
