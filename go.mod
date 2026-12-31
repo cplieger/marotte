@@ -9,7 +9,7 @@ require (
 	github.com/cplieger/go/httpcache/v2 v2.0.0-dev.3 // indirect
 	github.com/cplieger/go/httpwire v1.0.0-dev.129 // indirect
 	github.com/cplieger/go/jsonx/v2 v2.0.0-dev.3 // indirect
-	github.com/cplieger/go/proxyrule v1.0.0-dev.4 // indirect
+	github.com/cplieger/go/proxyrule v1.0.0-dev.5 // indirect
 	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.37 // indirect
 	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
 	github.com/cplieger/go/unpack v1.0.0-dev.4 // indirect
@@ -33,7 +33,7 @@ require (
 	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.13
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.136
 	github.com/cplieger/go/core v1.0.0-dev.12
-	github.com/cplieger/go/health/v2 v2.1.0-dev.20
+	github.com/cplieger/go/health/v2 v2.1.0-dev.22
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.51
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.92
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
