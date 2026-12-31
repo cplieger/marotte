@@ -458,6 +458,14 @@ func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 		t.Fatalf("OpenTurn(rule): %v", err)
 	}
 	closeTurn(t, s, id, t3.Turn, marotte.TurnOutcomeCompleted)
+	t4, err := s.OpenTurn(t.Context(), id, &TurnSpec{
+		Source: marotte.TurnOpenNamePrompt,
+		Prompt: &marotte.EntryPrompt{ID: "m-both", Text: "one\n\ntwo", Parts: []marotte.PromptPart{{ID: "m-1", Text: "one"}, {ID: "m-2", Text: "two"}}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("OpenTurn(joined): %v", err)
+	}
+	closeTurn(t, s, id, t4.Turn, marotte.TurnOutcomeCompleted)
 	renamed := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "renamed", Rule: "r1", Event: "e1"}
 	other := &marotte.Caller{Kind: marotte.CallerKindRule, Label: "nightly", Rule: "r2", Event: "e1"}
 	row := func(msg, text, label string, from *marotte.Caller, paths ...string) *marotte.QueuedPrompt {
@@ -483,6 +491,8 @@ func TestStore_HeldSubmission_NamesWhatAnIDWentOutAs(t *testing.T) {
 		{row("m-g", "a nudge", "", nil), HeldOther},
 		{row("m-r", "rule words", "", renamed), heldSame},
 		{row("m-r", "rule words", "", other), HeldOther},
+		{row("m-2", "two", "", nil), heldSame},
+		{row("m-2", "other words", "", nil), HeldOther},
 		{row("m-a", "anything", "", nil), heldNone},
 		{row("kas-1", "first words", "", nil, "a.png"), heldNone},
 		{row("m-new", "anything", "", nil), heldNone},
