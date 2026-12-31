@@ -4874,8 +4874,8 @@ describe("in-place chat rename", () => {
     expect(row.querySelector<HTMLElement>(".tab-name")?.hidden).toBe(false);
   });
 
-  it("sends nothing for an unchanged name, and an empty one as empty", async () => {
-    expect.assertions(2);
+  it("sends nothing for an unchanged name or an emptied field that is left, and an empty name on Enter", async () => {
+    expect.assertions(3);
     await openChat("a");
     const row = await rowFor("a");
     row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
@@ -4886,6 +4886,11 @@ describe("in-place chat rename", () => {
     const input = field(row);
     input.value = "   ";
     input.blur();
+    await settleTabs();
+    expect(renames()).toEqual([]);
+    row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    field(row).value = "   ";
+    field(row).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await settleTabs();
     expect(renames()).toEqual([{ name: "" }]);
   });

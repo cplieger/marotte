@@ -3627,7 +3627,7 @@ function beginTabRename(node: HTMLElement, id: string): void {
     "aria-label": "Chat name",
   }) as HTMLInputElement;
   let done = false;
-  const finish = (commit: boolean): void => {
+  const finish = (commit: boolean, mayEmpty = false): void => {
     if (done) {
       return;
     }
@@ -3635,8 +3635,8 @@ function beginTabRename(node: HTMLElement, id: string): void {
     const name = input.value.trim();
     input.remove();
     nameEl.hidden = false;
-    // An empty name gives the chat its automatic one back.
-    if (commit && name !== before) {
+    // An empty name gives the chat its automatic one back, on Enter alone.
+    if (commit && name !== before && (name !== "" || mayEmpty)) {
       void renameChat.dispatch({ chatID, name });
     }
   };
@@ -3649,7 +3649,7 @@ function beginTabRename(node: HTMLElement, id: string): void {
     e.stopPropagation();
     if (e.key === "Enter") {
       e.preventDefault();
-      finish(true);
+      finish(true, true);
       node.focus();
     } else if (e.key === "Escape") {
       e.preventDefault();
