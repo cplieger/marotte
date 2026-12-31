@@ -567,6 +567,14 @@ export interface BackgroundJobPayload {
   ended_at?: string;
 }
 
+/**
+ * BackgroundJobStop is the answer of POST /api/chats/{id}/jobs/{job}/cancel. Unconfirmed: nobody knows yet whether the
+ * job has ended, so part of it may still be running; its end arrives as job_update when it comes.
+ */
+export interface BackgroundJobStop {
+  unconfirmed: boolean;
+}
+
 /** BackgroundJobsView is GET /api/jobs: every chat's running jobs, by chat then oldest first. */
 export interface BackgroundJobsView {
   jobs: BackgroundJobPayload[];

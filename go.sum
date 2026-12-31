@@ -8,8 +8,8 @@ github.com/cplieger/forgeapi/v3 v3.0.0-dev.136 h1:zdqV99AMRtb4m+u9j4NL+SCbxJDqVu
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.136/go.mod h1:fBAUrFI5m1TDKFaTszU4K2eIbTpVZqZqbtYSTWX03n0=
 github.com/cplieger/go/apptest v1.0.0-dev.32 h1:bq2I/nhZ8XpjTm7U6CsoiURj3jFLmJblSyHCcAR9vXw=
 github.com/cplieger/go/apptest v1.0.0-dev.32/go.mod h1:8K6Ja9oc5fMrszjAVvUd08xxZpkSQtpsyQ0TVjTRDVY=
-github.com/cplieger/go/core v1.0.0-dev.20 h1:Egh0D4/kbSI8JK6+gtY4kzD7gWXWruhx3F0yD4kIB5M=
-github.com/cplieger/go/core v1.0.0-dev.20/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
+github.com/cplieger/go/core v1.0.0-dev.21 h1:Xf91+tnlYJcGK6hlXEQ51Gwfyyvg18sgOpkNpGbCEsw=
+github.com/cplieger/go/core v1.0.0-dev.21/go.mod h1:FnD53nYilmQUwmG0mqWiQi0Fbo7jGRWtFO6noBApFlQ=
 github.com/cplieger/go/health/v2 v2.1.0-dev.24 h1:gr9kJngAQWRZLn14aZ7zu759YCCbrgLCFaaRQ5Wo3fM=
 github.com/cplieger/go/health/v2 v2.1.0-dev.24/go.mod h1:pc4wkq2Hkw43aeXZ26ZOWURrRII0DmifvImQVOjWvrQ=
 github.com/cplieger/go/httpcache/v2 v2.0.0-dev.3 h1:2zRPxhpQoNIubuLY+Z+hI72Vc9d7/nslobP+d6T2IB0=
@@ -36,8 +36,8 @@ github.com/cplieger/go/sqlitestore v1.0.0-dev.34 h1:SCwmkybFkjJUZXtEi7qOLksbkGND
 github.com/cplieger/go/sqlitestore v1.0.0-dev.34/go.mod h1:SNAW4GVGgZ1FbsRADu252Tw8M5oeMsEoNmLvUH2S6x8=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.54 h1:rBnWYqaeiabOddZCaC3bUMMoQ61nxkS/jYKUu1N3L08=
 github.com/cplieger/go/sse/v3 v3.0.0-dev.54/go.mod h1:OFbwrxz+n1jH8ch4HerPnFyKfkYni1Jr5+fsstcoslM=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.30 h1:rrpF3ApO52rElxtSCqpZLWq9U+WGT5lb50AKu6j+NGs=
-github.com/cplieger/go/ssrf/v2 v2.0.0-dev.30/go.mod h1:hPap7eZQqSo2QSoB48QScAsgRS02H8LI1KVMPW/7gQo=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31 h1:39fEz2lLEMObaMsdYAsHC4a+F/1Nc7szSaG5ya+X3YE=
+github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31/go.mod h1:iaz8hn/TxI1xkGvkelIV7ZvuXECQa07JnCTvfHJl05M=
 github.com/cplieger/go/textfold v1.0.0-dev.2 h1:o6d6j0QPWPln7HuVkBlv+KvUp8wnLPcDLoOMv+C8jVQ=
 github.com/cplieger/go/textfold v1.0.0-dev.2/go.mod h1:jwHNCuvW8wlPcYijK0ustcylA/qS+bV8VExQ3hRT78c=
 github.com/cplieger/go/unpack v1.0.0-dev.4 h1:jmkjcrT6XwdKU8zdr9FLEMeQn2g/Lp9cwdK9POHKcs8=

@@ -43,7 +43,10 @@ func TestDetails(t *testing.T) {
 			rpcErr("Internal error", `{"weird":true}`),
 			`{"weird":true}`,
 		},
-		{"an empty details string falls through rather than winning", rpcErr("Internal error", `{"details":""}`), `{"details":""}`},
+		{"an empty details string", rpcErr("Internal error", `{"details":""}`), ""},
+		{"an empty object", rpcErr("Internal error", `{}`), ""},
+		{"an empty array", rpcErr("Internal error", `[]`), ""},
+		{"null", rpcErr("Internal error", `null`), ""},
 		{
 			// A Zod array with no message text: the raw JSON still beats "".
 			"a Zod issue array with no messages falls back to the raw JSON",
@@ -85,6 +88,17 @@ func TestText(t *testing.T) {
 			"workspacePaths is not iterable",
 		},
 		{"an ordinary Go error passes through", errors.New("boom"), "boom"},
+		{
+			"an internal error without a word gets a sentence",
+			fmt.Errorf("prompt: %w", rpcErr("Internal error", `{}`)),
+			"kiro-cli reported an internal error and gave no reason.",
+		},
+		{
+			"one without data keeps what stands before it",
+			fmt.Errorf("load the session: %w", rpcErr("Internal error", "")),
+			"load the session: kiro-cli reported an internal error and gave no reason.",
+		},
+		{"an empty object leaves the message", rpcErr("Session is busy", `{}`), "Session is busy"},
 		{
 			"a typed error renders its message, not the envelope",
 			fmt.Errorf("ACP error -32000: %w", rpcErr("Your network proxy refused the connection.", `{"errorType":"ProxyAuthenticationRequiredError","retryErrorType":"TRANSIENT","requestId":"r"}`)),
