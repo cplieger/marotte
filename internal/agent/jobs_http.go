@@ -25,8 +25,12 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// jobCallBudget bounds one job verb; KAS answers each from memory or a 128 KiB log tail.
-const jobCallBudget = 15 * time.Second
+// jobReadBudget bounds a read of a job's output, which KAS answers from a 128 KiB log tail.
+const jobReadBudget = 15 * time.Second
+
+// jobStopBudget bounds a stop. KAS waits up to 31 s for the job's end (its stopWaitMs), the page 30 s for an answer. A
+// var for its test.
+var jobStopBudget = 28 * time.Second
 
 // KAS's default and ceiling for _kiro/job/output's line count.
 const (
@@ -76,30 +80,43 @@ type kasJobCancelResult struct {
 	Jobs []struct {
 		JobID      string `json:"jobId"`
 		WasRunning bool   `json:"wasRunning"`
+		Confirmed  bool   `json:"confirmed"`
 	} `json:"jobs"`
 }
 
-// handleJobCancel asks kiro-cli to stop a job and answers 202: the end arrives as job_update. A job kiro-cli no longer
-// runs or holds is dropped from the list.
+// handleJobCancel asks kiro-cli to stop a job and answers 202: the end arrives as job_update. A stop still under way
+// when jobStopBudget ends is unconfirmed, as one kiro-cli says it could not confirm. A job kiro-cli no longer runs or
+// holds is dropped from the list.
 func (rt *Runtime) handleJobCancel(w http.ResponseWriter, r *http.Request) {
 	chatID, jobID, sb, ok := rt.jobTarget(w, r)
 	if !ok {
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), jobStopBudget)
+	defer cancel()
 	var out kasJobCancelResult
-	err := jobCall(r.Context(), sb, methodKiroJobCancel, map[string]any{"jobId": jobID}, &out)
+	err := jobCall(ctx, sb, methodKiroJobCancel, map[string]any{"jobId": jobID}, &out)
+	if err != nil && ctx.Err() != nil && r.Context().Err() == nil {
+		httpserver.WriteJSONStatus(w, http.StatusAccepted, marotte.BackgroundJobStop{Unconfirmed: true})
+		return
+	}
 	if err != nil {
 		rt.answerJobCallError(w, r, chatID, jobID, err, "kiro-cli did not stop the job.")
 		return
 	}
+	stop := marotte.BackgroundJobStop{Unconfirmed: true}
 	for _, j := range out.Jobs {
-		if j.JobID == jobID && !j.WasRunning {
+		if j.JobID != jobID {
+			continue
+		}
+		if !j.WasRunning {
 			rt.translator.DropJob(r.Context(), chatID, jobID)
 			httpreply.Conflict(w, "The job had already ended.")
 			return
 		}
+		stop.Unconfirmed = !j.Confirmed
 	}
-	w.WriteHeader(http.StatusAccepted)
+	httpserver.WriteJSONStatus(w, http.StatusAccepted, stop)
 }
 
 type kasJobOutput struct {
@@ -119,8 +136,10 @@ func (rt *Runtime) handleJobOutput(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "lines is a whole number.")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), jobReadBudget)
+	defer cancel()
 	var out kasJobOutput
-	err := jobCall(r.Context(), sb, methodKiroJobOutput, map[string]any{"jobId": jobID, "lines": lines}, &out)
+	err := jobCall(ctx, sb, methodKiroJobOutput, map[string]any{"jobId": jobID, "lines": lines}, &out)
 	if err != nil {
 		rt.answerJobCallError(w, r, chatID, jobID, err, "kiro-cli did not read the job's output.")
 		return
@@ -187,8 +206,6 @@ func validJobRef(ref string) bool {
 }
 
 func jobCall(ctx context.Context, sb *sharedBridge, method string, extra map[string]any, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, jobCallBudget)
-	defer cancel()
 	return sb.use(ctx, func(ctx context.Context, s engineSession) error {
 		raw, err := observerCall(ctx, s, method, method, extra)
 		if err != nil {
