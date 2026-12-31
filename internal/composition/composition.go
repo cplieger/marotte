@@ -377,7 +377,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
-		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && set.Known() && set.Now().PruneStepLogs })
+		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && set.PrunesStepLogs() })
 	})
 
 	previewSigner, err := preview.NewSigner()

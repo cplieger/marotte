@@ -401,6 +401,16 @@ func TestDaysKept(t *testing.T) {
 	}
 }
 
+func TestPrunesStepLogs_NotOnAValueThatDoesNotPass(t *testing.T) {
+	for body, want := range map[string]bool{`{}`: true, `{"prune_step_logs": false}`: false, `{"prune_step_logs": "yes"}`: false, `{"prune_step_logs": 1}`: false} {
+		f := newFile(t)
+		plant(t, f, "chats", body)
+		if got := Open(t.Context(), f, AgentDirs{}).PrunesStepLogs(); got != want {
+			t.Errorf("%s: PrunesStepLogs = %v, want %v", body, got, want)
+		}
+	}
+}
+
 func TestInvalid_EndsWhenThePersonChoosesAgain(t *testing.T) {
 	f := newFile(t)
 	plant(t, f, "security", `{"workspace_trust": "maybe", "supervised_default": true}`)

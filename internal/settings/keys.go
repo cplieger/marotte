@@ -40,6 +40,7 @@ const (
 	KeyAutoCompactPct         = "auto_compact_pct"
 	KeyCompactionInstructions = "compaction_instructions"
 	KeyChatRetentionDays      = "chat_retention_days"
+	KeyPruneStepLogs          = "prune_step_logs"
 	KeyHistoryWindowHours     = "history_window_hours"
 
 	KeyWorkspaceTrust        = "workspace_trust"

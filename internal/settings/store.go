@@ -144,6 +144,12 @@ func (s *Store) DaysKept() (days int, ok bool) {
 	return st.ChatRetentionDays, ok
 }
 
+// PrunesStepLogs reports whether the step logs may be pruned. In doubt they may not.
+func (s *Store) PrunesStepLogs() bool {
+	st := s.now.Load()
+	return s.Known() && st.PruneStepLogs && !slices.Contains(st.rejected(), KeyPruneStepLogs)
+}
+
 // KeepsClosed reports whether a closed chat stays; in doubt it does.
 func (s *Store) KeepsClosed() bool {
 	days, ok := s.DaysKept()
