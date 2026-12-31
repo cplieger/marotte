@@ -397,7 +397,7 @@ describe("the chat-retention row", () => {
       <div class="section-option section-option-fixed" id="chat-retention-days-row">
         <div class="section-field">
           <label for="chat-retention-days" class="section-option-label">Days kept</label>
-          <input type="number" id="chat-retention-days" class="rf-input rf-number" min="0" max="90" value="1">
+          <input type="number" id="chat-retention-days" class="rf-input rf-number" min="0" max="90">
         </div>
       </div>`;
   }
