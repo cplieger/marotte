@@ -1254,6 +1254,17 @@ describe("reading the view", () => {
     expect(document.querySelectorAll("#ssh-keys-list [data-key-name]")).toHaveLength(0);
   });
 
+  it("says why marotte cannot use the SSH folder, with nothing to retry", async () => {
+    const error = "SSH hosts are off: ~/.ssh is on a network filesystem (nfs).";
+    on("GET", "/api/ssh", () => ({ status: 404, body: { error, code: "ssh_off" } }));
+    expect(await refreshSSH()).toBe(false);
+    await settle();
+    const status = $("#ssh-read-error");
+    expect(status.hidden).toBe(false);
+    expect(status.textContent).toBe(error);
+    expect(status.querySelector("button")).toBeNull();
+  });
+
   it("names each problem the server reports", async () => {
     await load({
       problems: [

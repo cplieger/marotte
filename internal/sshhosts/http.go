@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
@@ -28,6 +29,24 @@ func (h *HTTPHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("/api/ssh/hosts", noStore(h.handleHosts))
 	mux.Handle("/api/ssh/hosts/{alias}", noStore(h.handleHost))
 	mux.Handle("/api/ssh/hosts/{alias}/{op}", noStore(h.handleHostOp))
+}
+
+// Off answers every /api/ssh route while marotte cannot use the SSH directory, for the reason Err.
+type Off struct{ Err error }
+
+// RegisterRoutes installs the refusal.
+func (o Off) RegisterRoutes(mux *http.ServeMux) {
+	why := o.Err.Error()
+	if de, ok := errors.AsType[*dirError](o.Err); ok && de.Detail != "" && !strings.Contains(de.Reason, " ") {
+		why = de.Detail // without the code in front, which is for the log
+	}
+	refuse := noStore(func(w http.ResponseWriter, _ *http.Request) {
+		httpserver.WriteJSONStatus(w, http.StatusNotFound, Refusal{
+			Error: "SSH hosts are off: " + why + ". marotte looks again when it starts.", Code: reasonOff,
+		})
+	})
+	mux.Handle("/api/ssh", refuse)
+	mux.Handle("/api/ssh/", refuse)
 }
 
 func noStore(fn http.HandlerFunc) http.Handler {

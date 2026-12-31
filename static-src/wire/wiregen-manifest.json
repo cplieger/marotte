@@ -19865,6 +19865,16 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/sshhosts",
+        "name": "reasonOff"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SSHRefusalCode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/sshhosts",
         "name": "reasonOverridden"
       },
       "ts": {

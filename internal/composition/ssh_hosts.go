@@ -13,15 +13,14 @@ import (
 	"github.com/cplieger/marotte/internal/steering"
 )
 
-// openSSHDir is the directory ssh reads for this uid, opened and locked, or nil with the reason logged; it is the
-// only source of the SSH directory.
-func openSSHDir(ctx context.Context, home string, uid int, runner sshhosts.Runner, seams sshhosts.DirSeams) *sshhosts.Dir {
+// openSSHDir is the directory ssh reads for this uid, opened and locked, or the reason, logged, why there is none; it
+// is the only source of the SSH directory.
+func openSSHDir(ctx context.Context, home string, uid int, runner sshhosts.Runner, seams sshhosts.DirSeams) (*sshhosts.Dir, error) {
 	dir, err := sshhosts.OpenDir(ctx, runner, home, uid, seams)
 	if err != nil {
 		slog.Warn("ssh hosts disabled", "reason", err.Error())
-		return nil
 	}
-	return dir
+	return dir, err
 }
 
 // sshProtected is what the file browser must never show for SSH: the SSH directory (home's .ssh when the gate
@@ -50,16 +49,16 @@ func sshProtected(home string, dir *sshhosts.Dir, browseRoots []filebrowse.Root)
 	return dirs, []string{filepath.Join(home, ".gitconfig"), filepath.Join(home, ".git-credentials")}
 }
 
-// wireSSHHosts mounts /api/ssh over dir and returns the service for Shutdown to close; with no dir the routes stay
-// unmounted and the service is nil.
-func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, runner sshhosts.Runner, hub eventHub, steer *steering.Generator) (server.Option, *sshhosts.Service) {
+// wireSSHHosts mounts /api/ssh over dir and returns the service for Shutdown to close; with no dir the routes answer
+// off, why there is none, and the service is nil.
+func wireSSHHosts(appCtx context.Context, dir *sshhosts.Dir, off error, runner sshhosts.Runner, hub eventHub, steer *steering.Generator) (server.Option, *sshhosts.Service) {
 	if dir == nil {
-		return server.WithSSH(nil), nil
+		return server.WithSSH(sshhosts.Off{Err: off}), nil
 	}
 	svc, err := newSSHHosts(appCtx, dir, runner, hub, steer)
 	if err != nil {
 		slog.Warn("ssh hosts disabled", "error", err)
-		return server.WithSSH(nil), nil
+		return server.WithSSH(sshhosts.Off{Err: err}), nil
 	}
 	return server.WithSSH(sshhosts.NewHTTPHandler(svc)), svc
 }

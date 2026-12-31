@@ -232,7 +232,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the deny list: the SSH directory it protects is the one the gate opened.
 	home := os.Getenv("HOME")
 	sshRunner := sshhosts.NewRunner(cfg.BridgeEnvAllow)
-	sshDir := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
+	sshDir, sshOff := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
 	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
@@ -390,7 +390,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, fmt.Errorf("preview signer: %w", err)
 	}
 	// After the last failing step, so a refused Build leaves no service to close.
-	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, sshRunner, h, steer)
+	sshOpt, sshSvc := wireSSHHosts(appCtx, sshDir, sshOff, sshRunner, h, steer)
 
 	srv := server.New(
 		server.WithSteering(steer),
