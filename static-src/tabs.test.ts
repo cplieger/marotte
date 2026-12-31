@@ -4874,18 +4874,20 @@ describe("in-place chat rename", () => {
     expect(row.querySelector<HTMLElement>(".tab-name")?.hidden).toBe(false);
   });
 
-  it("sends nothing for an empty or unchanged name", async () => {
-    expect.assertions(1);
+  it("sends nothing for an unchanged name, and an empty one as empty", async () => {
+    expect.assertions(2);
     await openChat("a");
     const row = await rowFor("a");
     row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     field(row).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settleTabs();
+    expect(renames()).toEqual([]);
     row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     const input = field(row);
     input.value = "   ";
     input.blur();
     await settleTabs();
-    expect(renames()).toEqual([]);
+    expect(renames()).toEqual([{ name: "" }]);
   });
 
   it("opens from the context menu", async () => {

@@ -419,7 +419,7 @@ func writeBotSave(
 func putBotSave(c *marotte.Chat, s *botSave, w *botWrite) bool {
 	was := *c.Bot
 	b := was
-	named := setUserName(c, s.name)
+	named := c.SetUserName(s.name)
 	b.Goal, b.Memory, b.Steering = s.goal, s.memory, s.steering
 	now := time.Now()
 	if s.start && b.StartedAt == 0 {
