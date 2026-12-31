@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -28,6 +29,8 @@ var (
 	ErrNoLivePolicy = errors.New("no live policy to read preset rules from")
 	// ErrUserFileUnreadable: the user permissions file exists and cannot be read or parsed.
 	ErrUserFileUnreadable = errors.New("the user permissions file could not be read")
+	// ErrUnconfirmed: a person has yet to confirm the settings, so the rules in force are not those of the profile chosen.
+	ErrUnconfirmed = errors.New("the settings are not confirmed")
 	// ErrUserFileFull: the user permissions file is at its rule limit.
 	ErrUserFileFull = errors.New("the user permissions file is at its rule limit")
 	// ErrRestoreFailed: persisting custom failed AND the copied rules could not be taken back
@@ -82,6 +85,10 @@ var (
 func (s *Store) Customize(ctx context.Context) error {
 	switchMu.Lock()
 	defer switchMu.Unlock()
+	// While the settings cannot be read, the save below refuses and says that.
+	if now := s.Settings.Now(); now.Known() && !now.May(settingsapi.Trusts) {
+		return ErrUnconfirmed
+	}
 	if s.Active() == policyfile.ProfileCustom {
 		return ErrNoLivePolicy
 	}

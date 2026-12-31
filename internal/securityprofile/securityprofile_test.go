@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
@@ -112,6 +114,20 @@ func TestCustomize_RefusesWithoutALivePolicy(t *testing.T) {
 				t.Errorf("a refused Customize wrote the user file (rules %v, err %v)", f, err)
 			}
 		})
+	}
+}
+
+// Until a person has confirmed the settings, the rules in force are the careful ones and not the profile's.
+func TestCustomize_RefusesBeforeTheConfirmation(t *testing.T) {
+	s, userPath := storeOver(t, []marotte.PolicyRule{
+		{Capability: "fs_read", Effect: "allow", Scope: "session", Source: "preset:read-workspace", Match: []string{"/w/**"}},
+	})
+	s.Settings = settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{HasData: true})
+	if err := s.Customize(t.Context()); !errors.Is(err, ErrUnconfirmed) {
+		t.Errorf("Customize = %v, want ErrUnconfirmed", err)
+	}
+	if _, err := os.Lstat(userPath); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the user file: %v, want none written", err)
 	}
 }
 

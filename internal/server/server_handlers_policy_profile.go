@@ -117,6 +117,10 @@ func (s *Server) writeCustomizeError(ctx context.Context, w http.ResponseWriter,
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(
 			"the current profile's rules could not be read to copy them, so nothing was changed", codeLivePolicyUnread,
 		))
+	case errors.Is(err, securityprofile.ErrUnconfirmed):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(
+			"confirm the settings first, with Look at them in the line at the top. Until then marotte goes by more careful rules than this profile's, so nothing was changed",
+		))
 	case errors.Is(err, securityprofile.ErrUserFileUnreadable):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON(
 			"the user permissions file could not be read, so nothing was changed. Fix the file by hand and try again",
