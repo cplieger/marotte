@@ -136,16 +136,16 @@ func rawText(err error) string {
 		return ""
 	}
 	text := Details(err)
-	if d, ok := errors.AsType[detailer](err); ok && text == "" && d.Error() == "Internal error" {
-		return "kiro-cli reported an internal error and gave no reason."
-	}
 	if text == "" {
 		text = err.Error()
 		if d, ok := errors.AsType[detailer](err); ok {
-			if _, mapped := mappedOf(d.ErrorData()); mapped {
+			if _, mapped := mappedOf(d.ErrorData()); mapped || slices.Contains(saysNothing, string(d.ErrorData())) {
 				text = d.Error()
 			}
 		}
+	}
+	if before, bare := strings.CutSuffix(text, "Internal error"); bare {
+		return before + "kiro-cli reported an internal error and gave no reason."
 	}
 	return text
 }

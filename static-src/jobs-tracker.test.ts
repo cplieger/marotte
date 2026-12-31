@@ -168,7 +168,7 @@ describe("mountJobsTracker", () => {
 
     await vi.waitFor(() => {
       expect(rows()[0]?.querySelector(".jobs-tracker-message")?.textContent).toBe(
-        "Not ended yet, part of it may still be running. Press Stop to try again.",
+        "The end is not confirmed, part of it may still be running. Press Stop to try again.",
       );
     });
     expect(stop?.disabled).toBe(false);

@@ -93,6 +93,11 @@ func TestText(t *testing.T) {
 			fmt.Errorf("prompt: %w", rpcErr("Internal error", `{}`)),
 			"kiro-cli reported an internal error and gave no reason.",
 		},
+		{
+			"one without data keeps what stands before it",
+			fmt.Errorf("load the session: %w", rpcErr("Internal error", "")),
+			"load the session: kiro-cli reported an internal error and gave no reason.",
+		},
 		{"an empty object leaves the message", rpcErr("Session is busy", `{}`), "Session is busy"},
 		{
 			"a typed error renders its message, not the envelope",

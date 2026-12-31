@@ -50,7 +50,8 @@ const FOLLOW_MS = 1_000;
 
 const UNREAD = "kiro-cli did not read the job's output.";
 
-const UNCONFIRMED = "Not ended yet, part of it may still be running. Press Stop to try again.";
+const UNCONFIRMED =
+  "The end is not confirmed, part of it may still be running. Press Stop to try again.";
 
 const stopJob = apiAction<{ chatID: string; jobID: string }, BackgroundJobStop>({
   name: "jobs.stop",

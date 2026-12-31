@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 )
@@ -159,11 +160,16 @@ func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {
 		"not confirmed by kiro-cli": func(br *fakeBridge) {
 			br.setCallResult(methodKiroJobCancel, json.RawMessage(`{"jobs":[{"jobId":"7","wasRunning":true,"confirmed":false}]}`))
 		},
+		"about another job": func(br *fakeBridge) {
+			br.setCallResult(methodKiroJobCancel, json.RawMessage(`{"jobs":[]}`))
+		},
 		"still under way": func(br *fakeBridge) {
-			br.setCallErr(methodKiroJobCancel, fmt.Errorf("call: %w", context.DeadlineExceeded))
+			br.setBlockOn(methodKiroJobCancel, make(chan struct{}))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func(d time.Duration) func() { return func() { jobStopBudget = d } }(jobStopBudget))
+			jobStopBudget = 50 * time.Millisecond
 			h, br := jobsHub(t)
 			seedRunningJob(t, h, br)
 			set(br)
@@ -178,6 +184,16 @@ func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {
 			}
 		})
 	}
+	t.Run("the engine's own deadline", func(t *testing.T) {
+		h, br := jobsHub(t)
+		br.setCallErr(methodKiroJobCancel, fmt.Errorf("write: %w", context.DeadlineExceeded))
+
+		rec := jobRequest(t, h, http.MethodPost, "/api/chats/c1/jobs/7/cancel")
+
+		if rec.Code != http.StatusBadGateway {
+			t.Errorf("answer = %d %s, want 502", rec.Code, rec.Body.String())
+		}
+	})
 	t.Run("already ended", func(t *testing.T) {
 		h, br := jobsHub(t)
 		br.setCallResult(methodKiroJobCancel, json.RawMessage(`{"jobs":[{"jobId":"7","wasRunning":false,"confirmed":true}]}`))
