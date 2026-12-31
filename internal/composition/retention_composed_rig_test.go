@@ -408,9 +408,15 @@ func seamRoot(t *testing.T) string {
 		t.Fatalf("KIRO_HOME resolves to %q, want the fixture's %q", got, filepath.Join(root, ".kiro"))
 	}
 	writeConfig(t, filepath.Join(root, "config.json"), fmt.Sprintf(`{"chat_retention_days":%d}`, seamRetentionDays))
-	// A marotte that ran a moment ago; a first start deletes nothing by age for a day (ageClock).
-	writeConfig(t, filepath.Join(root, ageClockFile), `{"last_look":"`+time.Now().Format(time.RFC3339)+`"}`)
 	return root
+}
+
+// clockOfARunningOne is the clock of a marotte that ran a moment ago: a first start deletes nothing by age for a day.
+func clockOfARunningOne(t *testing.T) *ageClock {
+	t.Helper()
+	c := newAgeClock(t.Context(), testsupport.SetupFile(t, agePart))
+	c.look.Last = time.Now()
+	return c
 }
 
 func bootSeam(t *testing.T, root string, eng *seamEngine, logs *seamLogs) *seamBoot {
@@ -453,7 +459,7 @@ func bootSeamOn(t *testing.T, root string, src agent.EngineSource, eng *seamEngi
 	close(listenerBound)
 	b.stopSessionSweep = startSessionSweep(ctx, reaper, sessionHolders(b.chats, b.h), time.Time{}, listenerBound)
 	b.sched = wireRetention(ctx, &Config{ConfigDir: root, WorkDir: b.workDir}, b.chats, b.h,
-		&retentionStores{reaper: reaper, clock: newAgeClock(root), removes: true})
+		&retentionStores{reaper: reaper, clock: clockOfARunningOne(t), removes: true})
 	b.schedCtx, b.schedStop = context.WithCancel(ctx)
 	b.mux = http.NewServeMux()
 	b.h.RegisterRoutes(b.mux)

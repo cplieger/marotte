@@ -70,11 +70,11 @@ func TestCmdApproveSpecPhase_AnUnreadRepoTreeLeavesOtherTreesAnswerable(t *testi
 	}
 }
 
-func TestCmdApproveSpecPhase_AnUnreadApprovalsFileIsUnavailable(t *testing.T) {
+func TestCmdApproveSpecPhase_WithoutTheStoreApprovalsAreUnavailable(t *testing.T) {
 	ws, hashes := seedSpec(t, map[string]string{"design.md": "# Design\n"})
 	bus := &capturingBus{}
 
-	_, err := cmdApproveSpecPhase(t.Context(), &fakeApprovals{err: specapproval.ErrUnread}, ws, bus,
+	_, err := cmdApproveSpecPhase(t.Context(), &fakeApprovals{err: specapproval.ErrShut}, ws, bus,
 		approveReq(t, ".kiro/specs/demo", "design", hashes["design.md"]))
 
 	if statusOf(err) != http.StatusServiceUnavailable || reasonOf(err) != reasonApprovalsUnread {

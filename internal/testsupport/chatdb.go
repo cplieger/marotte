@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
@@ -44,6 +45,24 @@ func ChatDB(t testing.TB, dir string) *store.DB {
 		t.Fatalf("open the chats of %s: %v", dir, o.err)
 	}
 	return o.db
+}
+
+// SetupFile is a marotte.db of the test's own with parts, closed when the test ends.
+func SetupFile(t testing.TB, parts ...sqlitestore.Part) *store.File {
+	t.Helper()
+	db, err := store.Open(context.WithoutCancel(t.Context()), t.TempDir(), "test", parts...)
+	if err == nil {
+		err = db.Setup().Err()
+	}
+	if err != nil {
+		t.Fatalf("open what was set up: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(context.Background()); err != nil {
+			t.Errorf("close what was set up: %v", err)
+		}
+	})
+	return db.Setup()
 }
 
 // emptyChats are the files of a store nothing was saved to. Copying them takes a third of the time of making one, and

@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/store"
@@ -28,7 +27,7 @@ import (
 // openChatsOf is what a start does with the chats of a config folder.
 func openChatsOf(t *testing.T, configDir string) (*store.DB, *chat.Store) {
 	t.Helper()
-	db, err := store.Open(t.Context(), configDir, "test", forges.Part)
+	db, err := store.Open(t.Context(), configDir, "test", setupParts...)
 	if err == nil {
 		err = db.Err()
 	}

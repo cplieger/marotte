@@ -329,7 +329,6 @@ docker compose start marotte
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
-| `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
 | `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting. A run stays here for ten minutes before it goes with its step logs, because kiro-cli may just have been starting it again. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |

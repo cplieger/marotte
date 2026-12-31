@@ -169,7 +169,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	stopSlowStart := saySlowStart(cfg.ListenAddr, slowStart)
 	defer cancelUnless(&built, stopSlowStart)
-	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, forges.Part)
+	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, setupParts...)
 	if err != nil {
 		return nil, fmt.Errorf("refusing to start: %w", err)
 	}
@@ -214,7 +214,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
 	tabStore := openTabStore(ctx, db, cfg.ConfigDir)
-	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
+	approvalStore := specapproval.NewStore(db.Setup())
 	lockedSettings := new(lateLockSink)
 	static, err := fs.Sub(staticFS, "static")
 	if err != nil {
@@ -372,7 +372,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
-	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(cfg.ConfigDir), removes: removes}
+	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
 	purgeScheduler := wireRetention(appCtx, cfg, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
 	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
@@ -1073,16 +1073,6 @@ func openTabStore(ctx context.Context, db *store.DB, dir string) *tabs.Store {
 	st, err := tabs.NewStore(ctx, db, settings.HistoryWindow(ctx, dir))
 	if err != nil {
 		slog.Error("the open tabs could not be read; none is shown and none can be opened until marotte starts again", "error", err)
-	}
-	return st
-}
-
-// openSpecApprovalStore opens the spec-phase approval record, ALWAYS returning a store: no store
-// would take the approve command down.
-func openSpecApprovalStore(dir string) *specapproval.Store {
-	st, err := specapproval.NewStore(dir)
-	if err != nil {
-		slog.Warn("spec approvals file not loaded", "error", err)
 	}
 	return st
 }

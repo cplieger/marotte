@@ -19,9 +19,13 @@ import (
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
+
+// setupParts are the tables in marotte.db.
+var setupParts = []sqlitestore.Part{forges.Part, specapproval.Part, agePart}
 
 // StoreCommand is the subcommand a person uses on the server while marotte is stopped: it checks the chats, makes a
 // backup and brings one back.
@@ -34,7 +38,7 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
 		keepMemoriesOfToday(ctx, configDir)
 	}
-	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, forges.Part), args, out, errs)
+	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, setupParts...), args, out, errs)
 }
 
 // keepMemoriesOfToday puts what the Bots remember into the database before the command copies it or sets it aside, so
@@ -42,11 +46,11 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 // before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
 // and a restore keeps those beside its own.
 func keepMemoriesOfToday(ctx context.Context, configDir string) {
-	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, forges.Part).Store)
+	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, setupParts...).Store)
 	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
 		return // the command says what is wrong
 	}
-	db, err := store.Open(ctx, configDir, version.Build, forges.Part)
+	db, err := store.Open(ctx, configDir, version.Build, setupParts...)
 	if err != nil {
 		return
 	}
