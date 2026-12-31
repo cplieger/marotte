@@ -5,11 +5,14 @@
 // true, so nothing here has a timer. Ported from web-terminal-ui's attention.ts, which its
 // `exports` map does not publish. DOM-free above "The browser binding".
 
+import { effect } from "@cplieger/reactive";
+
 import { ackTabCommand } from "./actions/tabs.js";
 import { cueCandidates, getActiveTabId, openTabSubjects, subscribeTabCues } from "./tabs.js";
 import { BUS_PAGE_RESUMED, BUS_RECONCILE, BUS_TAB_CHANGED, onBus, onSSE } from "./bus.js";
 import { $, queryAll } from "./dom.js";
 import { closeNotificationsFor } from "./notify.js";
+import { shownTitle } from "./page-title.js";
 import { chatTarget, runTarget } from "./push-subject.js";
 import { runState } from "./run-store.js";
 import { watchSession } from "./store.js";
@@ -433,16 +436,26 @@ function retractTab(tabID: string): void {
 }
 
 /** browserAttentionEnv binds the three sinks to the real browser. Every
- *  capability decision is made HERE, once, so the core never probes for one. */
-export function browserAttentionEnv(): AttentionEnv {
-  // The base title is captured ONCE, so the sink composes prefix + base without a second
+ *  capability decision is made HERE, once, so the core never probes for one. `shown` puts the title of what is
+ *  on screen before the app's name. */
+export function browserAttentionEnv(): AttentionEnv & { shown: (title: string) => void } {
+  // The base title is captured ONCE, so the sink composes its parts without a second
   // copy of the <title> literal. Reading document.title back would compound the prefix.
   const base = document.title;
-  const env: AttentionEnv = {
-    titlePrefix: (text: string): void => {
-      // No guard here: createAttention calls this only on a count change or a release,
-      // and this is the only writer of document.title in the app.
-      document.title = text + base;
+  let prefix = "";
+  let view = "";
+  // The only writer of document.title in the app.
+  const write = (): void => {
+    document.title = `${prefix}${view === "" ? "" : `${view} · `}${base}`;
+  };
+  const env: AttentionEnv & { shown: (title: string) => void } = {
+    titlePrefix: (text) => {
+      prefix = text;
+      write();
+    },
+    shown: (title) => {
+      view = title;
+      write();
     },
   };
 
@@ -536,7 +549,8 @@ function sendAck(tabID: string, seen: number): Promise<AckResult> {
  * Acknowledgement keys on WHAT THE READER CAN SEE, so the scrolled-off tab keeps its cue.
  */
 export function initAttention(): () => void {
-  const surfaces = createAttention(browserAttentionEnv());
+  const env = browserAttentionEnv();
+  const surfaces = createAttention(env);
   const controller = createAttentionController({
     candidates: positionedCandidates,
     activeTabID: getActiveTabId,
@@ -547,7 +561,15 @@ export function initAttention(): () => void {
     surfaces,
   });
 
-  const stop: (() => void)[] = [subscribeTabCues(controller.refresh)];
+  const stop: (() => void)[] = [
+    subscribeTabCues(controller.refresh),
+    effect(() => {
+      env.shown(shownTitle.value);
+    }),
+    () => {
+      env.shown("");
+    },
+  ];
 
   stop.push(
     onBus(BUS_TAB_CHANGED, (e) => {
