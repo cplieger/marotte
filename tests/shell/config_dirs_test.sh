@@ -4,7 +4,7 @@
 #   SC2015 - `[ cond ] && ok || no` cannot mis-fire: lib.sh's ok/no always return 0.
 #   SC2016 - the range pattern matches the entrypoint's literal "$CONFIG_DIR" text.
 #   SC2034 - these variables are inputs to entrypoint.sh code sourced at RUNTIME.
-#   SC2329 - the mkdir/sleep stubs are called only by that runtime-sourced code.
+#   SC2329 - the mkdir stub is called only by that runtime-sourced code.
 #   SC1090 - the sourced path is produced by extract_range at runtime.
 # shellcheck disable=SC2015,SC2016,SC2034,SC2329,SC1090
 set -u
@@ -94,7 +94,7 @@ stray=$(grep -E '(^|/)(bin|kiro-cli-versions)$' "$WORK/mkdir.args")
 
 # --- 3. a directory it cannot create aborts the boot -----------------------------
 # Root cannot be denied a mkdir it owns, so an unwritable /config is provoked by shadowing mkdir in
-# the subshell. `sleep` too: the shipped 10s delay proves nothing the exit status does not.
+# the subshell.
 ROOT="$WORK/fail"
 (
   CONFIG_DIR="$ROOT/config"
@@ -105,7 +105,6 @@ ROOT="$WORK/fail"
     printf "mkdir: cannot create directory '%s': Permission denied\n" "$CONFIG_DIR" >&2
     return 1
   }
-  sleep() { return 0; }
   . "$BLOCK"
 ) >"$WORK/out.log" 2>&1
 rc=$?

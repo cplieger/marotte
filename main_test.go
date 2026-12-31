@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -24,14 +25,34 @@ import (
 	"github.com/cplieger/web-terminal-engine/v6/osc52copy"
 )
 
-// TestMain runs runMain when invoked the way git invokes the helper, Docker the healthcheck or
-// kiro-cli its clipboard tool, so the test drives the real argv dispatch.
+// TestMain runs runMain when invoked with a command, as git, Docker and a person do, or as kiro-cli's clipboard tool, so
+// the tests drive the real argv dispatch.
 func TestMain(m *testing.M) {
 	if slices.Contains(osc52copy.Names(), filepath.Base(os.Args[0])) ||
-		len(os.Args) > 1 && (os.Args[1] == forges.HelperCommand || os.Args[1] == composition.HealthCommand) {
+		len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
 		os.Exit(runMain())
 	}
 	os.Exit(testhome.Main(m))
+}
+
+// A second marotte on the same folders is what "marotte backup" must not start.
+func TestAnUnknownCommandStartsNothing(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const word = "backup-of-a-secret"
+	cmd := exec.CommandContext(t.Context(), self, word)
+	cmd.Env = testchild.Env()
+	var out, diag bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diag
+	exit, _ := errors.AsType[*exec.ExitError](cmd.Run())
+	if exit == nil || exit.ExitCode() != 2 || out.Len() != 0 {
+		t.Errorf("exit %v, stdout %q, want exit 2 and nothing else", exit, out.String())
+	}
+	if text := diag.String(); !strings.Contains(text, composition.StoreCommand) || strings.Contains(text, word) || strings.Count(text, "\n") != 1 {
+		t.Errorf("stderr %q, want one line that names the commands and not the word", text)
+	}
 }
 
 // runHelper runs the built binary as git runs its credential helper of the marotte over cfgDir that listens at socket,
