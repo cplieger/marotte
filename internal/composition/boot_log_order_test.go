@@ -18,8 +18,7 @@ import (
 // MANUAL allowlist, not transitive analysis: the walk follows no call graph, so a helper
 // that logs and is registered nowhere here stays invisible and its ordering unpinned.
 var syncLoggingCallees = map[string]struct{}{
-	// Only callees whose position above Install is not forced: validateConfig logs too, but Install
-	// reads config.json, so it must run first.
+	"validateConfig":        {},
 	"startKiroCLI":          {},
 	"claimFolders":          {},
 	"sweepOwnSessionLeases": {},
@@ -132,44 +131,44 @@ func TestSlogCallsBeforeInstall_ReadsTheOrdering(t *testing.T) {
 		{
 			name: "after Install is clean",
 			src: "package composition\n\nfunc Build() {\n" +
-				"\tlogctl.Install(nil, \"\")\n\tslog.Info(\"boot paths resolved\")\n}\n",
+				"\tlogctl.Install()\n\tslog.Info(\"boot paths resolved\")\n}\n",
 			wantCount: 0,
 		},
 		{
 			name: "before Install is caught",
 			src: "package composition\n\nfunc Build() {\n" +
-				"\tslog.Info(\"boot paths resolved\")\n\tlogctl.Install(nil, \"\")\n}\n",
+				"\tslog.Info(\"boot paths resolved\")\n\tlogctl.Install()\n}\n",
 			wantCount: 1,
 		},
 		{
 			name: "a nested call before Install is caught too",
 			src: "package composition\n\nfunc Build() {\n\tif true {\n" +
-				"\t\tslog.Warn(\"x\")\n\t}\n\tlogctl.Install(nil, \"\")\n}\n",
+				"\t\tslog.Warn(\"x\")\n\t}\n\tlogctl.Install()\n}\n",
 			wantCount: 1,
 		},
 		{
 			name: "a slog call inside a pre-Install closure is not reported",
 			src: "package composition\n\nfunc Build() {\n" +
 				"\tstore.SetOnChange(func() {\n\t\tslog.Warn(\"x\")\n\t})\n" +
-				"\tlogctl.Install(nil, \"\")\n}\n",
+				"\tlogctl.Install()\n}\n",
 			wantCount: 0,
 		},
 		{
 			name: "a registered callee before Install is caught",
 			src: "package composition\n\nfunc Build() {\n" +
-				"\tkiro := startKiroCLI(nil, nil)\n\tlogctl.Install(nil, \"\")\n}\n",
+				"\tkiro := startKiroCLI(nil, nil)\n\tlogctl.Install()\n}\n",
 			wantCount: 1,
 		},
 		{
 			name: "the same callee after Install is clean",
 			src: "package composition\n\nfunc Build() {\n" +
-				"\tlogctl.Install(nil, \"\")\n\tkiro := startKiroCLI(nil, nil)\n}\n",
+				"\tlogctl.Install()\n\tkiro := startKiroCLI(nil, nil)\n}\n",
 			wantCount: 0,
 		},
 		{
 			name: "an unregistered callee before Install is not reported",
 			src: "package composition\n\nfunc Build() {\n" +
-				"\tvalidateConfig(nil, nil)\n\tlogctl.Install(nil, \"\")\n}\n",
+				"\tcheckAnything(nil, nil)\n\tlogctl.Install()\n}\n",
 			wantCount: 0,
 		},
 		{
@@ -179,7 +178,7 @@ func TestSlogCallsBeforeInstall_ReadsTheOrdering(t *testing.T) {
 		},
 		{
 			name:    "a renamed Build is an error too",
-			src:     "package composition\n\nfunc build() {\n\tlogctl.Install(nil, \"\")\n}\n",
+			src:     "package composition\n\nfunc build() {\n\tlogctl.Install()\n}\n",
 			wantErr: errNoBuild,
 		},
 	} {
