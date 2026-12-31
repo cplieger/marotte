@@ -26,7 +26,7 @@ create table retention_clock (
 const (
 	// clockGap is the pause between two looks after which the clock is not trusted with a deletion at once: marotte looks
 	// at least once an hour, so either it was off or the clock was moved.
-	clockGap = 48 * time.Hour
+	clockGap = 24 * time.Hour // as long as the day after a yes, or a sleeping machine would use that up
 	// clockWait is how long nothing goes by age then.
 	clockWait = 24 * time.Hour
 	// clockSave is how old the saved look may be.
