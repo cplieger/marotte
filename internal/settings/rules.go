@@ -120,9 +120,7 @@ var rules = map[string]rule{
 
 	KeyEngineHeapMiB: func(key string, raw json.RawMessage) error { return checkHeap(key, raw, engineHeapMax) },
 	KeyAgentCommandMemoryMiB: takes(fmt.Sprintf("must be 0 (off) or from %d to %d MiB", commandMemoryMin, commandMemoryMax),
-		func(n int) bool {
-			return n == marotte.CommandMemoryOfMachine || offOr(commandMemoryMin, commandMemoryMax)(n)
-		}),
+		offOr(commandMemoryMin, commandMemoryMax)),
 
 	KeyKnowledgeIndexType: takes(fmt.Sprintf(`must be "", %q or %q`, KnowledgeIndexFast, KnowledgeIndexBest),
 		func(v string) bool { return v == "" || v == KnowledgeIndexFast || v == KnowledgeIndexBest }),
@@ -274,10 +272,10 @@ func machineMemory() uint64 {
 
 // CommandMemoryMiB is the limit in force on each process of an agent command, 0 for none.
 func (v *Values) CommandMemoryMiB() int {
-	if v.AgentCommandMemoryMiB == marotte.CommandMemoryOfMachine {
-		return defaultCommandMemoryMiB()
+	if v.AgentCommandMemoryMiB.Valid {
+		return v.AgentCommandMemoryMiB.V
 	}
-	return v.AgentCommandMemoryMiB
+	return defaultCommandMemoryMiB()
 }
 
 // Zone is the time zone of the nightly backup and of the Bots' rules, the server's own clock while nobody chose one.

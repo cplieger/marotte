@@ -143,7 +143,7 @@ var ruleCases = map[string]struct {
 
 	// The highest heap depends on this machine: TestPatch_TheHeapHasToFitThisMachine.
 	"engine_heap_mib":               {good: []string{`0`, `1024`}, bad: []string{`"4096"`, `1.5`}, sentence: " must be a whole number of MiB"},
-	"agent_command_memory_mib":      {good: []string{`0`, `-1`, `1024`, `4194304`}, bad: []string{`1023`, `4194305`, `-2`, `"x"`}, sentence: " must be 0 (off) or from 1024 to 4194304 MiB"},
+	"agent_command_memory_mib":      {good: []string{`0`, `1024`, `4194304`}, bad: []string{`1023`, `4194305`, `-1`, `"x"`}, sentence: " must be 0 (off) or from 1024 to 4194304 MiB"},
 	"high_throughput_optimizations": {good: []string{`false`}, bad: []string{`"on"`}, sentence: noSuchValue},
 
 	"knowledge_enabled":          {good: []string{`false`}, bad: []string{`"on"`}, sentence: noSuchValue},

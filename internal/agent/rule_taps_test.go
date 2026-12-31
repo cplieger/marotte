@@ -58,6 +58,8 @@ func (*tapRecorder) RunNow(context.Context, marotte.ChatID, string, string) (com
 	return command.RunNowAnswer{}, nil
 }
 
+func (*tapRecorder) ZoneMoved() {}
+
 func (*tapRecorder) Status(marotte.ChatID) ruleengine.Status { return ruleengine.Status{} }
 
 func (r *tapRecorder) snapshot() []tapCall {

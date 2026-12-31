@@ -36,9 +36,6 @@ export function settingText(key: string, value: unknown): string {
   if (key === "chat_retention_days" && typeof value === "number") {
     return value < 0 ? "forever" : dayCount(value);
   }
-  if (key === "agent_command_memory_mib" && value === -1) {
-    return "the default";
-  }
   if (value === null || value === "" || value === undefined) {
     return "the default";
   }
