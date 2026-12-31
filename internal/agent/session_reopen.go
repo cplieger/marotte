@@ -129,7 +129,7 @@ func (rt *Runtime) reconcileSessionSettings(ctx context.Context, reason string, 
 	syncCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	rt.syncChatMessaging(syncCtx)
-	if !rt.lifecycle.settings.Now().RateLimitRetry {
+	if !rt.lifecycle.settings.Chosen().RateLimitRetry { // while it waits for a yes, a continue waits too (heldContinue)
 		rt.coord.turns.endEveryAutoContinue()
 	}
 	rt.engine.reconcile(ctx)

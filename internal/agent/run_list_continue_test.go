@@ -179,6 +179,25 @@ func TestRunList_TheContinuePassesTheModelGate(t *testing.T) {
 	}
 }
 
+// A continue waits for a person's yes to what marotte starts by itself, and goes on after it.
+func TestRunList_TheContinueWaitsForTheConfirmation(t *testing.T) {
+	t.Parallel()
+	w := throttledHead(t)
+	e := w.mustContinue(t)
+	held := true
+	w.continueHeld = func() bool { return held }
+	w.l.takeEffects()
+	w.at(time.Minute)
+	if e.state != marotte.RunPending || !w.l.fx.gateAt.Equal(contEpoch.Add(time.Minute+heldContinue)) {
+		t.Fatalf("before the yes: %s, taker armed for %v; want pending and a look %v later", e.state, w.l.fx.gateAt, heldContinue)
+	}
+	held = false
+	w.at(time.Minute + heldContinue)
+	if e.state != marotte.RunStarting {
+		t.Errorf("after it: %s, want starting", e.state)
+	}
+}
+
 // A continue the queue across chats releases after its own backoff waits for the release, and its row shows when
 // that is.
 func TestRunList_TheContinueWaitsForTheQueuesRelease(t *testing.T) {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/keylock"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
@@ -195,6 +196,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 	turns := newTurnRegistry(h.chatStore)
 	if h.lifecycle != nil {
 		turns.lifeParent = h.lifecycle.shutdownCtx
+		turns.continueHeld = func() bool { return !h.lifecycle.settings.Now().May(settingsapi.Starts) }
 	}
 	if h.bridge != nil && h.bridge.mgr != nil {
 		h.bridge.mgr.gates = turns.gates

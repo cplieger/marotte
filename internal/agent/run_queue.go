@@ -205,7 +205,8 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 			}
 			return a.res, takeGranted
 		},
-		newOffer: func() uint64 { return r.offerTokens.Add(1) },
+		newOffer:     func() uint64 { return r.offerTokens.Add(1) },
+		continueHeld: r.continueHeld,
 		gate: func(e *runEntry) (bool, time.Time) {
 			if r.gate == nil {
 				return true, time.Time{}
