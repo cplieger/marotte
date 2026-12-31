@@ -34,7 +34,7 @@ import {
   startBootSnapshot,
 } from "./boot-snapshot.js";
 import type { BootSnapshot } from "./boot-snapshot.js";
-import { clearDeviceKeys } from "./ls-keys.js";
+import { clearDeviceKeys, LS_UI_STATE_KEY } from "./ls-keys.js";
 import { resetFoldState } from "./fold-state.js";
 import {
   adoptThemeFromSettings,
@@ -91,7 +91,7 @@ import { subagentTabProjectsChat } from "./subagent-view.js";
 import { markBootDone } from "./view-swap.js";
 import { setHookStatusShown } from "./hook-fold.js";
 import { dropStoredShellPanel, releaseStoredShellPanel } from "./shell-height.js";
-import { restoreShell } from "./shell.js";
+import { keepShellOutput, restoreShell } from "./shell.js";
 import { applyShareTarget } from "./share-target.js";
 import { error as toastError } from "./toast.js";
 import { notifyStreamConnected } from "./forge-store.js";
@@ -374,6 +374,7 @@ export function initPostAuth(): void {
   // OUTSIDE the latch: the capture's lifetime is the SESSION, not the page, so a
   // login after a sign-out disposed it has to be able to start it again. Idempotent.
   startBootSnapshot();
+  keepShellOutput(true);
   if (postAuthInitDone) {
     return;
   }
@@ -428,6 +429,12 @@ export function initPostAuth(): void {
       forgetDeviceState();
     }
   });
+  // Only a sign-out removes this key, so its removal says that another window of this browser signed out.
+  window.addEventListener("storage", (e) => {
+    if (e.key === LS_UI_STATE_KEY && e.newValue === null) {
+      forgetDeviceState();
+    }
+  });
 }
 
 /**
@@ -438,6 +445,7 @@ function forgetDeviceState(): void {
   void clearBootSnapshot();
   clearDeviceKeys();
   resetFoldState();
+  keepShellOutput(false);
 }
 
 async function applyInitialRoute(): Promise<void> {
