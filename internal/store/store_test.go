@@ -634,3 +634,35 @@ func TestOpen_ASecondProcessIsRefused(t *testing.T) {
 		t.Errorf("a second Open = %v, want ErrLocked", err)
 	}
 }
+
+func TestUnasked(t *testing.T) {
+	for name, row := range map[string]string{
+		"a chat":                  `insert into chats(id, head, updated_at) values('c-1', '{}', 1)`,
+		"a workflow's log, alone": `insert into logs(kind, owner) values('run', 'w-1')`,
+	} {
+		d := open(t, t.TempDir())
+		unasked := func() bool {
+			t.Helper()
+			is, err := d.Unasked(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return is
+		}
+		if unasked() {
+			t.Errorf("%s: an empty store has something to ask about", name)
+		}
+		if err := d.save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, row)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !unasked() {
+			t.Errorf("%s asks for nothing", name)
+		}
+		if err := d.Asked(t.Context()); err != nil || unasked() {
+			t.Errorf("%s: still not asked after Asked = %v", name, err)
+		}
+	}
+}

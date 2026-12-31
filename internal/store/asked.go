@@ -15,13 +15,13 @@ create table asked (
 ) strict;
 `}
 
-// Unasked reports whether chats are here that the settings were not confirmed over yet.
+// Unasked reports whether chats, or logs of workflows, are here that the settings were not confirmed over yet.
 func (d *DB) Unasked(ctx context.Context) (unasked bool, err error) {
 	err = d.chats.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		unasked, _, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (is bool, err error) {
 			err = rs.Scan(&is)
 			return is, err
-		}, `select exists (select 1 from chats) and not exists (select 1 from asked)`)
+		}, `select (exists (select 1 from chats) or exists (select 1 from logs)) and not exists (select 1 from asked)`)
 		return err
 	})
 	return unasked, err
