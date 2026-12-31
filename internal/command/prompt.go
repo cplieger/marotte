@@ -234,7 +234,7 @@ func promptEntry(p *marotte.PromptCommand, resends []string) *marotte.EntryPromp
 // The header fallback names, models and supervises a chat with no record; an existing record is
 // left alone.
 func openPromptTurn(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, p *marotte.PromptCommand, l *launch) (string, error) {
-	supervisedDefault := roles.workspace.Settings.Now().SupervisedDefault
+	supervisedDefault := roles.workspace.Settings.StartsSupervised()
 	model := roles.newModel.or(p.Model)
 	init := func(c *marotte.Chat) {
 		c.Name = marotte.DefaultChatName

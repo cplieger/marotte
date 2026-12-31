@@ -28,7 +28,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 			deleteChatTeardown(ctx, r.Perms, r.Stops, r.Teardown, chatID, sessionChain, cause)
 		},
 		Retention:         func(context.Context) bool { return r.Workspace.Settings.KeepsClosed() },
-		SupervisedDefault: func(context.Context) bool { return r.Workspace.Settings.Now().SupervisedDefault },
+		SupervisedDefault: func(context.Context) bool { return r.Workspace.Settings.StartsSupervised() },
 		HistoryWindow:     func(context.Context) time.Duration { return r.Workspace.Settings.Now().HistoryWindow() },
 		DefaultModel:      r.DefaultModel,
 		Runs:              r.Runs,

@@ -83,6 +83,10 @@ func (s *Store) Confirm(ctx context.Context) error {
 // Confirmed reports whether the settings are known and confirmed.
 func (s *Store) Confirmed() bool { return s.Known() && s.now.Load().confirmed }
 
+// StartsSupervised is whether a new chat begins supervised. It keeps what it begins with, so it does before the
+// confirmation.
+func (s *Store) StartsSupervised() bool { return !s.Confirmed() || s.Now().SupervisedDefault }
+
 // WhenConfirmed is closed once the settings are confirmed, and when they could not be read: then there is nothing to
 // confirm, and each reader asks Known.
 func (s *Store) WhenConfirmed() <-chan struct{} { return s.whenConfirmed }

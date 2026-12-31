@@ -26,9 +26,9 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	check := func(when string, s *Store, want bool) {
 		t.Helper()
 		if _, days := s.DaysKept(); days != want || s.PrunesStepLogs() != want || s.Confirmed() != want ||
-			s.Effective().Confirmed != want || isClosed(s.WhenConfirmed()) != want {
-			t.Errorf("%s: days %v, prunes %v, confirmed %v, shown %v, told %v; want %v for all",
-				when, days, s.PrunesStepLogs(), s.Confirmed(), s.Effective().Confirmed, isClosed(s.WhenConfirmed()), want)
+			s.Effective().Confirmed != want || s.StartsSupervised() == want || isClosed(s.WhenConfirmed()) != want {
+			t.Errorf("%s: days %v, prunes %v, confirmed %v, shown %v, supervised %v, told %v; want %v for all but supervised",
+				when, days, s.PrunesStepLogs(), s.Confirmed(), s.Effective().Confirmed, s.StartsSupervised(), isClosed(s.WhenConfirmed()), want)
 		}
 	}
 	check("with data from before", s, false)

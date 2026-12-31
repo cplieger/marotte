@@ -151,6 +151,11 @@ func TestBuild_DeletesNothingUntilSomebodyConfirmed(t *testing.T) {
 	if _, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); confirmed {
 		t.Error("an update counts as confirmed")
 	}
+	app.ask(t, http.MethodPost, "/api/command", `{"type":"create_chat","payload":{"name":"early"}}`, true)
+	if got := testsupport.ChatText(t, cfg.ConfigDir, `select head ->> 'supervised_mode' from chats where head ->> 'name' = 'early'`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("a chat made before the confirmation has supervised_mode %v, want it on", got)
+	}
+	testsupport.ChatSQL(t, cfg.ConfigDir, `delete from chats where head ->> 'name' = 'early'`)
 	if status, _ := app.ask(t, http.MethodPost, "/api/settings/confirm", "", false); status != http.StatusForbidden {
 		t.Errorf("a program's confirmation = %d, want 403", status)
 	}
