@@ -120,7 +120,9 @@ var rules = map[string]rule{
 
 	KeyEngineHeapMiB: func(key string, raw json.RawMessage) error { return checkHeap(key, raw, engineHeapMax) },
 	KeyAgentCommandMemoryMiB: takes(fmt.Sprintf("must be 0 (off) or from %d to %d MiB", commandMemoryMin, commandMemoryMax),
-		offOr(commandMemoryMin, commandMemoryMax)),
+		func(n int) bool {
+			return n == marotte.CommandMemoryOfMachine || offOr(commandMemoryMin, commandMemoryMax)(n)
+		}),
 
 	KeyKnowledgeIndexType: takes(fmt.Sprintf(`must be "", %q or %q`, KnowledgeIndexFast, KnowledgeIndexBest),
 		func(v string) bool { return v == "" || v == KnowledgeIndexFast || v == KnowledgeIndexBest }),
@@ -272,10 +274,10 @@ func machineMemory() uint64 {
 
 // CommandMemoryMiB is the limit in force on each process of an agent command, 0 for none.
 func (v *Values) CommandMemoryMiB() int {
-	if v.AgentCommandMemoryMiB != nil {
-		return *v.AgentCommandMemoryMiB
+	if v.AgentCommandMemoryMiB == marotte.CommandMemoryOfMachine {
+		return defaultCommandMemoryMiB()
 	}
-	return defaultCommandMemoryMiB()
+	return v.AgentCommandMemoryMiB
 }
 
 // HistoryWindow is how long a closed chat stays in the sidebar's History, at most Days kept when that is above 0. At 0

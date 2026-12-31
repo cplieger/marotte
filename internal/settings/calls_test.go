@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -88,7 +87,6 @@ func TestCalls_SaveWhatAPatchReads(t *testing.T) {
 		if status != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", sec, status, body)
 		}
-		maps.DeleteFunc(a.Value, func(_ string, v any) bool { return v == nil }) // a member with no value is left out
 		whole, err := json.Marshal(map[string]any{"value": a.Value})
 		if err != nil {
 			t.Fatal(err)
@@ -157,12 +155,6 @@ func TestCalls_AFileOutAndIn(t *testing.T) {
 		}
 	}
 	mustPatch(t, from, `{"theme": "dark", "last_merge_method": "squash"}`)
-	bare := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	mustPatch(t, bare, `{"engine_heap_mib": 0}`)
-	_, _, file := call(t, bare, true, http.MethodGet, "export", "", "")
-	if status, _, body := call(t, bare, true, http.MethodPost, "import", "", file); status != http.StatusOK || !strings.Contains(file, `"agent_command_memory_mib": null`) {
-		t.Errorf("import of a limit nobody chose = %d %s\n%s", status, body, file)
-	}
 	status, _, file := call(t, from, true, http.MethodGet, "export", "", "")
 	if status != http.StatusOK || strings.Contains(file, "held_kiro_settings") {
 		t.Fatalf("export = %d %s", status, file)

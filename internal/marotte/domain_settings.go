@@ -145,11 +145,14 @@ type AgentSettings struct {
 	MCPWaitForReady bool `json:"mcp_wait_for_ready"`
 }
 
+// CommandMemoryOfMachine is an EngineSettings.AgentCommandMemoryMiB that nobody has chosen.
+const CommandMemoryOfMachine = -1
+
 // EngineSettings apply when the agent engine restarts.
 type EngineSettings struct {
-	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none, nil for what this
-	// machine gives (EffectiveSettings.AgentCommandMemoryDefaultMiB).
-	AgentCommandMemoryMiB *int `json:"agent_command_memory_mib"`
+	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none,
+	// CommandMemoryOfMachine for what this machine gives (EffectiveSettings.AgentCommandMemoryDefaultMiB).
+	AgentCommandMemoryMiB int `json:"agent_command_memory_mib"`
 	// EngineHeapMiB is the engine's JavaScript heap limit, 0 for kiro-cli's own.
 	EngineHeapMiB int `json:"engine_heap_mib"`
 	// HighThroughput starts the engine on kiro-cli's bundled Node.js with internal/kasnode's flags.

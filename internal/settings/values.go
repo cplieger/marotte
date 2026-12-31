@@ -154,7 +154,8 @@ var sections = []section{
 		RateLimitRetry:           true,
 	}, settingsapi.SectionEffect{Effect: settingsapi.Starts, Fields: []string{KeyWorkflowsEnabled, KeyChatLocalSessions, KeyRateLimitRetry}}),
 	newGroup("engine", "Agent engine", func(v *Values) *marotte.EngineSettings { return &v.EngineSettings }, marotte.EngineSettings{
-		HighThroughput: true, // 3 to 4 times the prompt load on one engine
+		AgentCommandMemoryMiB: marotte.CommandMemoryOfMachine,
+		HighThroughput:        true, // 3 to 4 times the prompt load on one engine
 	}),
 	newGroup("knowledge", "Knowledge base", func(v *Values) *marotte.KnowledgeSettings { return &v.KnowledgeSettings }, marotte.KnowledgeSettings{
 		KnowledgeIncludePatterns: []string{},
