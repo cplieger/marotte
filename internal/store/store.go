@@ -182,6 +182,25 @@ func (f *File) Err() error {
 	return f.why
 }
 
+// DB is the open file itself, for a library that saves in it. After a save whose end nobody knows it is opened anew.
+func (f *File) DB() (*sqlitestore.DB, error) {
+	f.d.mu.RLock()
+	db, why := f.db, f.why
+	f.d.mu.RUnlock()
+	if why != nil {
+		return nil, why
+	}
+	select {
+	case <-db.Stopped():
+		if _, err := f.reopen(context.Background(), db); err != nil {
+			return nil, err
+		}
+		return f.DB()
+	default:
+		return db, nil
+	}
+}
+
 // Close ends every call and closes the files.
 func (d *DB) Close(ctx context.Context) error {
 	// The key without mu: whoever opens it reads the file meanwhile.

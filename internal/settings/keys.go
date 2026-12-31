@@ -3,8 +3,9 @@ package settings
 // The names of the settings that code beside their struct (marotte.GeneralSettings and its siblings) speaks of: in a
 // rule, as the reason of an engine restart, or in a log line.
 const (
-	KeyInterruptMode = "interrupt_mode"
-	KeyDebugLogs     = "debug_logs"
+	KeyInterruptMode     = "interrupt_mode"
+	KeyDebugLogs         = "debug_logs"
+	KeyContentCollection = "content_collection_enabled"
 
 	KeySpecPlanning             = "spec_planning"
 	KeyWorkValidation           = "work_validation"
@@ -24,6 +25,9 @@ const (
 	KeyCodeIntelligence         = "code_intelligence_enabled"
 	KeyCodeReview               = "code_review_enabled"
 	KeyModelFallback            = "model_fallback_enabled"
+	KeyWorkflowsEnabled         = "workflows_enabled"
+	KeyChatLocalSessions        = "chat_local_sessions_enabled"
+	KeyRateLimitRetry           = "rate_limit_retry_enabled"
 
 	KeyEngineHeapMiB         = "engine_heap_mib"
 	KeyAgentCommandMemoryMiB = "agent_command_memory_mib"
@@ -41,12 +45,18 @@ const (
 	KeyCompactionInstructions = "compaction_instructions"
 	KeyChatRetentionDays      = "chat_retention_days"
 	KeyPruneStepLogs          = "prune_step_logs"
+	KeyNightlyBackup          = "nightly_backup"
 	KeyHistoryWindowHours     = "history_window_hours"
 
 	KeyWorkspaceTrust        = "workspace_trust"
 	KeyAdditionalDirectories = "additional_directories"
 	KeySecurityProfile       = "security_profile"
+	KeyBotAutoApprove        = "bot_auto_approve"
+	KeySupervisedDefault     = "supervised_default"
 )
+
+// sectionChats is the section by which marotte deletes.
+const sectionChats = "chats"
 
 // The version of the settings, which the server counts and nobody writes.
 const (

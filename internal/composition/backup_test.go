@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -369,7 +370,7 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 
 func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
 	t.Helper()
-	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, func() string { return "" })
+	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, nil, func() string { return "" })
 	if err != nil {
 		t.Fatalf("newChatBackups: %v", err)
 	}
@@ -378,6 +379,25 @@ func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *cha
 
 // The nightly backup holds what the Bots remember at that moment, and the switch turns it off without a complaint about
 // a missing one.
+func TestZoneOf_IsTheOneInTheSettings(t *testing.T) {
+	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{})
+	if got := zoneOf(set)(); got != time.Local {
+		t.Errorf("without one = %v, want the clock of the container", got)
+	}
+	save := func(zone string) int {
+		_, sec := testsupport.CallSettings(t, set, false, http.MethodGet, "general", "", "")
+		tag, _ := sec["tag"].(string)
+		status, _ := testsupport.CallSettings(t, set, false, http.MethodPut, "general", tag, `{"value": {"time_zone": "`+zone+`"}}`)
+		return status
+	}
+	if status := save("Europe/Atlantis"); status < 400 || zoneOf(set)() != time.Local {
+		t.Errorf("a zone that does not exist = %d, %v", status, zoneOf(set)())
+	}
+	if status := save("Asia/Tokyo"); status != http.StatusOK || zoneOf(set)().String() != "Asia/Tokyo" {
+		t.Errorf("Tokyo = %d, %v", status, zoneOf(set)())
+	}
+}
+
 func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)

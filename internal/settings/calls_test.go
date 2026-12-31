@@ -1,0 +1,251 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/storewire/settingsapi"
+)
+
+type answer struct {
+	Value    map[string]any `json:"value"`
+	Tag      string         `json:"tag"`
+	Code     string         `json:"code"`
+	Reason   string         `json:"reason"`
+	Fields   json.RawMessage
+	Warnings []struct {
+		Code, Field string
+		Count       int
+		OldestAt    time.Time `json:"oldest_at"`
+	}
+	Waits     []settingsapi.Effect
+	Sections  json.RawMessage
+	Confirmed bool
+	Items     []struct {
+		By, Section string
+		Fields      []string
+	}
+}
+
+// call sends one to s, from marotte's page or from a program.
+func call(t *testing.T, s *Store, page bool, method, path, tag, body string) (int, answer, string) {
+	t.Helper()
+	h, err := s.Handler(sealed.New([32]byte{1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), method, "/api/settings/"+path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if body == "" {
+		r.Header.Del("Content-Type")
+	}
+	if page {
+		r.Header.Set("Origin", "http://marotte.test")
+	}
+	if tag != "" {
+		r.Header.Set("If-Match", `"`+tag+`"`)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	var a answer
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatalf("%s %s = %d %s: %v", method, path, rec.Code, rec.Body, err)
+		}
+	}
+	return rec.Code, a, rec.Body.String()
+}
+
+func tagOf(t *testing.T, s *Store, path string) string {
+	t.Helper()
+	status, a, body := call(t, s, true, http.MethodGet, path, "", "")
+	if status != http.StatusOK || a.Tag == "" {
+		t.Fatalf("GET %s = %d %s", path, status, body)
+	}
+	return a.Tag
+}
+
+func confirm(t *testing.T, s *Store) {
+	t.Helper()
+	if status, _, body := call(t, s, true, http.MethodPost, "confirm", tagOf(t, s, "sections"), ""); status != http.StatusNoContent {
+		t.Fatalf("confirm = %d %s", status, body)
+	}
+}
+
+// A section is saved whole, by its own call or by a PATCH, and both go by the same values at once.
+func TestCalls_SaveWhatAPatchReads(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	for _, sec := range all.Names() {
+		status, a, body := call(t, s, false, http.MethodGet, sec, "", "")
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", sec, status, body)
+		}
+		maps.DeleteFunc(a.Value, func(_ string, v any) bool { return v == nil }) // a member with no value is left out
+		whole, err := json.Marshal(map[string]any{"value": a.Value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, _, body := call(t, s, true, http.MethodPut, sec, a.Tag, string(whole)); status != http.StatusOK {
+			t.Errorf("PUT %s with what it answered = %d %s", sec, status, body)
+		}
+	}
+	s.TakeLanded()
+
+	mustPatch(t, s, `{"debug_logs": true}`)
+	_, a, _ := call(t, s, false, http.MethodGet, "app", "", "")
+	a.Value["interrupt_mode"] = "queue"
+	whole, _ := json.Marshal(map[string]any{"value": a.Value})
+	if status, _, body := call(t, s, false, http.MethodPut, "app", a.Tag, string(whole)); status != http.StatusOK {
+		t.Fatalf("PUT app = %d %s", status, body)
+	}
+	if v := s.Now(); !v.DebugLogs || v.InterruptMode != "queue" {
+		t.Errorf("after a PATCH and a PUT: debug_logs %v, interrupt_mode %q", v.DebugLogs, v.InterruptMode)
+	}
+	if changed, saved := s.TakeLanded(); !saved || !slices.Equal(changed, []string{"interrupt_mode"}) {
+		t.Errorf("TakeLanded = %v, %v; want interrupt_mode", changed, saved)
+	}
+	if _, saved := s.TakeLanded(); saved {
+		t.Error("TakeLanded says it twice")
+	}
+	other := strings.Replace(string(whole), `"debug_logs":true`, `"debug_logs":false`, 1)
+	if status, a, _ := call(t, s, false, http.MethodPut, "app", a.Tag, other); status != http.StatusPreconditionFailed || a.Code != "stale_version" {
+		t.Errorf("PUT under an old tag = %d %s", status, a.Code)
+	}
+	_, a, body := call(t, s, false, http.MethodGet, "changes", "", "")
+	if len(a.Items) == 0 || a.Items[0].By != ByProgram || a.Items[0].Section != "app" || !slices.Equal(a.Items[0].Fields, []string{"interrupt_mode"}) {
+		t.Errorf("changes = %s", body)
+	}
+}
+
+// What PATCH refuses a program, these calls refuse as well, and a file of settings is no way around it.
+func TestCalls_WhatTakesAPerson(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
+	_, sec, _ := call(t, s, false, http.MethodGet, "security", "", "")
+	sec.Value["workspace_trust"] = "untrusted"
+	whole, _ := json.Marshal(map[string]any{"value": sec.Value})
+	_, _, file := call(t, s, false, http.MethodGet, "export", "", "")
+	for name, c := range map[string]struct{ method, path, tag, body string }{
+		"the security settings": {http.MethodPut, "security", sec.Tag, string(whole)},
+		"a file":                {http.MethodPost, "import", "", file},
+		"a yes":                 {http.MethodPost, "confirm", tagOf(t, s, "sections"), ""},
+	} {
+		if status, a, body := call(t, s, false, c.method, c.path, c.tag, c.body); status != http.StatusForbidden {
+			t.Errorf("%s from a program = %d %s (%s)", name, status, a.Code, body)
+		}
+	}
+	if s.Confirmed() || s.Now().WorkspaceTrust != "trusted" {
+		t.Errorf("a program's calls did something: confirmed %v, trust %q", s.Confirmed(), s.Now().WorkspaceTrust)
+	}
+	if status, _, body := call(t, s, true, http.MethodPut, "security", sec.Tag, string(whole)); status != http.StatusOK || s.Now().WorkspaceTrust != "untrusted" {
+		t.Errorf("a person's save = %d %s", status, body)
+	}
+}
+
+func TestCalls_AFileOutAndIn(t *testing.T) {
+	from := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	for name := range ruleCases {
+		if i := len(ruleCases[name].good); i > 0 {
+			mustPatch(t, from, `{"`+name+`": `+ruleCases[name].good[0]+`}`)
+		}
+	}
+	mustPatch(t, from, `{"theme": "dark", "last_merge_method": "squash"}`)
+	bare := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, bare, `{"engine_heap_mib": 0}`)
+	_, _, file := call(t, bare, true, http.MethodGet, "export", "", "")
+	if status, _, body := call(t, bare, true, http.MethodPost, "import", "", file); status != http.StatusOK || !strings.Contains(file, `"agent_command_memory_mib": null`) {
+		t.Errorf("import of a limit nobody chose = %d %s\n%s", status, body, file)
+	}
+	status, _, file := call(t, from, true, http.MethodGet, "export", "", "")
+	if status != http.StatusOK || strings.Contains(file, "held_kiro_settings") {
+		t.Fatalf("export = %d %s", status, file)
+	}
+
+	to := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	before := valuesJSON(t, to)
+	for name, bad := range map[string]string{
+		"a value that does not pass": strings.Replace(file, `"nightly_backup": false`, `"nightly_backup": "no"`, 1),
+		"a number out of its bounds": strings.Replace(file, `"chat_retention_days": -1`, `"chat_retention_days": 99999`, 1),
+		"something nobody remembers": strings.Replace(file, `"last_merge_method"`, `"held_kiro_settings"`, 1),
+		"no file of settings":        `{"a": 1}`,
+	} {
+		if bad == file {
+			t.Fatalf("%s: the file holds nothing to spoil:\n%s", name, file)
+		}
+		if status, _, body := call(t, to, true, http.MethodPost, "import", "", bad); status < 400 || valuesJSON(t, to) != before {
+			t.Errorf("%s = %d %s, or something of it was taken", name, status, body)
+		}
+	}
+	if status, _, body := call(t, to, true, http.MethodPost, "import", "", file); status != http.StatusOK {
+		t.Fatalf("import = %d %s", status, body)
+	}
+	if a, b := valuesJSON(t, from), valuesJSON(t, to); a != b {
+		t.Errorf("a file out and in gives\n%s\nwant\n%s", b, a)
+	}
+	if to.Confirmed() || to.May(settingsapi.Deletes) || to.May(settingsapi.Trusts) {
+		t.Error("what a file changed counts without a yes")
+	}
+	confirm(t, to)
+	if !to.Confirmed() {
+		t.Error("the yes does not count")
+	}
+}
+
+// Whoever types a smaller number has a day to set it right, whichever way it was saved.
+func TestDaysKept_ShorterDeletesNothingForADay(t *testing.T) {
+	for name, save := range map[string]func(*Store){
+		"a PATCH": func(s *Store) { mustPatch(t, s, `{"chat_retention_days": 3}`) },
+		"a call": func(s *Store) {
+			_, a, _ := call(t, s, false, http.MethodGet, "chats", "", "")
+			a.Value["chat_retention_days"] = 3
+			whole, _ := json.Marshal(map[string]any{"value": a.Value})
+			if status, _, body := call(t, s, false, http.MethodPut, "chats", a.Tag, string(whole)); status != http.StatusOK {
+				t.Fatalf("PUT chats = %d %s", status, body)
+			}
+		},
+	} {
+		f := newFile(t)
+		s := Open(t.Context(), f, AgentDirs{}, Past{})
+		mustPatch(t, s, `{"chat_retention_days": 30}`)
+		if _, ok := s.DaysKept(); !ok {
+			t.Errorf("%s: more days than before spare something", name)
+		}
+		save(s)
+		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
+			if days, ok := s.DaysKept(); ok || days != 3 {
+				t.Errorf("%s, %s: DaysKept = %d, %v; want nothing deleted yet", name, when, days, ok)
+			}
+		}
+		f.run(t, "update settingsapi_shorter set saved_at = saved_at - 86400000")
+		if days, ok := Open(t.Context(), f, AgentDirs{}, Past{HasData: true}).DaysKept(); !ok || days != 3 {
+			t.Errorf("%s, a day later: DaysKept = %d, %v; want 3 days in force", name, days, ok)
+		}
+	}
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, s, `{"chat_retention_days": 0}`)
+	if s.KeepsClosed() {
+		t.Error("a chat that a person closes with 0 days stays")
+	}
+}
+
+func TestCalls_TheCheckSaysWhatFewerDaysDelete(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	oldest := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	s.CountsLosses(func(_ context.Context, days int) (settingsapi.Loss, error) {
+		return settingsapi.Loss{Count: 200 + days, OldestAt: oldest}, nil
+	})
+	_, a, _ := call(t, s, false, http.MethodGet, "chats", "", "")
+	a.Value["chat_retention_days"] = 3
+	whole, _ := json.Marshal(map[string]any{"value": a.Value})
+	status, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(whole))
+	if status != http.StatusOK || len(checked.Warnings) != 1 || checked.Warnings[0].Code != "save_deletes" || checked.Warnings[0].Count != 203 || !checked.Warnings[0].OldestAt.Equal(oldest) {
+		t.Errorf("check = %d %s; want one warning of 203 since March", status, body)
+	}
+}

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -19,7 +20,7 @@ func resolveContentCollection(stored bool, locks map[string]marotte.GovernanceLo
 // not lost.
 func (rt *Runtime) contentCollection(context.Context) marotte.ContentCollection {
 	stored := rt.lifecycle.settings
-	if !stored.Confirmed() {
+	if !stored.May(settingsapi.Shares) {
 		return marotte.ContentCollection{}
 	}
 	return resolveContentCollection(stored.Now().ContentCollection, currentLocks(rt.config.GovernanceLocks))

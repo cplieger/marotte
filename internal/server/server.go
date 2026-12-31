@@ -91,9 +91,11 @@ type Server struct {
 	onListen   func()
 	listenAddr string
 	// settings is what people set.
-	settings  *settings.Store
-	configDir string
-	workDir   string
+	settings *settings.Store
+	// settingsCalls are the calls below /api/settings/, nil for none.
+	settingsCalls http.Handler
+	configDir     string
+	workDir       string
 	// kasNode resolves the node binary KAS runs on; nil or "" means it cannot be located.
 	kasNode func() string
 	// sensitive is the file browser's deny list; the zero value is the one rooted at /config.
@@ -261,6 +263,9 @@ func WithListenAddr(addr string) Option { return func(s *Server) { s.listenAddr 
 // WithSettings gives what people set; without it the defaults hold.
 func WithSettings(st *settings.Store) Option { return func(s *Server) { s.settings = st } }
 
+// WithSettingsCalls serves the calls of settings.Store.Handler.
+func WithSettingsCalls(h http.Handler) Option { return func(s *Server) { s.settingsCalls = h } }
+
 // WithConfigDir sets the configuration directory, which the page names.
 func WithConfigDir(d string) Option { return func(s *Server) { s.configDir = d } }
 
@@ -385,7 +390,9 @@ func (s *Server) routes() *http.ServeMux {
 	s.git.RegisterRoutes(mux)
 	s.files.RegisterRoutes(mux)
 	mux.HandleFunc("/api/settings", s.handleSettings)
-	mux.HandleFunc("POST /api/settings/confirm", s.handleSettingsConfirm)
+	if s.settingsCalls != nil {
+		mux.Handle("/api/settings/", s.tellsTheEngine(s.settingsCalls))
+	}
 	mux.HandleFunc("/api/tabs", s.handleTabs)
 	mux.HandleFunc("/api/workspace/kiro-docs", s.handleKiroDocs)
 	mux.HandleFunc("/api/workspace/kiro-docs/new", s.handleKiroDocNew)

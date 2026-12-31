@@ -18,9 +18,29 @@ import (
 )
 
 // openFile is a marotte.db that is open.
-type openFile struct{ *sqlitestore.DB }
+type openFile struct{ db *sqlitestore.DB }
+
+func (f openFile) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Read(ctx, fn)
+}
+
+func (f openFile) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Save(ctx, fn)
+}
 
 func (openFile) Err() error { return nil }
+
+func (f openFile) DB() (*sqlitestore.DB, error) { return f.db, nil }
+
+func (f openFile) run(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if err := f.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, sql, args...)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 var errShut = errors.New("the file is not open")
 
@@ -34,6 +54,8 @@ func (shutFile) Save(context.Context, func(context.Context, *sqlitestore.Tx) err
 	return errShut
 }
 func (shutFile) Err() error { return errShut }
+
+func (shutFile) DB() (*sqlitestore.DB, error) { return nil, errShut }
 
 func newFile(t *testing.T) openFile {
 	t.Helper()
@@ -61,12 +83,7 @@ func mustPatch(t *testing.T, s *Store, text string) []string {
 // plant puts a section into the table as a stricter version finds one.
 func plant(t *testing.T, f openFile, section, body string) {
 	t.Helper()
-	if err := f.Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `insert or replace into settings_sections values(?, ?, 'tag', '', '', 'x', 1, null)`, section, body)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	f.run(t, `insert or replace into settings_sections values(?, ?, 'tag', '', '', 'x', 1, null)`, section, body)
 }
 
 // valuesJSON is every value a start gives, to compare two of them.
@@ -168,7 +185,7 @@ func TestRules_HoldForAPatchAndForWhatIsStored(t *testing.T) {
 	limit := containerLimit
 	containerLimit = func() (int64, string) { return 0, "" }
 	defer func() { containerLimit = limit }()
-	f, rows := newFile(t), []string{"general", "agent", "engine", "knowledge", "chats", "notifications", "security"}
+	f, rows := newFile(t), all.Names()
 	for key, tc := range ruleCases {
 		t.Run(key, func(t *testing.T) {
 			s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
@@ -283,7 +300,7 @@ func TestPatch_IsAllOrNothing(t *testing.T) {
 	before := valuesJSON(t, s)
 	two := patchOf(t, `{"debug_logs": true, "nightly_backup": false, "theme": "dark"}`)
 
-	undo := storetest.RefuseSaves(t, f.DB, errors.New("the disk is full"))
+	undo := storetest.RefuseSaves(t, f.db, errors.New("the disk is full"))
 	if _, err := s.Patch(t.Context(), ByPage, two); err == nil {
 		t.Error("Patch = nil on a full disk")
 	}
@@ -384,7 +401,7 @@ func TestStore_ThatCouldNotBeReadHasTheDefaultsAndSavesNothing(t *testing.T) {
 			if s.Now().DebugLogs {
 				t.Error("a patch that failed is in force")
 			}
-			if isClosed(s.WhenConfirmed()) {
+			if isClosed(s.WhenStarted()) {
 				t.Error("what waits for the confirmation begins")
 			}
 		})

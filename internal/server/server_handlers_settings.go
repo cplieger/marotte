@@ -239,20 +239,15 @@ func fillKiroDefaults(e *marotte.EffectiveSettings, defaults kiroDefaultsReader)
 	}
 }
 
-// handleSettingsConfirm takes a person's yes to the settings as they are and answers them.
-func (s *Server) handleSettingsConfirm(w http.ResponseWriter, r *http.Request) {
-	if refuseProgram(w, r, "the settings can be confirmed only on marotte's page; a program cannot confirm them") {
-		return
-	}
-	if err := s.settings.Confirm(r.Context()); err != nil {
-		httpreply.ServerError(w, settingsNotSaved, err)
-		return
-	}
-	httpserver.WriteJSON(w, s.effectiveSettings())
-	s.agent.SettingsWritten(durable.Context(r.Context()), nil)
+// tellsTheEngine lets what follows a save come after a call of next that has saved.
+func (s *Server) tellsTheEngine(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		if changed, saved := s.settings.TakeLanded(); saved {
+			s.agent.SettingsWritten(durable.Context(r.Context()), changed)
+		}
+	})
 }
-
-const settingsNotSaved = "the settings could not be saved, see marotte's log"
 
 // handleSettingsWrite saves the patch and answers the effective settings.
 func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +281,7 @@ func (s *Server) handleSettingsWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		httpreply.ServerError(w, settingsNotSaved, err)
+		httpreply.ServerError(w, "the settings could not be saved, see marotte's log", err)
 		return
 	}
 	httpserver.WriteJSON(w, s.effectiveSettings())

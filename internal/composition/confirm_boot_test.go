@@ -64,6 +64,8 @@ type runningApp struct {
 	*App
 	logs *seamLogs
 	url  string
+	// tag is what the last answer had, which the next call goes by.
+	tag  string
 	stop func()
 }
 
@@ -107,7 +109,12 @@ func (r *runningApp) ask(t *testing.T, method, path, body string, page bool) (st
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if tag := r.tag; tag != "" {
+		req.Header.Set("If-Match", `"`+tag+`"`)
+	}
 	if page {
 		req.Header.Set("Origin", r.url)
 	}
@@ -116,13 +123,44 @@ func (r *runningApp) ask(t *testing.T, method, path, body string, page bool) (st
 		t.Fatal(err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	var got struct{ Confirmed bool }
+	var got struct {
+		Tag       string
+		Confirmed bool
+	}
 	if res.StatusCode == http.StatusOK {
 		if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
 	}
+	r.tag = got.Tag
 	return res.StatusCode, got.Confirmed
+}
+
+// confirm is a person's yes to the settings as they are.
+func (r *runningApp) confirm(t *testing.T) {
+	t.Helper()
+	r.ask(t, http.MethodGet, "/api/settings/sections", "", true)
+	if status, _ := r.ask(t, http.MethodPost, "/api/settings/confirm", "", true); status != http.StatusNoContent {
+		t.Fatalf("a person's confirmation = %d", status)
+	}
+}
+
+// aDayAfterItWasShortened makes the last save of fewer days one of yesterday.
+func aDayAfterItWasShortened(t *testing.T, cfg *Config) {
+	t.Helper()
+	db, err := store.Open(t.Context(), cfg.ConfigDir, "test", setupParts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Setup().Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `update settingsapi_shorter set saved_at = saved_at - 86400000`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // passes has the purge look twice, so that one look began after whatever was done before.
@@ -156,6 +194,7 @@ func TestBuild_DeletesNothingUntilSomebodyConfirmed(t *testing.T) {
 		t.Errorf("a chat made before the confirmation has supervised_mode %v, want it on", got)
 	}
 	testsupport.ChatSQL(t, cfg.ConfigDir, `delete from chats where head ->> 'name' = 'early'`)
+	app.ask(t, http.MethodGet, "/api/settings/sections", "", false)
 	if status, _ := app.ask(t, http.MethodPost, "/api/settings/confirm", "", false); status != http.StatusForbidden {
 		t.Errorf("a program's confirmation = %d, want 403", status)
 	}
@@ -167,11 +206,8 @@ func TestBuild_DeletesNothingUntilSomebodyConfirmed(t *testing.T) {
 		t.Fatalf("chats after a program's try and a change = %v, want both", got)
 	}
 
-	for range 2 {
-		if status, confirmed := app.ask(t, http.MethodPost, "/api/settings/confirm", "", true); status != http.StatusOK || !confirmed {
-			t.Fatalf("a person's confirmation = %d, confirmed %v", status, confirmed)
-		}
-	}
+	app.confirm(t)
+	app.confirm(t)
 	app.passes(t)
 	testsupport.Eventually(t, "the chat of 40 days to go", func() bool { return slices.Equal(chatIDs(t, cfg), []string{string(old20)}) })
 }
@@ -210,7 +246,7 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	cfg := oldInstallation(t)
 	app := runApp(t, cfg)
 	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": -1}`, true)
-	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.confirm(t)
 	app.stop()
 	storeCommand(t, cfg.ConfigDir, "backup")
 	list := storeCommand(t, cfg.ConfigDir, "backups")
@@ -220,6 +256,13 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	if status, confirmed := app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 7}`, true); status != http.StatusOK || !confirmed {
 		t.Fatalf("PATCH = %d, confirmed %v; a start after the confirmation asks for none", status, confirmed)
 	}
+	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Fatalf("chats right after Days kept went from for ever to 7 = %v, want both for a day", got)
+	}
+	app.stop()
+	aDayAfterItWasShortened(t, cfg)
+	app = runApp(t, cfg)
 	app.passes(t)
 	testsupport.Eventually(t, "the chats to go by age", func() bool { return len(chatIDs(t, cfg)) == 0 })
 	app.stop()
@@ -235,7 +278,7 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
 		t.Errorf("GET = %d, confirmed %v; want false until somebody said yes", status, confirmed)
 	}
-	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.confirm(t)
 	app.passes(t)
 	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
 }
@@ -244,7 +287,7 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 func TestBuild_AsksAgainWhenItCannotTellWhereTheChatsCameFrom(t *testing.T) {
 	cfg := oldInstallation(t)
 	app := runApp(t, cfg)
-	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.confirm(t)
 	app.stop()
 	testsupport.ChatSQL(t, cfg.ConfigDir, `drop table asked`)
 	made := func() string {

@@ -173,9 +173,15 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	defer cancelUnless(&built, closeStore)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)
+	// Without the key marotte starts all the same, and who needs it says why.
+	seal, _ := db.Keys().Sealer(ctx)
+	settingsCalls, err := set.Handler(seal)
+	if err != nil {
+		return nil, fmt.Errorf("the calls of the settings: %w", err)
+	}
 	logctl.SetDebug(set.Now().DebugLogs)
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
-		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
+		granted, _, _ := agentDirs.Assess(set.Directories())
 		return granted
 	})
 	regenerateSteering(ctx, steer.Generate)
@@ -262,7 +268,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
 	h.SetGitLook(forgesManager.Look)
-	stopRuleEngine := startRuleEngine(appCtx, chatStore, h, set.WhenConfirmed())
+	stopRuleEngine := startRuleEngine(appCtx, chatStore, h, set.WhenStarted())
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.
 	h.SyncPowers(ctx)
@@ -309,7 +315,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), zoneOf(set), db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +336,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots,
 		filebrowse.WithOwner(tools.manifest, tools),
 		filebrowse.WithLiveRoots(func(context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.Assess(set.Now().AdditionalDirectories))
+			return additionalDirRoots(agentDirs.Assess(set.Directories()))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
@@ -409,6 +415,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
 		server.WithSettings(set),
+		server.WithSettingsCalls(settingsCalls),
 		server.WithSensitive(sensitive),
 		server.WithKASNode(func() string {
 			return cfg.KASLookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node

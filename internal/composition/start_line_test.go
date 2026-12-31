@@ -58,7 +58,7 @@ func TestBuild_TakesTheDebugLevelFromTheSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := stampConfig(t)
 			if tc.general != "" {
-				storeSection(t, cfg.ConfigDir, "general", tc.general)
+				storeSection(t, cfg.ConfigDir, "app", tc.general)
 			}
 			logctl.SetDebug(!tc.want)
 			t.Cleanup(func() { logctl.SetDebug(false) })

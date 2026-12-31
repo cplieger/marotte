@@ -93,6 +93,15 @@ type AgentDirs struct {
 	Config    string
 }
 
+// checkFolders judges what the disk has no say in.
+func checkFolders(key string, raw json.RawMessage) error {
+	entries, ok := decode[[]string](raw)
+	if !ok {
+		return fmt.Errorf("%s must be a list of directory paths", key)
+	}
+	return repeats(key, entries)
+}
+
 // refusal is why entry is not granted, "" when it is: an absolute, clean path to an existing directory reached
 // through no symbolic link, that neither equals, sits inside nor contains the workspace or the config
 // directory. Requiring the canonical path is what keeps a symlink from redirecting a granted
@@ -195,9 +204,6 @@ func (d AgentDirs) Assess(entries []string) (granted []string, places []int, ref
 // another change.
 func (d AgentDirs) checkChange(stored []string, raw json.RawMessage) error {
 	entries, _ := decode[[]string](raw)
-	if err := repeats(KeyAdditionalDirectories, entries); err != nil {
-		return err
-	}
 	_, _, before := d.Assess(stored)
 	_, _, refused := d.Assess(entries)
 	for i, entry := range entries {

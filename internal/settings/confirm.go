@@ -2,39 +2,11 @@ package settings
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/storewire/settingsapi"
 )
-
-// While data is there that is older than the settings, and nobody has confirmed them yet, marotte deletes nothing by age
-// or number, trusts nothing, shares nothing and starts no agent: the standard values can be more open than what somebody
-// chose before an update or a restore. A backup never holds the row, so a restored file asks again.
-var confirmedPart = sqlitestore.Part{
-	Name: "settings confirmed",
-	Steps: []sqlitestore.Step{{SQL: `
-create table settings_confirmed (
-  one integer primary key check (one = 1),
-  at  integer not null
-) strict;
-`}},
-	NoBackup: []string{"settings_confirmed"},
-}
-
-// Begin is the first call at each start, before any job. Without data from before, the settings count as confirmed.
-func Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
-	if hasData {
-		return nil
-	}
-	return confirm(ctx, tx)
-}
-
-// AskAgain takes the confirmation back: data has come that nobody saw the settings beside.
-func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
-	_, err := tx.ExecContext(ctx, `delete from settings_confirmed`)
-	return err
-}
 
 // Past is what was there before this start.
 type Past struct {
@@ -44,48 +16,65 @@ type Past struct {
 	Unasked bool
 }
 
-func (p Past) begin(ctx context.Context, tx *sqlitestore.Tx) error {
-	if p.Unasked {
-		if err := AskAgain(ctx, tx); err != nil {
-			return err
+// begin comes before any job: while nobody has confirmed the settings beside data that is older, marotte deletes nothing
+// by age or number, trusts nothing, shares nothing and starts no agent (settingsapi.Set.Begin).
+func (s *Store) begin(past Past) func(context.Context, *sqlitestore.Tx) error {
+	return func(ctx context.Context, tx *sqlitestore.Tx) error {
+		if past.Unasked {
+			if err := settingsapi.AskAgain(ctx, tx); err != nil {
+				return err
+			}
 		}
+		return s.set.Begin(ctx, tx, past.HasData)
 	}
-	return Begin(ctx, tx, p.HasData)
 }
 
-// Confirmed reports whether the settings are confirmed. An error counts as no.
-func Confirmed(ctx context.Context, q sqlitestore.Queryer) (bool, error) {
-	_, found, err := sqlitestore.One(ctx, q, func(rs *sql.Rows) (one int, err error) {
-		err = rs.Scan(&one)
-		return one, err
-	}, `select one from settings_confirmed`)
-	return found, err
-}
+// May reports whether marotte may do by its settings what nobody can take back.
+func (s *Store) May(effect settingsapi.Effect) bool { return s.Known() && !s.now.Load().waits[effect] }
 
-func confirm(ctx context.Context, tx *sqlitestore.Tx) error {
-	_, err := tx.ExecContext(ctx, `insert into settings_confirmed(one, at) values(1, ?) on conflict(one) do nothing`, time.Now().UnixMilli())
-	return err
-}
+// Confirmed reports whether the settings are known and nothing waits for a person's yes to them.
+func (s *Store) Confirmed() bool { return s.Known() && len(s.now.Load().waits) == 0 }
 
-// Confirm is a person's yes to the settings as they are. Saying it twice is no error.
-func (s *Store) Confirm(ctx context.Context) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx, next *state) error {
-		next.confirmed = true
-		if tx == nil { // InMemory
-			return nil
-		}
-		return confirm(ctx, tx)
-	})
-}
+// WhenStarted is closed once the agent and the Bots may start, so never while the settings cannot be read.
+func (s *Store) WhenStarted() <-chan struct{} { return s.started }
 
-// Confirmed reports whether the settings are known and confirmed.
-func (s *Store) Confirmed() bool { return s.Known() && s.now.Load().confirmed }
+func (st *state) startable() bool {
+	return !st.waits[settingsapi.Starts] && !st.waits[settingsapi.Trusts]
+}
 
 // StartsSupervised is whether a new chat begins supervised. It keeps what it begins with, so it does before the
 // confirmation.
-func (s *Store) StartsSupervised() bool { return !s.Confirmed() || s.Now().SupervisedDefault }
+func (s *Store) StartsSupervised() bool {
+	return !s.May(settingsapi.Trusts) || s.Now().SupervisedDefault
+}
 
-// WhenConfirmed is closed once the settings are confirmed, so never while they cannot be read.
-func (s *Store) WhenConfirmed() <-chan struct{} { return s.whenConfirmed }
+// Directories are the additional directories a person trusts agents with, for AgentDirs.Assess.
+func (s *Store) Directories() []string {
+	if !s.May(settingsapi.Trusts) {
+		return nil
+	}
+	return s.Now().AdditionalDirectories
+}
+
+// loadWaits reads what waits for a person, and when Days kept was last made fewer.
+func (st *state) loadWaits(ctx context.Context, tx *sqlitestore.Tx) error {
+	for _, name := range settingsapi.Effect("").Values() {
+		effect := settingsapi.Effect(name)
+		ok, err := settingsapi.Confirmed(ctx, tx, effect)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			st.waits[effect] = true
+		}
+	}
+	return st.loadShortened(ctx, tx)
+}
+
+func (st *state) loadShortened(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	st.shortened, err = settingsapi.SparedBefore(ctx, tx, sectionChats)
+	return err
+}
+
+// spares reports whether nothing goes by Days kept for now: whoever types 3 in place of 30 has a day to set it right.
+func (st *state) spares() bool { return time.Since(st.shortened) < settingsapi.SpareTime }

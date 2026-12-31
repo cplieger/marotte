@@ -62,9 +62,19 @@ func readSettings(t *testing.T, s *Server) (e marotte.EffectiveSettings, keys ma
 	return e, keys
 }
 
-type openFile struct{ *sqlitestore.DB }
+type openFile struct{ db *sqlitestore.DB }
+
+func (f openFile) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Read(ctx, fn)
+}
+
+func (f openFile) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Save(ctx, fn)
+}
 
 func (openFile) Err() error { return nil }
+
+func (f openFile) DB() (*sqlitestore.DB, error) { return f.db, nil }
 
 // testdata/settings_defaults.json is the answer of the last version that had a config.json, for one without it, but for the version and the memory
 // of this machine. It is what pages and scripts read, so it changes only by a decision, never by a regeneration.
@@ -180,34 +190,42 @@ func TestSettingsWrite_AProgramMaySetTheRest(t *testing.T) {
 	}
 }
 
-func TestSettingsConfirm(t *testing.T) {
+func TestSettingsCalls_TellTheEngine(t *testing.T) {
 	eng := &fakeEngine{}
 	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{HasData: true})
+	calls, err := set.Handler(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := &Server{agent: eng, settings: set}
-	ask := func(r *http.Request) (int, marotte.EffectiveSettings) {
-		rec := httptest.NewRecorder()
-		s.handleSettingsConfirm(rec, r)
-		var got marotte.EffectiveSettings
-		_ = json.Unmarshal(rec.Body.Bytes(), &got)
-		return rec.Code, got
-	}
-	confirm := func() *http.Request {
-		return httptest.NewRequest(http.MethodPost, "/api/settings/confirm", http.NoBody)
-	}
-	if code, _ := ask(confirm()); code != http.StatusForbidden || set.Confirmed() {
-		t.Errorf("a program's yes = %d, confirmed %v; want 403 and nothing done", code, set.Confirmed())
-	}
-	for range 2 {
-		if code, got := ask(fromPage(confirm())); code != http.StatusOK || !got.Confirmed {
-			t.Errorf("a person's yes = %d, confirmed %v; want 200 and true", code, got.Confirmed)
+	h := s.tellsTheEngine(calls)
+	send := func(page bool, method, path, tag, body string) (int, string) {
+		r := httptest.NewRequest(method, "/api/settings/"+path, strings.NewReader(body))
+		if page {
+			r = fromPage(r)
 		}
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		if tag != "" {
+			r.Header.Set("If-Match", `"`+tag+`"`)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var got struct{ Tag string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		return rec.Code, got.Tag
 	}
-	if eng.reconciles != 2 {
-		t.Errorf("the engine was told %d times, want after each", eng.reconciles)
+	_, tag := send(true, http.MethodGet, "sections", "", "")
+	if code, _ := send(false, http.MethodPost, "confirm", tag, ""); code != http.StatusForbidden || eng.reconciles != 0 {
+		t.Errorf("a program's yes = %d, the engine told %d times; want 403 and nothing", code, eng.reconciles)
 	}
-	s.settings = testsupport.UnreadSettings(t)
-	if code, _ := ask(fromPage(confirm())); code != http.StatusInternalServerError {
-		t.Errorf("a yes that cannot be saved = %d, want 500", code)
+	if code, _ := send(true, http.MethodPost, "confirm", tag, ""); code != http.StatusNoContent || !set.Confirmed() || eng.reconciles != 1 || len(eng.written[0]) != 0 {
+		t.Errorf("a person's yes = %d, confirmed %v, the engine told %d times of %v", code, set.Confirmed(), eng.reconciles, eng.written)
+	}
+	_, tag = send(true, http.MethodGet, "engine", "", "")
+	if code, _ := send(false, http.MethodPut, "engine", tag, `{"value": {"engine_heap_mib": 0, "high_throughput_optimizations": false}}`); code != http.StatusOK || eng.reconciles != 2 || len(eng.written) != 2 || !slices.Equal(eng.written[1], []string{"high_throughput_optimizations"}) {
+		t.Errorf("a save = %d, the engine told %d times of %v", code, eng.reconciles, eng.written)
 	}
 }
 

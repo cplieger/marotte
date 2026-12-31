@@ -150,7 +150,7 @@ var rules = map[string]rule{
 var patchRules = map[string]rule{
 	KeyEngineHeapMiB:         checkHeapHere,
 	KeyAgentIgnoreFiles:      checkIgnoreFiles,
-	KeyAdditionalDirectories: takes("must be a list of directory paths", func([]string) bool { return true }),
+	KeyAdditionalDirectories: checkFolders,
 }
 
 // refuse is what is wrong with raw as a new value of key.

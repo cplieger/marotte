@@ -1,4 +1,4 @@
-// Package settings holds what people set in marotte: seven sections of sqlitestore/settings and the table remembered,
+// Package settings holds what people set in marotte: eight sections of sqlitestore/settings and the table remembered,
 // all in marotte.db. A reader asks Store.Now once for each piece of work and gets one set of values, which nobody
 // changes after.
 package settings
@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/core/errcode"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -26,6 +27,8 @@ type Values struct {
 	marotte.GeneralSettings
 	marotte.EngineSettings
 	marotte.NotificationSettings
+	// General is what every app has. It is no part of the flat settings.
+	General settingsapi.GeneralSettings `json:"-"`
 }
 
 // Security is what no program may change.
@@ -48,16 +51,20 @@ type section interface {
 	defaults() map[string]json.RawMessage
 	// fits reports whether raw is of key's type.
 	fits(key string, raw json.RawMessage) bool
+	// row is the section's calls for st.
+	row(st *Store) settingsapi.Row
 }
 
 // group is the section with the values T, which lie at in.
 type group[T any] struct {
 	*settings.Section[T]
 	in func(*Values) *T
+	// calls are how settingsapi serves it, without what depends on a Store.
+	calls settingsapi.Section[T, settingsapi.NoSecrets]
 }
 
-func newGroup[T any](name string, in func(*Values) *T, def T) section {
-	return group[T]{in: in, Section: &settings.Section[T]{
+func newGroup[T any](name, title string, in func(*Values) *T, def T, effects ...settingsapi.SectionEffect) group[T] {
+	g := group[T]{in: in, Section: &settings.Section[T]{
 		Name:    name,
 		Default: func() T { return def },
 		Check: func(f settings.Findings, v T) {
@@ -68,17 +75,60 @@ func newGroup[T any](name string, in func(*Values) *T, def T) section {
 			}
 		},
 	}}
+	g.calls = settingsapi.Section[T, settingsapi.NoSecrets]{Section: g.Section, Title: title, Effects: effects, Rule: patchRule[T]}
+	return g
+}
+
+// patchRule holds a save and a file to patchRules. It looks at no disk: a folder that does not answer would hold every
+// save to marotte.db, and AgentDirs.Assess judges each folder again at each use.
+func patchRule[T any](_ context.Context, _ sqlitestore.Queryer, f *settingsapi.Findings, _ *T, now T) error {
+	for key, raw := range fieldsOf(now) {
+		if r := patchRules[key]; r != nil && r(key, raw) != nil {
+			f.Refuse(key, errcode.FieldMalformed, key)
+		}
+	}
+	return nil
+}
+
+func (g group[T]) row(*Store) settingsapi.Row { return new(g.calls) }
+
+// chatGroup is the section by which marotte deletes.
+type chatGroup struct{ group[marotte.ChatSettings] }
+
+func (g chatGroup) row(st *Store) settingsapi.Row {
+	calls := g.calls
+	calls.Losses = st.lost
+	return &calls
+}
+
+func (g chatGroup) change(ctx context.Context, tx *sqlitestore.Tx, who string, patch map[string]json.RawMessage, to *state) ([]string, error) {
+	if tx == nil { // InMemory
+		return g.group.change(ctx, nil, who, patch, to)
+	}
+	was, err := g.Get(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	changed, err := g.group.change(ctx, tx, who, patch, to)
+	if err != nil {
+		return nil, err
+	}
+	if err := g.calls.Shorter(ctx, tx, &was, to.ChatSettings); err != nil {
+		return nil, err
+	}
+	return changed, to.loadShortened(ctx, tx)
 }
 
 // sections serve every store of the process: without a secret, sqlitestore/settings keeps nothing of a store in them.
 var sections = []section{
-	newGroup("general", func(v *Values) *marotte.GeneralSettings { return &v.GeneralSettings }, marotte.GeneralSettings{
+	generalGroup(),
+	newGroup("app", "marotte", func(v *Values) *marotte.GeneralSettings { return &v.GeneralSettings }, marotte.GeneralSettings{
 		InterruptMode:     marotte.InterruptSteer,
 		GuardPayloadLinks: true,
 		ContentCollection: true,
-	}),
+	}, settingsapi.SectionEffect{Effect: settingsapi.Shares, Fields: []string{KeyContentCollection}}),
 	// As in kiro-cli's own client, but for WorkflowsEnabled, which is off there.
-	newGroup("agent", func(v *Values) *marotte.AgentSettings { return &v.AgentSettings }, marotte.AgentSettings{
+	newGroup("agent", "Agent", func(v *Values) *marotte.AgentSettings { return &v.AgentSettings }, marotte.AgentSettings{
 		SpecPlanning:             SpecPlanningOff,
 		OutputStyle:              OutputStyleDefault,
 		WorkflowLaunch:           marotte.WorkflowLaunchWhenAsked,
@@ -91,42 +141,68 @@ var sections = []section{
 		WorkflowsEnabled:         true,
 		ModelFallback:            true,
 		RateLimitRetry:           true,
-	}),
-	newGroup("engine", func(v *Values) *marotte.EngineSettings { return &v.EngineSettings }, marotte.EngineSettings{
+	}, settingsapi.SectionEffect{Effect: settingsapi.Starts, Fields: []string{KeyWorkflowsEnabled, KeyChatLocalSessions, KeyRateLimitRetry}}),
+	newGroup("engine", "Agent engine", func(v *Values) *marotte.EngineSettings { return &v.EngineSettings }, marotte.EngineSettings{
 		HighThroughput: true, // 3 to 4 times the prompt load on one engine
 	}),
-	newGroup("knowledge", func(v *Values) *marotte.KnowledgeSettings { return &v.KnowledgeSettings }, marotte.KnowledgeSettings{
+	newGroup("knowledge", "Knowledge base", func(v *Values) *marotte.KnowledgeSettings { return &v.KnowledgeSettings }, marotte.KnowledgeSettings{
 		KnowledgeIncludePatterns: []string{},
 		KnowledgeExcludePatterns: []string{},
 		KnowledgeMaxFiles:        DefaultKnowledgeMaxFiles,
 		KnowledgeChunking:        DefaultKnowledgeChunking,
 		KnowledgeEnabled:         true, // unlike in kiro-cli: only folders the user has indexed are searched
 	}),
-	newGroup("chats", func(v *Values) *marotte.ChatSettings { return &v.ChatSettings }, marotte.ChatSettings{
+	chatsGroup(),
+	// A pull request's verdict is on the forge already, and a Bot's rules may start a turn every few minutes, whose
+	// failures come under NotifyAgentFinished.
+	newGroup("notifications", "Notifications", func(v *Values) *marotte.NotificationSettings { return &v.NotificationSettings }, marotte.NotificationSettings{
+		NotifyAgentFinished: true,
+		NotifyRunOutcome:    true,
+		NotifySignIn:        true,
+	}),
+	securityGroup(),
+}
+
+func chatsGroup() section {
+	g := chatGroup{newGroup(sectionChats, "Chats", func(v *Values) *marotte.ChatSettings { return &v.ChatSettings }, marotte.ChatSettings{
 		AutoCompactionEnabled: true,
 		AutoCompactPct:        autoCompactPctMax,
 		ChatRetentionDays:     7,
 		HistoryWindowHours:    24,
 		PruneStepLogs:         true,
 		NightlyBackup:         true,
-	}),
-	// A pull request's verdict is on the forge already, and a Bot's rules may start a turn every few minutes, whose
-	// failures come under NotifyAgentFinished.
-	newGroup("notifications", func(v *Values) *marotte.NotificationSettings { return &v.NotificationSettings }, marotte.NotificationSettings{
-		NotifyAgentFinished: true,
-		NotifyRunOutcome:    true,
-		NotifySignIn:        true,
-	}),
-	newGroup("security", func(v *Values) *Security { return &v.Security }, Security{
+	}, settingsapi.SectionEffect{Effect: settingsapi.Deletes, Fields: []string{KeyChatRetentionDays, KeyPruneStepLogs, KeyNightlyBackup}})}
+	g.calls.Removes, g.calls.RemoveRight = shortens, rightSettings
+	return g
+}
+
+func securityGroup() section {
+	g := newGroup("security", "Security", func(v *Values) *Security { return &v.Security }, Security{
 		WorkspaceTrust:        workspaceTrustTrusted,
 		AdditionalDirectories: []string{},
-	}),
+	}, settingsapi.SectionEffect{Effect: settingsapi.Trusts, Fields: []string{
+		KeyWorkspaceTrust, KeyAdditionalDirectories, KeySecurityProfile, KeyBotAutoApprove, KeySupervisedDefault,
+	}})
+	g.calls.SaveRight = rightPerson
+	return g
+}
+
+// generalGroup is the section every app has, with the time zone. A PATCH does not take it.
+func generalGroup() section {
+	def := settingsapi.General()
+	return group[settingsapi.GeneralSettings]{
+		Section: def, in: func(v *Values) *settingsapi.GeneralSettings { return &v.General },
+		calls: settingsapi.Section[settingsapi.GeneralSettings, settingsapi.NoSecrets]{Section: def, Title: "General"},
+	}
 }
 
 // home is the section of each setting, by its place in sections.
 var home = func() map[string]int {
 	at := map[string]int{}
 	for i, s := range sections {
+		if _, isGeneral := s.(group[settingsapi.GeneralSettings]); isGeneral {
+			continue
+		}
 		for key := range s.defaults() {
 			at[key] = i
 		}

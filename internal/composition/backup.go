@@ -10,11 +10,14 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	_ "time/tzdata" // for the time zone in the settings, whatever the image has
 
 	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/forges"
@@ -105,7 +108,7 @@ func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 	return db.PutMemories(ctx, all, unread)
 }
 
-// backupHour is when the nightly backup is due, by the clock of the container.
+// backupHour is when the nightly backup is due, by the time zone in the settings.
 const backupHour = 2
 
 // chatBackups are the backups of the chats while marotte runs.
@@ -113,10 +116,12 @@ type chatBackups struct {
 	*backup.Backups
 	// on reads the switch in Settings.
 	on func(context.Context) bool
+	// zone is the time zone of the hour, nil for the clock of the container.
+	zone func() *time.Location
 }
 
-func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool, keyID func() string) (*chatBackups, error) {
-	c := &chatBackups{on: on}
+func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool, zone func() *time.Location, keyID func() string) (*chatBackups, error) {
+	c := &chatBackups{on: on, zone: zone}
 	var err error
 	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, keyID)
 	return c, err
@@ -125,12 +130,23 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 // nightlyBackup is the switch in Settings. A new backup takes the place of an old one, so none is made before a person
 // confirmed the settings.
 func nightlyBackup(set *settings.Store) func(context.Context) bool {
-	return func(context.Context) bool { return set.Confirmed() && set.Now().NightlyBackup }
+	return func(context.Context) bool { return set.May(settingsapi.Deletes) && set.Now().NightlyBackup }
+}
+
+// zoneOf is the time zone in the settings.
+func zoneOf(set *settings.Store) func() *time.Location {
+	return func() *time.Location {
+		loc, err := set.Now().General.TimeZone.Location()
+		if err != nil { // the check of the settings lets none pass
+			return nil
+		}
+		return loc
+	}
 }
 
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), nil })
+	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), c.zone() })
 }
 
 // hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
@@ -143,7 +159,7 @@ func (c *chatBackups) hour(ctx context.Context) int {
 
 // failing reports that the last night has no good backup.
 func (c *chatBackups) failing() bool {
-	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(code string) bool { return code != backup.CondOldStay })
+	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(c health.Condition) bool { return c.Code != backup.CondOldStay })
 }
 
 // stands is how the backups stand. Nothing is wrong once the switch is off, also before run has taken it over.
@@ -160,7 +176,7 @@ func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
 	state := c.stands(ctx)
 	out := marotte.ChatBackups{Running: state.Running != nil}
 	if len(state.Conditions) > 0 {
-		out.Problem = state.Conditions[0]
+		out.Problem = state.Conditions[0].Code
 	}
 	folder, err := c.List(ctx)
 	if err != nil {

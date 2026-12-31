@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/cplieger/go/sqlitestore/storetest"
@@ -26,9 +27,9 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	check := func(when string, s *Store, want bool) {
 		t.Helper()
 		if _, days := s.DaysKept(); days != want || s.PrunesStepLogs() != want || s.Confirmed() != want ||
-			s.Effective().Confirmed != want || s.StartsSupervised() == want || isClosed(s.WhenConfirmed()) != want {
+			s.Effective().Confirmed != want || s.StartsSupervised() == want || isClosed(s.WhenStarted()) != want {
 			t.Errorf("%s: days %v, prunes %v, confirmed %v, shown %v, supervised %v, told %v; want %v for all but supervised",
-				when, days, s.PrunesStepLogs(), s.Confirmed(), s.Effective().Confirmed, s.StartsSupervised(), isClosed(s.WhenConfirmed()), want)
+				when, days, s.PrunesStepLogs(), s.Confirmed(), s.Effective().Confirmed, s.StartsSupervised(), isClosed(s.WhenStarted()), want)
 		}
 	}
 	check("with data from before", s, false)
@@ -39,27 +40,33 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	check("after a change", s, false)
 	check("at the next start", Open(t.Context(), f, AgentDirs{}, Past{HasData: true}), false)
 
-	undo := storetest.RefuseSaves(t, f.DB, errors.New("the disk is full"))
-	if err := s.Confirm(t.Context()); err == nil {
-		t.Error("Confirm = nil on a full disk")
+	undo := storetest.RefuseSaves(t, f.db, errors.New("the disk is full"))
+	if status, _, _ := call(t, s, true, http.MethodPost, "confirm", tagOf(t, s, "sections"), ""); status < 500 {
+		t.Errorf("a yes on a full disk = %d", status)
 	}
 	undo()
 	check("after a confirmation that was not saved", s, false)
 
-	events = 0
-	for range 2 {
-		if err := s.Confirm(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	seen := tagOf(t, s, "sections")
+	mustPatch(t, s, `{"chat_retention_days": 7}`)
+	if status, a, _ := call(t, s, true, http.MethodPost, "confirm", seen, ""); status != http.StatusPreconditionFailed || a.Code != "stale_version" {
+		t.Errorf("a yes to other values than those of now = %d %s, want stale_version", status, a.Code)
 	}
-	check("confirmed twice", s, true)
+	check("after a yes to what is no longer there", s, false)
+
+	events = 0
+	confirm(t, s)
+	confirm(t, s)
 	if events != 2 {
 		t.Errorf("%d events, want one for each", events)
 	}
+	f.run(t, "delete from settingsapi_shorter")
+	s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+	check("confirmed twice", s, true)
 	check("at the start after it", Open(t.Context(), f, AgentDirs{}, Past{HasData: true}), true)
 
 	unasked := Past{HasData: true, Unasked: true}
-	undo = storetest.RefuseSaves(t, f.DB, errors.New("the disk is full"))
+	undo = storetest.RefuseSaves(t, f.db, errors.New("the disk is full"))
 	if s := Open(t.Context(), f, AgentDirs{}, unasked); s.Known() || s.Confirmed() {
 		t.Errorf("chats nobody saw, on a full disk: known %v, confirmed %v; want neither", s.Known(), s.Confirmed())
 	}

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -768,9 +769,7 @@ func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
 	if n := fakeSourceOf(t, h).generations(); n != 0 || h.contentCollection(t.Context()).Enabled {
 		t.Fatalf("before the confirmation: %d engines, content collection %v; want none and off", n, h.contentCollection(t.Context()).Enabled)
 	}
-	if err := set.Confirm(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	testsupport.Confirm(t, set)
 	waitReady(t, h.engine, 1)
 	h.engine.mu.Lock()
 	untrusted := h.engine.untrusted
@@ -781,9 +780,19 @@ func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
 }
 
 // openFile is a marotte.db that is open.
-type openFile struct{ *sqlitestore.DB }
+type openFile struct{ db *sqlitestore.DB }
+
+func (f openFile) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Read(ctx, fn)
+}
+
+func (f openFile) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	return f.db.Save(ctx, fn)
+}
 
 func (openFile) Err() error { return nil }
+
+func (f openFile) DB() (*sqlitestore.DB, error) { return f.db, nil }
 
 // storedSecurity is a store that finds values in marotte.db which a PATCH would refuse now.
 func storedSecurity(t *testing.T, values map[string]any) *settings.Store {

@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/settings"
 )
@@ -49,3 +53,43 @@ func (shutFile) Save(context.Context, func(context.Context, *sqlitestore.Tx) err
 	return errShut
 }
 func (shutFile) Err() error { return errShut }
+
+func (shutFile) DB() (*sqlitestore.DB, error) { return nil, errShut }
+
+// CallSettings sends one call below /api/settings/ to s, from marotte's page or from a program, with tag in If-Match
+// where it is not empty, and answers the status and the body.
+func CallSettings(t testing.TB, s *settings.Store, page bool, method, path, tag, body string) (status int, answer map[string]any) {
+	t.Helper()
+	h, err := s.Handler(sealed.New([32]byte{1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), method, "/api/settings/"+path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	if page {
+		r.Header.Set("Origin", "http://marotte.test")
+	}
+	if tag != "" {
+		r.Header.Set("If-Match", `"`+tag+`"`)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("%s %s = %d %s: %v", method, path, rec.Code, rec.Body, err)
+		}
+	}
+	return rec.Code, answer
+}
+
+// Confirm is a person's yes to the settings of s as they are.
+func Confirm(t testing.TB, s *settings.Store) {
+	t.Helper()
+	_, list := CallSettings(t, s, true, http.MethodGet, "sections", "", "")
+	tag, _ := list["tag"].(string)
+	if status, answer := CallSettings(t, s, true, http.MethodPost, "confirm", tag, ""); status != http.StatusNoContent {
+		t.Fatalf("settings.confirm = %d %v", status, answer)
+	}
+}
