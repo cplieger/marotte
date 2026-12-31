@@ -1,6 +1,9 @@
 package rule
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // kindDef is one trigger kind's validation, the event fields it carries and what the catalogue says of it.
 type kindDef struct {
@@ -80,6 +83,35 @@ const (
 	sampleLabel  = "docs"
 )
 
+// samplePR and sampleIssue are what a sample says of a pull request and of an issue.
+var (
+	samplePR = map[string]any{
+		fieldURL: sampleURL + "pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs", fieldSourceBranch: sampleLabel,
+		fieldTargetBranch: sampleBranch, fieldDraft: false,
+	}
+	sampleIssue = map[string]any{fieldURL: sampleURL + "issues/8", fieldIssueNumber: 8, fieldTitle: "The docs are out of date"}
+)
+
+const sampleURL = "https://github.com/" + sampleRepo + "/"
+
+// gitSample is a git kind's sample: what every one says, its page's path below the repository, and more.
+func gitSample(phrase, path string, more ...map[string]any) map[string]any {
+	out := map[string]any{
+		fieldTriggerName: phrase + " in " + sampleRepo, fieldForge: sampleForge, fieldConnection: sampleForge + ":github.com",
+		fieldRepo: sampleRepo, fieldURL: sampleURL + path,
+	}
+	for _, m := range more {
+		maps.Copy(out, m)
+	}
+	return out
+}
+
+// itemSample is gitSample of a pull request or an issue.
+func itemSample(phrase string, item map[string]any, more ...map[string]any) map[string]any {
+	said := map[string]any{fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldLabels: []string{sampleLabel}}
+	return gitSample(phrase, "", append([]map[string]any{said, item}, more...)...)
+}
+
 // kinds is every built trigger kind; Validate refuses any other.
 var kinds = map[TriggerKind]kindDef{
 	KindEvery: {
@@ -126,13 +158,11 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "outsiders"},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "weekly.yaml fails on main in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/actions/runs/1", fieldTitle: "Weekly", fieldBranch: sampleBranch,
-			fieldResult: string(ResultFailure), fieldWorkflow: ".github/workflows/weekly.yaml", fieldWorkflowName: "Weekly",
-			fieldRunTrigger: "schedule", fieldRunID: "1", fieldHeadSHA: "0123456789abcdef0123456789abcdef01234567",
-		},
+		sample: gitSample("weekly.yaml fails on main", "actions/runs/1", map[string]any{
+			fieldTitle: "Weekly", fieldBranch: sampleBranch, fieldResult: string(ResultFailure),
+			fieldWorkflow: ".github/workflows/weekly.yaml", fieldWorkflowName: "Weekly", fieldRunTrigger: "schedule", fieldRunID: "1",
+			fieldHeadSHA: "0123456789abcdef0123456789abcdef01234567",
+		}),
 	},
 	KindPROpened: {
 		payload: payloadGit, check: checkOpened, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
@@ -151,13 +181,7 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "authors", Max: maxAuthors},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "a pull request opens in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs",
-			fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldSourceBranch: sampleLabel, fieldTargetBranch: sampleBranch,
-			fieldDraft: false, fieldLabels: []string{sampleLabel},
-		},
+		sample: itemSample("a pull request opens", samplePR),
 	},
 	KindPRLabeled: {
 		payload: payloadGit, check: checkLabeled, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
@@ -177,13 +201,7 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: fieldLabel},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "a pull request gets the label docs in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs",
-			fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldLabel: sampleLabel, fieldSourceBranch: sampleLabel, fieldTargetBranch: sampleBranch,
-			fieldDraft: false, fieldLabels: []string{sampleLabel},
-		},
+		sample: itemSample("a pull request gets the label "+sampleLabel, samplePR, map[string]any{fieldLabel: sampleLabel}),
 	},
 	KindIssueOpened: {
 		payload: payloadGit, check: checkOpened, lists: []string{fieldLabels}, numbers: []string{fieldIssueNumber},
@@ -201,12 +219,7 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "authors", Max: maxAuthors},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "an issue opens in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/issues/8", fieldIssueNumber: 8, fieldTitle: "The docs are out of date",
-			fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldLabels: []string{sampleLabel},
-		},
+		sample: itemSample("an issue opens", sampleIssue),
 	},
 	KindIssueLabeled: {
 		payload: payloadGit, check: checkLabeled, lists: []string{fieldLabels}, numbers: []string{fieldIssueNumber},
@@ -226,12 +239,7 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: fieldLabel},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "an issue gets the label docs in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/issues/8", fieldIssueNumber: 8, fieldTitle: "The docs are out of date",
-			fieldAuthor: sampleLogin, fieldAuthorKind: "user", fieldLabel: sampleLabel, fieldLabels: []string{sampleLabel},
-		},
+		sample: itemSample("an issue gets the label "+sampleLabel, sampleIssue, map[string]any{fieldLabel: sampleLabel}),
 	},
 	KindReleasePublished: {
 		payload: payloadGit, check: checkRelease,
@@ -244,12 +252,9 @@ var kinds = map[TriggerKind]kindDef{
 			{Name: "prereleases"},
 			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
 		},
-		sample: map[string]any{
-			fieldTriggerName: "a release comes out in " + sampleRepo,
-			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: sampleRepo,
-			fieldURL: "https://github.com/" + sampleRepo + "/releases/tag/v1.2.0", fieldTag: "v1.2.0", fieldName: "Version 1.2",
-			fieldPrerelease: false,
-		},
+		sample: gitSample("a release comes out", "releases/tag/v1.2.0", map[string]any{
+			fieldTag: "v1.2.0", fieldName: "Version 1.2", fieldPrerelease: false,
+		}),
 	},
 	KindForgeReconnect: {
 		payload: payloadGit, fields: []string{fieldForge, fieldConnection, fieldAccount}, check: checkGit,
