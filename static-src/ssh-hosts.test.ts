@@ -1256,7 +1256,7 @@ describe("reading the view", () => {
 
   it("says why marotte cannot use the SSH folder, with nothing to retry", async () => {
     const error = "SSH hosts are off: ~/.ssh is on a network filesystem (nfs).";
-    on("GET", "/api/ssh", () => ({ status: 503, body: { error, code: "ssh_off" } }));
+    on("GET", "/api/ssh", () => ({ status: 404, body: { error, code: "ssh_off" } }));
     expect(await refreshSSH()).toBe(false);
     await settle();
     const status = $("#ssh-read-error");

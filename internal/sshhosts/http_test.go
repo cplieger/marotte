@@ -515,8 +515,8 @@ func TestOff_EveryRouteSaysWhy(t *testing.T) {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
 		want := Refusal{Code: "ssh_off", Error: "SSH hosts are off: ~/.ssh is on a network filesystem (nfs). marotte looks again when it starts."}
-		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusServiceUnavailable || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s = %d %+v, want 503 %+v", target, rec.Code, got, want)
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusNotFound || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %d %+v, want 404 %+v", target, rec.Code, got, want)
 		}
 	}
 }

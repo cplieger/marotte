@@ -41,7 +41,7 @@ func (o Off) RegisterRoutes(mux *http.ServeMux) {
 		why = de.Detail // without the code in front, which is for the log
 	}
 	refuse := noStore(func(w http.ResponseWriter, _ *http.Request) {
-		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, Refusal{
+		httpserver.WriteJSONStatus(w, http.StatusNotFound, Refusal{
 			Error: "SSH hosts are off: " + why + ". marotte looks again when it starts.", Code: reasonOff,
 		})
 	})
