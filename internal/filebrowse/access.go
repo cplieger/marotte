@@ -46,12 +46,12 @@ var sensitiveEntries = []sensitivePath{
 	// MCP server config — env / header / OAuth secrets stored cleartext.
 	{Path: "mcp.json", Family: true},
 	// What earlier versions kept outside the database. Nothing reads or deletes them any more, so they can lie there still.
+	{Path: "push-subs.json"},
+	{Path: "vapid-keys.json"},
 	{Path: "mcp-secrets.json", Family: true},
 	{Path: "forge-store", IsDir: true},
 	{Path: "forge-connections.json", Family: true},
 	{Path: "signin.json", Family: true},
-	{Path: "push-subs.json"},
-	{Path: "vapid-keys.json"},
 }
 
 // Sensitive is the deny list rooted at one config directory. The file
