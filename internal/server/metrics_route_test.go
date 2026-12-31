@@ -85,7 +85,7 @@ func TestMetricsRoute_LogsAtProbeLevel(t *testing.T) {
 		if line := accessLine(t, out); !strings.Contains(line, "level=DEBUG") {
 			t.Errorf("a refused scrape's access line is %q, want level=DEBUG", line)
 		}
-		if !strings.Contains(out, `level=WARN msg="httpserver: host not allowed"`) {
+		if !strings.Contains(out, `level=WARN msg=httpserver.host.refused`) {
 			t.Errorf("a refused scrape logged no host-gate Warn; log:\n%s", out)
 		}
 	})
@@ -96,7 +96,7 @@ func accessLine(t *testing.T, out string) string {
 	t.Helper()
 	var found []string
 	for line := range strings.Lines(out) {
-		if strings.Contains(line, "msg=http ") && strings.Contains(line, "path=/metrics") {
+		if strings.Contains(line, "msg=httpserver.request.answered ") && strings.Contains(line, "path=/metrics") {
 			found = append(found, strings.TrimSpace(line))
 		}
 	}

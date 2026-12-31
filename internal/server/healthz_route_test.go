@@ -109,7 +109,7 @@ func TestHealthzRoute_LogsAtProbeLevel(t *testing.T) {
 
 	var lines []string
 	for line := range strings.Lines(logs.String()) {
-		if strings.Contains(line, "msg=http ") && strings.Contains(line, "path=/healthz") {
+		if strings.Contains(line, "msg=httpserver.request.answered ") && strings.Contains(line, "path=/healthz") {
 			lines = append(lines, line)
 		}
 	}

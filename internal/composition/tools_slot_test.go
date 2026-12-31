@@ -24,10 +24,11 @@ import (
 	"github.com/cplieger/toolbelt/v3"
 )
 
-// brokenManifestMsg begins the engine's one line about a tools.json with a mistake, and engineDownMsg is marotte's about
-// an engine that did not start: what an operator searches the log for.
+// brokenManifestMsg is the engine's one line about a tools.json with a mistake at the start, brokenEditMsg the one while
+// it is up, and engineDownMsg is marotte's about an engine that did not start: what an operator searches the log for.
 const (
-	brokenManifestMsg = "toolbelt: tools.json cannot be used"
+	brokenManifestMsg = "tools.list.unusable"
+	brokenEditMsg     = "tools.list.edit_unusable"
 	engineDownMsg     = "tools engine disabled: marotte is running without the tools subsystem"
 )
 
@@ -98,8 +99,8 @@ func TestWireToolsEngine_StartsOverABrokenManifestAndGoesOnAfterItsRepair(t *tes
 			if len(recs) != 1 {
 				t.Fatalf("ERROR records about the broken tools.json = %d, want 1; logs:\n%s", len(recs), logs)
 			}
-			if !strings.Contains(fmt.Sprint(recs[0]["error"]), tc.want) {
-				t.Errorf("the record = %v, want an error saying %q", recs[0], tc.want)
+			if !strings.Contains(fmt.Sprint(recs[0]["reason"]), tc.want) {
+				t.Errorf("the record = %v, want a reason saying %q", recs[0], tc.want)
 			}
 			if strings.Contains(logs.String(), "123456789") || strings.Contains(logs.String(), configDir) {
 				t.Errorf("logs = %s, want neither the file's content nor the operator's path", logs)
@@ -214,7 +215,7 @@ func TestToolsSlot_AMistakeWhileUpIsNamedAtOnceAndTheRepairIsApplied(t *testing.
 	if _, reason := fx.tools.Engine(); strings.Contains(fmt.Sprint(reason), "s3cr3t") || strings.Contains(fx.logs.String(), "s3cr3t") {
 		t.Errorf("reason %v, logs %s; want nothing of the file quoted", reason, fx.logs)
 	}
-	if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+	if n := len(loggedAs(t, fx.logs, brokenEditMsg)); n != 1 {
 		t.Errorf("ERROR records about the broken tools.json = %d, want 1; logs:\n%s", n, fx.logs)
 	}
 	if tools, ok := fx.tools.installedTools(); !ok || len(tools.Tools) != 2 {
@@ -706,6 +707,8 @@ func TestToolsSlotTick_ActsOnceOnEachChange(t *testing.T) {
 	})
 	t.Run("an invalid file, absent for two ticks", func(t *testing.T) {
 		c := newCountedSlot(t, invalid, nil)
+		// The lock file of the last save tells a tools.json that somebody removed from a folder that is gone.
+		writeConfig(t, c.manifest+".lock", "")
 		c.remove(t)
 		c.slot.tick(t.Context())
 		c.slot.tick(t.Context())
