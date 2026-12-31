@@ -834,8 +834,8 @@ export interface CatalogInfo {
    */
   fetched_at?: number;
   /**
-   * Scheduled reports whether Refresh.Interval is positive, which runs
-   * the engine-owned background schedule until Shutdown.
+   * Scheduled reports whether the interval of the refresh is positive, which
+   * runs the engine-owned background schedule until Shutdown.
    */
   scheduled: boolean;
 }

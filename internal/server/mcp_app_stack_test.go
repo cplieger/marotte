@@ -21,7 +21,7 @@ func TestMcpAppStack_AccessLogOmitsTheDocumentToken(t *testing.T) {
 
 	rec := serveStack(h, http.MethodGet, "/mcp-app/"+tok, "")
 
-	if rec.Code != http.StatusOK || !strings.Contains(buf.String(), "msg=http") {
+	if rec.Code != http.StatusOK || !strings.Contains(buf.String(), "msg=httpserver.request.answered") {
 		t.Fatalf("GET = %d, log %s, want 200 and an access-log line", rec.Code, buf)
 	}
 	if strings.Contains(buf.String(), tok) {

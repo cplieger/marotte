@@ -927,7 +927,7 @@ func TestToolsJSONShellEditConvergesAtTheNextTick(t *testing.T) {
 			fx.tools.tick(t.Context())
 			assertWaits(t, fx.tools, "not a regular file")
 		}
-		if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+		if n := len(loggedAs(t, fx.logs, brokenEditMsg)); n != 1 {
 			t.Errorf("records of the broken tools.json after three ticks = %d, want 1", n)
 		}
 
