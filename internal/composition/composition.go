@@ -682,8 +682,8 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 
 // chatRetention is the purge window: 0 deletes nothing, more deletes what is older. Days kept 0 deletes at the close, and
 // -1 never.
-func chatRetention(st *settings.Store) time.Duration {
-	days, ok := st.DaysKept()
+func chatRetention(ctx context.Context, st *settings.Store) time.Duration {
+	days, ok := st.DaysKept(ctx)
 	if !ok || days <= 0 {
 		return 0
 	}
@@ -692,8 +692,8 @@ func chatRetention(st *settings.Store) time.Duration {
 
 // runRetention says how the run purge and the run-log sweep treat finished runs: every one, whatever its chat, ages out
 // Days kept after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits), none under Keep forever.
-func runRetention(st *settings.Store) agent.RunRetention {
-	days, ok := st.DaysKept()
+func runRetention(ctx context.Context, st *settings.Store) agent.RunRetention {
+	days, ok := st.DaysKept(ctx)
 	if !ok || days < 0 {
 		return agent.RunRetention{}
 	}

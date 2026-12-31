@@ -112,7 +112,7 @@ func (d *DB) open(ctx context.Context) error {
 	set, err := sqlitestore.Open(ctx, d.cfg)
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 		if set, err = nil, errGone; !d.made() {
-			set, err = sqlitestore.Create(ctx, d.cfg)
+			set, err = sqlitestore.CreateAnew(ctx, d.cfg)
 			d.created = err == nil
 		}
 	}
@@ -270,7 +270,8 @@ func (f *File) Save(ctx context.Context, fn func(context.Context, *sqlitestore.T
 	word := rand.Text()
 	for range 2 {
 		used, err := f.saveOnce(ctx, word, fn)
-		if !errors.Is(err, sqlitestore.ErrUnknown) {
+		// A file that went away took nothing: opening it again finds it back in its place, or shuts it.
+		if !errors.Is(err, sqlitestore.ErrUnknown) && !errors.Is(err, sqlitestore.ErrGone) {
 			return err
 		}
 		last, err := f.reopen(ctx, used)

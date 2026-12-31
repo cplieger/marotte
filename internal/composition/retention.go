@@ -35,7 +35,7 @@ func wireRetention(appCtx context.Context, set *settings.Store, chatStore *chat.
 		if !stores.byAge(ctx) {
 			return agent.RunRetention{}
 		}
-		return runRetention(set)
+		return runRetention(ctx, set)
 	}
 	sched := archive.NewPurgeScheduler(&archive.Config{
 		Chats: chatStore,
@@ -43,7 +43,7 @@ func wireRetention(appCtx context.Context, set *settings.Store, chatStore *chat.
 			if stores.clock.waits(appCtx, time.Now()) {
 				return 0
 			}
-			return chatRetention(set)
+			return chatRetention(appCtx, set)
 		},
 		Unfinished: stores.reaper.UnfinishedParents,
 		Delete:     unlessDraining(h.HoldUnlessDraining, h.Membership().DeleteByAge),

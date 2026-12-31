@@ -12,6 +12,8 @@ export interface SectionList {
   /** What a yes is about. The values are read after it. */
   readonly tag: string;
   readonly waits: readonly Effect[];
+  /** What Days kept deletes once somebody has said yes, null for nothing. */
+  readonly loss: Loss | null;
   /** The settings behind each effect. */
   readonly rests: readonly { effect: Effect; section: string; fields: readonly string[] }[];
 }
@@ -47,7 +49,16 @@ export function decodeSections(data: unknown): SectionList {
         })),
     )
     .flatMap((r) => (r.effect === undefined ? [] : [{ ...r, effect: r.effect }]));
-  return { tag: data["tag"], waits: EFFECTS.filter((e) => waits.includes(e)), rests };
+  const loss = listOf(data["sections"])
+    .filter(isRecord)
+    .flatMap((s) => listOf(s["deletes"]).filter(isRecord))
+    .find((l) => l["field"] === "chat_retention_days");
+  return {
+    tag: data["tag"],
+    waits: EFFECTS.filter((e) => waits.includes(e)),
+    loss: loss === undefined ? null : lossIn(loss),
+    rests,
+  };
 }
 
 /** The values of a section, and what a save of it goes by. */
@@ -89,8 +100,12 @@ function decodeLoss(data: unknown): Loss {
   if (lost === undefined) {
     return { count: 0, oldestAt: null };
   }
-  const count = lost["count"];
-  const at = Date.parse(String(lost["oldest_at"]));
+  return lossIn(lost);
+}
+
+function lossIn(l: Record<string, unknown>): Loss {
+  const count = l["count"];
+  const at = Date.parse(String(l["oldest_at"]));
   if (typeof count !== "number") {
     throw new Error("a loss without a number");
   }

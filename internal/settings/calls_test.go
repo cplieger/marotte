@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -193,6 +194,27 @@ func TestCalls_AFileOutAndIn(t *testing.T) {
 	}
 }
 
+// A file from before a setting existed says nothing about it.
+func TestCalls_AFileLeavesWhatItDoesNotName(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, s, `{"supervised_default": true, "bot_auto_approve": false, "agent_ignore_files": [".secretignore"]}`)
+	_, _, file := call(t, s, true, http.MethodGet, "export", "", "")
+	for _, gone := range []string{`"supervised_default": true,`, `"agent_ignore_files": [
+        ".secretignore"
+      ],`} {
+		if !strings.Contains(file, gone) {
+			t.Fatalf("no %s in\n%s", gone, file)
+		}
+		file = strings.Replace(file, gone, "", 1)
+	}
+	if status, _, body := call(t, s, true, http.MethodPost, "import", "", file); status != http.StatusOK {
+		t.Fatalf("import = %d %s", status, body)
+	}
+	if v := s.Chosen(); !v.SupervisedDefault || !slices.Equal(v.AgentIgnoreFiles, []string{".secretignore"}) {
+		t.Errorf("after it: supervised %v, ignores %v; want both as they were", v.SupervisedDefault, v.AgentIgnoreFiles)
+	}
+}
+
 // Only what a file changed waits for the next yes.
 func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
 	folder := t.TempDir()
@@ -242,18 +264,25 @@ func TestDaysKept_ShorterDeletesNothingForADay(t *testing.T) {
 		f := newFile(t)
 		s := Open(t.Context(), f, AgentDirs{}, Past{})
 		mustPatch(t, s, `{"chat_retention_days": 30}`)
-		if _, ok := s.DaysKept(); !ok {
+		if _, ok := s.DaysKept(t.Context()); !ok {
 			t.Errorf("%s: more days than before spare something", name)
 		}
 		save(s)
 		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
-			if days, ok := s.DaysKept(); ok || days != 3 {
+			if days, ok := s.DaysKept(t.Context()); ok || days != 3 {
 				t.Errorf("%s, %s: DaysKept = %d, %v; want nothing deleted yet", name, when, days, ok)
 			}
 		}
 		f.run(t, "update settingsapi_shorter set saved_at = saved_at - 86400000")
-		if days, ok := Open(t.Context(), f, AgentDirs{}, Past{HasData: true}).DaysKept(); !ok || days != 3 {
-			t.Errorf("%s, a day later: DaysKept = %d, %v; want 3 days in force", name, days, ok)
+		s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+		if days, ok := s.DaysKept(t.Context()); ok {
+			t.Errorf("%s, at a start a day later: DaysKept = %d, %v; want one more day, since marotte can have been off", name, days, ok)
+		}
+		f.run(t, "update settingsapi_shorter set again_at = again_at - 86400000")
+		for when, s := range map[string]*Store{"while marotte runs": s, "at a start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
+			if days, ok := s.DaysKept(t.Context()); !ok || days != 3 {
+				t.Errorf("%s, a day later %s: DaysKept = %d, %v; want 3 days in force", name, when, days, ok)
+			}
 		}
 	}
 	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
@@ -276,9 +305,13 @@ func TestCalls_TheCheckSaysWhatFewerDaysDelete(t *testing.T) {
 	}
 	waiting := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
 	waiting.CountsLosses(s.losses)
-	if _, checked, body := call(t, waiting, false, http.MethodPost, "chats/check", "", string(same)); len(checked.Warnings) != 1 || checked.Warnings[0].Count != 207 {
-		t.Errorf("before a yes = %s, want what the 7 days of now will delete", body)
+	if _, _, body := call(t, waiting, false, http.MethodGet, "sections", "", ""); !strings.Contains(body, `"deletes":[{"oldest_at":"2026-03-03T00:00:00Z","field":"chat_retention_days","count":207}]`) {
+		t.Errorf("the list before a yes = %s, want what the 7 days of now will delete", body)
 	}
+	waiting.CountsLosses(func(context.Context, int) (settingsapi.Loss, error) {
+		return settingsapi.Loss{}, errors.New("a made-up fault")
+	})
+	confirm(t, waiting) // a person can say yes all the same
 	a.Value["chat_retention_days"] = 3
 	whole, _ := json.Marshal(map[string]any{"value": a.Value})
 	status, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(whole))

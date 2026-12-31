@@ -87,7 +87,7 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	if named != len(held) {
 		t.Errorf("the effects name %d settings, held has %d", named, len(held))
 	}
-	if days, ok := s.DaysKept(); ok || s.PrunesStepLogs() || !s.KeepsClosed() {
+	if days, ok := s.DaysKept(t.Context()); ok || s.PrunesStepLogs() || !s.KeepsClosed() {
 		t.Errorf("DaysKept %d, %v, prunes %v, keeps closed %v before the yes", days, ok, s.PrunesStepLogs(), s.KeepsClosed())
 	}
 	changed, _ := s.TakeLanded()
@@ -102,6 +102,18 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	}
 	if changed, _ := s.TakeLanded(); len(changed) != len(held) {
 		t.Errorf("the yes brings %v into force, want all of held", changed)
+	}
+}
+
+// A value that marotte can no longer read is nobody's choice, and neither is the start value in its place.
+func TestNow_HoldsWhatDoesNotPass(t *testing.T) {
+	for key := range held {
+		f := newFile(t)
+		plant(t, f, all.Names()[home[key]], `{"`+key+`": {"a": 1}}`)
+		s := Open(t.Context(), f, AgentDirs{}, Past{})
+		if got, want := string(fieldsOf(s.Now())[key]), string(heldJSON(key)); got != want || !s.Now().Invalid(key) {
+			t.Errorf("%s reads as %s, invalid %v; want %s until a person chooses again", key, got, s.Now().Invalid(key), want)
+		}
 	}
 }
 
@@ -179,7 +191,7 @@ func TestStore_HoldsEverythingWhileASaveCannotBeReadBack(t *testing.T) {
 			t.Errorf("marotte %s by settings it cannot read", e)
 		}
 	}
-	if _, ok := s.DaysKept(); ok || s.Known() || s.Effective().SettingsReadable {
+	if _, ok := s.DaysKept(t.Context()); ok || s.Known() || s.Effective().SettingsReadable {
 		t.Error("the settings from before the save count on")
 	}
 	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"debug_logs": true}`)); !errors.Is(err, errBlind) {

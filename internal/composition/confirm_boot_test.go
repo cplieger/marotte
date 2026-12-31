@@ -145,15 +145,16 @@ func (r *runningApp) confirm(t *testing.T) {
 	}
 }
 
-// aDayAfterItWasShortened makes the last save of fewer days one of yesterday.
-func aDayAfterItWasShortened(t *testing.T, cfg *Config) {
+// aDayLater makes the last save of fewer days, or yes to them, one of two days ago, and the day that a start gives once
+// more one of yesterday.
+func aDayLater(t *testing.T, cfg *Config) {
 	t.Helper()
 	db, err := store.Open(t.Context(), cfg.ConfigDir, "test", setupParts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Setup().Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := tx.ExecContext(ctx, `update settingsapi_shorter set saved_at = saved_at - 86400000`)
+		_, err := tx.ExecContext(ctx, `update settingsapi_shorter set saved_at = saved_at - 172800000, again_at = saved_at - 86400000`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -209,6 +210,13 @@ func TestBuild_DeletesNothingUntilSomebodyConfirmed(t *testing.T) {
 	app.confirm(t)
 	app.confirm(t)
 	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Fatalf("chats right after the yes = %v, want both for a day: the version before kept them for ever", got)
+	}
+	app.stop()
+	aDayLater(t, cfg)
+	app = runApp(t, cfg)
+	app.passes(t)
 	testsupport.Eventually(t, "the chat of 40 days to go", func() bool { return slices.Equal(chatIDs(t, cfg), []string{string(old20)}) })
 }
 
@@ -261,7 +269,7 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 		t.Fatalf("chats right after Days kept went from for ever to 7 = %v, want both for a day", got)
 	}
 	app.stop()
-	aDayAfterItWasShortened(t, cfg)
+	aDayLater(t, cfg)
 	app = runApp(t, cfg)
 	app.passes(t)
 	testsupport.Eventually(t, "the chats to go by age", func() bool { return len(chatIDs(t, cfg)) == 0 })
@@ -279,6 +287,9 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 		t.Errorf("GET = %d, confirmed %v; want false until somebody said yes", status, confirmed)
 	}
 	app.confirm(t)
+	app.stop()
+	aDayLater(t, cfg)
+	app = runApp(t, cfg)
 	app.passes(t)
 	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
 }
@@ -299,7 +310,7 @@ func TestBuild_AsksAgainOverChatsThatComeBack(t *testing.T) {
 	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 7}`, true)
 	app.confirm(t)
 	app.stop()
-	aDayAfterItWasShortened(t, cfg)
+	aDayLater(t, cfg)
 	storeCommand(t, cfg.ConfigDir, "back")
 
 	app = runApp(t, cfg)

@@ -10,7 +10,7 @@ import { setStanding } from "./page-line.js";
 import { flushWrites } from "./pending-writes.js";
 import { refreshSettings, shownSettingsSignal } from "./persist.js";
 import type { Effect, SectionList, Values } from "./settings-calls.js";
-import { whatDaysKeptDelete } from "./settings-fewer-days.js";
+import { whatGoes } from "./settings-fewer-days.js";
 import { settingLabel, settingText } from "./settings-words.js";
 import { openSettingsView } from "./tabs.js";
 import * as toast from "./toast.js";
@@ -45,16 +45,15 @@ async function rowsOf(list: SectionList): Promise<{ label: string; value: string
   if (view === null || sections.includes(null)) {
     return null;
   }
-  const chats = list.waits.includes("deletes") ? values.get("chats") : undefined;
-  const goes = chats === undefined ? "" : await whatDaysKeptDelete(chats);
   return rests.flatMap(({ section, fields }) =>
     fields.map((key) => {
       // An empty profile is the server's own choice, which the view names.
       const value = key === "security_profile" ? view.default : values.get(section)?.[key];
       const text = settingText(key, value);
+      const goes = key === "chat_retention_days" ? list.loss : null;
       return {
         label: settingLabel(key),
-        value: key === "chat_retention_days" && goes !== "" ? `${text}. ${goes}` : text,
+        value: goes === null ? text : `${text}. ${whatGoes(Number(value), goes)}`,
       };
     }),
   );

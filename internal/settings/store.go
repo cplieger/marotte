@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -35,7 +36,7 @@ var all = func() *settings.Settings {
 	for i, s := range sections {
 		defs[i] = s
 	}
-	made, err := settings.New("marotte", nil, defs...)
+	made, err := settings.New("marotte", nil, httpwire.FieldsRefused, defs...)
 	if err != nil {
 		panic(err)
 	}
@@ -59,9 +60,9 @@ type state struct {
 	Values
 	// waits are what marotte leaves alone until a person has confirmed the settings.
 	waits map[settingsapi.Effect]bool
-	// shortened is when Days kept was last made fewer.
-	shortened time.Time
-	revision  uint64
+	// spares says that Days kept was made fewer, or confirmed, not long ago when this was read.
+	spares   bool
+	revision uint64
 	// inForce are the settings that marotte goes by: Values, with what waits for a person held.
 	inForce *Values
 	// unknown is true while what a person chose cannot be read. The rest is then from before.
@@ -243,11 +244,26 @@ func (st *state) rejected() []string {
 }
 
 // DaysKept is Days kept for a deletion. ok is false, and nothing may be deleted, while nobody knows what the person chose:
-// marotte.db is not open, the settings are not confirmed, the stored value does not pass, or it was shortened a moment ago.
-func (s *Store) DaysKept() (days int, ok bool) {
+// marotte.db is not open, the settings are not confirmed, the stored value does not pass, or it was made fewer, or
+// confirmed, less than a day ago.
+func (s *Store) DaysKept(ctx context.Context) (days int, ok bool) {
 	st := s.now.Load()
 	v := st.inForce
-	return v.ChatRetentionDays, v.May(settingsapi.Deletes) && !v.Invalid(KeyChatRetentionDays) && !st.spares() && s.isOpen()
+	ok = v.May(settingsapi.Deletes) && !v.Invalid(KeyChatRetentionDays) && s.isOpen()
+	if ok && st.spares {
+		ok = !s.sparesNow(ctx)
+	}
+	return v.ChatRetentionDays, ok
+}
+
+// sparesNow reports whether nothing goes by Days kept yet; in doubt it does not.
+func (s *Store) sparesNow(ctx context.Context) bool {
+	var until time.Time
+	err := s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		until, err = settingsapi.SparedBefore(ctx, tx, sectionChats)
+		return err
+	})
+	return err != nil || !until.IsZero()
 }
 
 // PrunesStepLogs reports whether the step logs may be pruned.

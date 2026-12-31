@@ -53,7 +53,17 @@ function answer(call: string, init: RequestInit | undefined): Response {
         tag: `t${String(days)}`,
         waits: ["deletes", "trusts"],
         sections: [
-          { name: "chats", effects: [{ effect: "deletes", fields: ["chat_retention_days"] }] },
+          {
+            name: "chats",
+            effects: [{ effect: "deletes", fields: ["chat_retention_days"] }],
+            deletes: [
+              {
+                field: "chat_retention_days",
+                count: 12,
+                oldest_at: `${String(new Date().getFullYear())}-11-21T12:00:00Z`,
+              },
+            ],
+          },
           { name: "app", effects: [{ effect: "shares", fields: ["content_collection_enabled"] }] },
           {
             name: "security",
@@ -75,16 +85,6 @@ function answer(call: string, init: RequestInit | undefined): Response {
       });
     case "GET /api/permissions/profile":
       return Response.json({ profiles: [], default: "delegated", saved_grants: false });
-    case "POST /api/settings/chats/check":
-      return Response.json({
-        warnings: [
-          {
-            code: "save_deletes",
-            count: 12,
-            oldest_at: `${String(new Date().getFullYear())}-11-21T12:00:00Z`,
-          },
-        ],
-      });
     case "POST /api/settings/confirm":
       return new Headers(init?.headers).get("If-Match") === `"t${String(days)}"`
         ? new Response(null, { status: 204 })

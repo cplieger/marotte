@@ -138,14 +138,19 @@ func (s *Store) CountsLosses(count func(ctx context.Context, days int) (settings
 	s.losses = count
 }
 
-func (s *Store) lost(ctx context.Context, _ sqlitestore.Queryer, now marotte.ChatSettings, _ string) (settingsapi.Loss, error) {
+func (s *Store) lost(ctx context.Context, _ sqlitestore.Queryer, now marotte.ChatSettings, field string) (settingsapi.Loss, error) {
 	s.mu.Lock()
 	count := s.losses
 	s.mu.Unlock()
-	if count == nil {
-		return settingsapi.Loss{}, errors.New("settings: nobody counts what fewer days delete")
+	if field != KeyChatRetentionDays || count == nil || now.ChatRetentionDays < 0 {
+		return settingsapi.Loss{}, nil
 	}
-	return count(ctx, now.ChatRetentionDays)
+	lost, err := count(ctx, now.ChatRetentionDays)
+	if err != nil && !s.Now().May(settingsapi.Deletes) { // the list with it is what a person says yes to
+		slog.Warn("settings: what Days kept will delete after the confirmation could not be counted", "error", err)
+		return settingsapi.Loss{}, nil
+	}
+	return lost, err
 }
 
 // shortens names Days kept when a save makes it fewer.

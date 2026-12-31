@@ -2,6 +2,7 @@ package composition
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -29,20 +30,14 @@ func countsLosses(chats *chat.Store, runs *kirosession.Reaper, runsThatGo func(c
 }
 
 func loseChats(ctx context.Context, chats *chat.Store, runs *kirosession.Reaper, cutoff time.Time, lost *settingsapi.Loss) error {
-	unfinished, err := runs.UnfinishedParents(cutoff)
-	if err != nil {
-		return err
-	}
 	ids, err := chats.ChatIDs(ctx)
-	if err != nil {
+	unfinished, failed := runs.UnfinishedParents(cutoff)
+	if err = errors.Join(err, failed); err != nil {
 		return err
 	}
 	for _, id := range ids {
-		v, err := chats.Judge(ctx, id, cutoff, unfinished)
-		if err != nil {
-			return err
-		}
-		if v.Goes {
+		// The purge keeps a chat that it cannot judge.
+		if v, err := chats.Judge(ctx, id, cutoff, unfinished); err == nil && v.Goes {
 			lose(lost, v.LastUse)
 		}
 	}

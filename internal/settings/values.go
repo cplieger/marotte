@@ -109,13 +109,6 @@ type chatGroup struct{ group[marotte.ChatSettings] }
 func (g chatGroup) row(st *Store) settingsapi.Row {
 	calls := g.calls
 	calls.Losses = st.lost
-	calls.Removes = func(was, now marotte.ChatSettings) []string {
-		// While nothing goes at all, any number of days deletes: whoever is asked for a yes sees by a check what.
-		if !st.Now().May(settingsapi.Deletes) && now.ChatRetentionDays >= 0 {
-			return []string{KeyChatRetentionDays}
-		}
-		return shortens(was, now)
-	}
 	return &calls
 }
 
@@ -123,7 +116,7 @@ func (g chatGroup) change(ctx context.Context, tx *sqlitestore.Tx, who string, p
 	if tx == nil { // InMemory
 		return g.group.change(ctx, nil, who, patch, to)
 	}
-	was, err := g.Get(ctx, tx)
+	was, err := g.Stored(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -238,7 +231,7 @@ func (g group[T]) fits(key string, raw json.RawMessage) bool {
 func (g group[T]) reset(to *state) { *g.in(&to.Values) = g.Default() }
 
 func (g group[T]) load(ctx context.Context, tx *sqlitestore.Tx, to *state) error {
-	st, err := g.Get(ctx, tx)
+	st, err := g.Stored(ctx, tx)
 	if err != nil {
 		return err
 	}

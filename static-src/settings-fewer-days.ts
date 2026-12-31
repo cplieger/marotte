@@ -30,13 +30,8 @@ export async function agreesToDaysKept(next: Values): Promise<boolean> {
   });
 }
 
-/** What goes by the Days kept of `chats` once it is in force, "" for nothing. */
-export async function whatDaysKeptDelete(chats: Values): Promise<string> {
-  const lost = await lossOf(chats);
-  return lost?.count === 0 ? "" : whatGoes(daysOf(chats), lost);
-}
-
-function whatGoes(days: number, lost: Loss | null): string {
+/** What goes by `days`, and from when; without `lost` nobody could count it. */
+export function whatGoes(days: number, lost: Loss | null): string {
   return `This deletes ${things(days, lost)}. Nothing is deleted before tomorrow, ${formatClock(Date.now() + DAY_MS)}.`;
 }
 

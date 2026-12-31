@@ -8,7 +8,8 @@ import (
 	"github.com/cplieger/go/storewire/settingsapi"
 )
 
-// held is what a setting reads as while a person has yet to confirm what rests on it: the value with which marotte
+// held is what a setting reads as while a person has yet to confirm what rests on it, or its stored value does not pass:
+// the value with which marotte
 // deletes, trusts, shares and starts the least. newGroup demands one for each setting that an effect names.
 var held = map[string]any{
 	KeyChatRetentionDays: -1,
@@ -64,8 +65,8 @@ func (g group[T]) hold(v *Values) {
 	was := maps.Clone(now)
 	for _, e := range g.calls.Effects {
 		for _, key := range e.Fields {
-			// A start value that deletes is nobody's choice.
-			if !v.May(e.Effect) || e.Effect == settingsapi.Deletes && v.Invalid(key) {
+			// The start value that stands for one which does not pass is nobody's choice.
+			if !v.May(e.Effect) || v.Invalid(key) {
 				now[key] = heldJSON(key)
 			}
 		}

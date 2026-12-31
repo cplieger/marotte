@@ -2,7 +2,6 @@ package settings
 
 import (
 	"context"
-	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -45,10 +44,10 @@ func (st *state) loadWaits(ctx context.Context, tx *sqlitestore.Tx) error {
 	return st.loadShortened(ctx, tx)
 }
 
-func (st *state) loadShortened(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-	st.shortened, err = settingsapi.SparedBefore(ctx, tx, sectionChats)
+// loadShortened reads whether nothing goes by Days kept for now: whoever types 3 in place of 30, or says yes to a number,
+// has a day to set it right.
+func (st *state) loadShortened(ctx context.Context, tx *sqlitestore.Tx) error {
+	since, err := settingsapi.SparedBefore(ctx, tx, sectionChats)
+	st.spares = !since.IsZero()
 	return err
 }
-
-// spares reports whether nothing goes by Days kept for now: whoever types 3 in place of 30 has a day to set it right.
-func (st *state) spares() bool { return time.Since(st.shortened) < settingsapi.SpareTime }

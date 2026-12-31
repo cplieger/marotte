@@ -30,12 +30,12 @@ func TestRetention_FollowsDaysKept(t *testing.T) {
 		`{"chat_retention_days": -1}`: {},
 	} {
 		set := testsupport.Settings(t, body)
-		if chats, runs := chatRetention(set), runRetention(set); chats != want.chats || runs != want.runs {
+		if chats, runs := chatRetention(t.Context(), set), runRetention(t.Context(), set); chats != want.chats || runs != want.runs {
 			t.Errorf("%s: chats after %v, runs %+v; want %+v", body, chats, runs, want)
 		}
 	}
 	set := testsupport.UnreadSettings(t)
-	if chats, runs := chatRetention(set), runRetention(set); chats != 0 || runs != (agent.RunRetention{}) {
+	if chats, runs := chatRetention(t.Context(), set), runRetention(t.Context(), set); chats != 0 || runs != (agent.RunRetention{}) {
 		t.Errorf("not read: chats after %v, runs %+v; want nothing deleted", chats, runs)
 	}
 }

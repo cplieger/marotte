@@ -392,7 +392,7 @@ func TestStore_ThatCouldNotBeReadHasTheDefaultsAndSavesNothing(t *testing.T) {
 			if s.Known() || valuesJSON(t, s) != valuesJSON(t, Open(t.Context(), newFile(t), AgentDirs{}, Past{})) {
 				t.Errorf("Known = %v, %s", s.Known(), valuesJSON(t, s))
 			}
-			if days, ok := s.DaysKept(); ok || !s.KeepsClosed() {
+			if days, ok := s.DaysKept(t.Context()); ok || !s.KeepsClosed() {
 				t.Errorf("DaysKept = %d, %v, KeepsClosed = %v; want nothing deleted", days, ok, s.KeepsClosed())
 			}
 			if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"debug_logs": true}`)); err == nil || name == "not open" && !errors.Is(err, errShut) {
@@ -425,14 +425,14 @@ func TestDaysKept(t *testing.T) {
 		f := newFile(t)
 		plant(t, f, "chats", body)
 		s := Open(t.Context(), f, AgentDirs{}, Past{})
-		if days, ok := s.DaysKept(); days != want.days || ok != want.ok || s.KeepsClosed() != want.keeps {
+		if days, ok := s.DaysKept(t.Context()); days != want.days || ok != want.ok || s.KeepsClosed() != want.keeps {
 			t.Errorf("%s: DaysKept = %d, %v, KeepsClosed = %v; want %+v", body, days, ok, s.KeepsClosed(), want)
 		}
 	}
 	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
 	mustPatch(t, s, `{"chat_retention_days": 0}`)
 	s.file = shutFile{}
-	if _, ok := s.DaysKept(); ok || !s.KeepsClosed() {
+	if _, ok := s.DaysKept(t.Context()); ok || !s.KeepsClosed() {
 		t.Error("a file that went away still lets marotte delete")
 	}
 }

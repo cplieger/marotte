@@ -304,11 +304,11 @@ While marotte cannot read its settings, or cannot save them on a full disk, it h
 
 ## Fewer days kept
 
-When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. After the save it deletes nothing by age for 24 hours, and until then you can set it back. That also holds for a change by a program or by an import. With **0** a chat you close is deleted at once, as its button says.
+When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. After the save it deletes nothing by age for 24 hours, and until then you can set it back. When marotte was off in between, it waits another day after its next start. That also holds for a change by a program or by an import. With **0** a chat you close is deleted at once, as its button says.
 
 ## Settings as a file
 
-**Settings as a file** on the **General** tab in **Settings** saves the settings as one file, and takes such a file in. Before an import, marotte lists what would change and asks. It takes in all of the file or, when one value does not fit, nothing. The settings go out in groups, such as those of the chats or of the agent. A group in which you changed one setting is in the file as a whole, with the standard values of the others, and an import writes all of them. A group you never changed is not in the file, and an import leaves it as it is. No password, key or sign-in is in the file, nor are custom instructions, MCP servers, permission rules, Bots and chats. The version of marotte that wrote it takes it in, and so does every newer one.
+**Settings as a file** on the **General** tab in **Settings** saves the settings as one file, and takes such a file in. Before an import, marotte lists what would change and asks. It takes in all of the file or, when one value does not fit, nothing. The settings go out in groups, such as those of the chats or of the agent. A group in which you changed one setting is in the file as a whole, with the standard values of the others, and an import writes all of them. A setting that the file does not name stays as it is. A group you never changed is not in the file, and an import leaves it as it is. No password, key or sign-in is in the file, nor are custom instructions, MCP servers, permission rules, Bots and chats. The version of marotte that wrote it takes it in, and so does every newer one.
 
 **What changed** below it lists the last changes, fifty at first and up to a thousand with **Show more**: when, which settings, and whether marotte's page or a program made them.
 
