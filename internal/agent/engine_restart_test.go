@@ -743,6 +743,10 @@ func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
 		"untrusted":    {set: testsupport.Settings(t, `{"workspace_trust":"untrusted"}`)},
 		"neither":      {set: storedSecurity(t, map[string]any{settings.KeyWorkspaceTrust: "maybe"}), want: true},
 		"not read":     {set: testsupport.UnreadSettings(t), want: true},
+		"not confirmed": {
+			set:  settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{HasData: true}),
+			want: true,
+		},
 	} {
 		h := reopenFixtureIn(t, tc.set, nil)
 		if got := h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown; got != tc.want {
