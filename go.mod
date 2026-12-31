@@ -29,7 +29,7 @@ require (
 	github.com/cplieger/forgeapi/forgewire v1.0.0-dev.14
 	github.com/cplieger/forgeapi/v3 v3.0.0-dev.136
 	github.com/cplieger/go/core v1.0.0-dev.14
-	github.com/cplieger/go/health/v2 v2.1.0-dev.23
+	github.com/cplieger/go/health/v2 v2.1.0-dev.24
 	github.com/cplieger/go/httpclient/v2 v2.0.0-dev.54
 	github.com/cplieger/go/httpserver/v3 v3.0.0-dev.94
 	github.com/cplieger/go/keyenc v1.4.0-dev.4
