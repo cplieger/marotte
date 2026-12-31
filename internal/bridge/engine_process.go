@@ -505,7 +505,7 @@ func (e *Engine) processEnv() ([]string, error) {
 	env = append(env, kasLogLevelEnv(e.debugLogs)...)
 	env = append(env, shellEnv(e.agentShell, e.agentMemoryMiB)...)
 	// After the screen and the door: os/exec keeps a key's last value.
-	env = kirorelease.SpawnEnv(append(env, localeEnv()...))
+	env = withProxySchemes(kirorelease.SpawnEnv(append(env, localeEnv()...)))
 	env, e.nodeArgs = e.withKASNodeLauncher(env)
 	var err error
 	env, e.nodeArgs, err = heapLimitEnv(env, e.nodeArgs, e.heapMiB)
@@ -519,6 +519,21 @@ func (e *Engine) processEnv() ([]string, error) {
 			"hint", "keep credentials out of the server environment, or allow the name via "+kirorelease.EnvAllowVar)
 	}
 	return env, nil
+}
+
+// withProxySchemes gives each proxy address in env that names no scheme the one every other program reads there. KAS
+// takes host:port as https and speaks TLS to a plain proxy, so the sign-in works and no chat gets an answer.
+func withProxySchemes(env []string) []string {
+	for i, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(name) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+			if value != "" && !strings.Contains(value, "://") {
+				env[i] = name + "=http://" + value
+			}
+		}
+	}
+	return env
 }
 
 // stderrSettle bounds the reap's wait for kiro-cli's stderr to reach EOF, so the exit record reads the pipe's last

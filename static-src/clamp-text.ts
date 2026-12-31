@@ -123,9 +123,10 @@ export function attachClamp(
   clamps.set(text, { state, handle });
 
   more.hidden = true;
-  more.addEventListener("click", () => {
+  // The one handler, so a text clamped again after a release does not answer a press twice.
+  more.onclick = (): void => {
     writeExpanded(text, state, !state.isExpanded(), true);
-  });
+  };
   watchClamp(text);
   reviewClamp(text, state);
   return handle;
@@ -379,9 +380,8 @@ function lineHeight(text: HTMLElement): number {
 }
 
 /**
- * Stop clamping `text` and release its observation. Precondition (the caller's): the element is being discarded;
- * a released live element that is re-attached wires a second click listener. Explicit because WebKit may never
- * deliver the final zero-size entry, and a parked view defers it.
+ * Stop clamping `text` and release its observation, for an element that leaves the page; `attachClamp` clamps one that
+ * comes back. Explicit because WebKit may never deliver the final zero-size entry, and a parked view defers it.
  */
 export function releaseClamp(text: HTMLElement): void {
   clampWatcher?.unobserve(text);
@@ -394,7 +394,7 @@ export function releaseClamp(text: HTMLElement): void {
   }
 }
 
-/** Release every clamp inside `root`, `root` included. Same precondition as {@link releaseClamp}. */
+/** Release every clamp inside `root`, `root` included. */
 export function releaseClampsIn(root: HTMLElement): void {
   for (const text of [...observed]) {
     if (root === text || root.contains(text)) {

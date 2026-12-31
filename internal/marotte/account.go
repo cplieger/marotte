@@ -28,6 +28,8 @@ type AccountUsage struct {
 	// displays it, and an omitted false is indistinguishable from absent; without the tag wiregen
 	// emits a required field.
 	OveragesEnabled bool `json:"overages_enabled"`
+	// NoOverages: the plan cannot have any.
+	NoOverages bool `json:"no_overages,omitempty"`
 	// Stale is true when this snapshot was served from the last-known
 	// cache because a fresh fetch failed (the engine not running, rate limit).
 	Stale bool `json:"stale,omitempty"`
@@ -64,4 +66,6 @@ type AccountExtra struct {
 	Ends  string  `json:"ends,omitempty"`
 	Used  float64 `json:"used"`
 	Total float64 `json:"total"`
+	// Ended: Kiro still lists it, and none of it can be used.
+	Ended bool `json:"ended,omitempty"`
 }

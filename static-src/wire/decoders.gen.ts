@@ -118,6 +118,10 @@ export const decodeAccountExtra: Decoder<AccountExtra> = (v) => {
     const $v = own(o, "ends");
     if ($v !== undefined && $v !== null) out.ends = reqStr(o, "ends", "$.account_extra");
   }
+  {
+    const $v = own(o, "ended");
+    if ($v !== undefined && $v !== null) out.ended = reqBool(o, "ended", "$.account_extra");
+  }
   return out;
 };
 
@@ -150,6 +154,10 @@ export const decodeAccountUsage: Decoder<AccountUsage> = (v) => {
   {
     const $v = own(o, "is_enterprise");
     if ($v !== undefined && $v !== null) out.is_enterprise = reqBool(o, "is_enterprise", "$.account_usage");
+  }
+  {
+    const $v = own(o, "no_overages");
+    if ($v !== undefined && $v !== null) out.no_overages = reqBool(o, "no_overages", "$.account_usage");
   }
   {
     const $v = own(o, "stale");

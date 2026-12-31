@@ -42,7 +42,7 @@ import {
   registerOwedReread,
 } from "../store.js";
 import { refreshActiveView } from "../tabs.js";
-import { dropAllDecisions } from "../decision-dock.js";
+import { reofferDecisions } from "../decision-dock.js";
 import { closeNotificationsExcept } from "../notify.js";
 import { askTarget, chatTarget, pushTargetTag, runAskTarget } from "../push-subject.js";
 import { dropAllRunAsks, runAskPosition } from "../run-asks.js";
@@ -267,18 +267,19 @@ onSSE("pending_snapshot", (_chatID, p) => {
     // FORGOTTEN, not promoted: the items below re-offer whatever KAS still buffers.
     forgetSteers(s.id);
   }
-  // Whole, not per listed chat: a run's asks are filed under its chat, which may have no row here.
-  dropAllDecisions();
   dropAllRunAsks();
   forgetAllStepSteers();
   // Thrown after every item ran, so the outer dispatch answers it and the set's stamp stays
   // unobserved: the inner dispatch caught the item's own throw.
   let threw = 0;
-  for (const evt of items) {
-    if (dispatch(evt)) {
-      threw++;
+  // Whole, not per listed chat: a run's asks are filed under its chat, which may have no row here.
+  reofferDecisions(() => {
+    for (const evt of items) {
+      if (dispatch(evt)) {
+        threw++;
+      }
     }
-  }
+  });
   if (threw > 0) {
     throw new Error(`pending_snapshot: ${String(threw)} item handler(s) threw`);
   }

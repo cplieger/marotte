@@ -94,10 +94,10 @@ function unitLabel(b: AccountUsageBreakdown): string {
   return (b.display_name ?? "").toLowerCase();
 }
 
-/** A bonus or a bought pack, such as "Welcome bonus: 12 / 500 cr, ends in 6 days". */
+/** A bonus or a bought pack, such as "Welcome bonus: 12 / 500 cr, ends in 6 days" or "…, ended Mar 05, 2027". */
 function extraText(x: AccountExtra): string {
   const name = x.name ?? "Credit pack";
-  const ends = x.ends === undefined ? "" : `, ends ${x.ends}`;
+  const ends = x.ends === undefined ? "" : `, ${x.ended === true ? "ended" : "ends"} ${x.ends}`;
   return `${name}: ${fmtAmount(x.used)} / ${fmtAmount(x.total)} cr${ends}`;
 }
 
@@ -128,9 +128,10 @@ function renderAccountUsage(u: AccountUsage | null): void {
   }
 
   // Overage billing is read-only, so this line tells the reader the row's link can change
-  // it. Written here because every arm below returns. Total because the wire field has no
-  // `omitempty`; blank is reserved for the null arm above, where nothing is known.
-  overageEl.textContent = u.overages_enabled ? "Overages on" : "Overages off";
+  // it. Written here because every arm below returns. Blank where nothing is known (the null arm above) and on a
+  // plan that cannot have them, where the page behind the link has nothing to switch.
+  const overages = u.overages_enabled ? "Overages on" : "Overages off";
+  overageEl.textContent = u.no_overages === true ? "" : overages;
 
   const plan =
     u.plan_name !== undefined && u.plan_name !== "" ? u.plan_name : (u.note ?? "Account");

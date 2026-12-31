@@ -133,6 +133,27 @@ func TestProcessEnv_OverlayIsExemptAndStaysLast(t *testing.T) {
 	}
 }
 
+func TestProcessEnv_GivesAProxyItsScheme(t *testing.T) {
+	testsupport.EmptyEnv(t)
+	want := map[string]string{
+		"HTTPS_PROXY": "http://proxy.example:8080", "http_proxy": "http://user:pw@proxy.example:8080",
+		"ALL_PROXY": "socks5://proxy.example:1080", "https_proxy": "", "NO_PROXY": "example.com,10.0.0.0/8",
+	}
+	t.Setenv("HTTPS_PROXY", "proxy.example:8080")
+	t.Setenv("http_proxy", "user:pw@proxy.example:8080")
+	t.Setenv("ALL_PROXY", "socks5://proxy.example:1080")
+	t.Setenv("https_proxy", "")
+	t.Setenv("NO_PROXY", "example.com,10.0.0.0/8")
+	e := NewEngine("kiro-cli", t.TempDir())
+	e.lifecycleCtx = t.Context()
+	env := mustProcessEnv(t, e)
+	for name, v := range want {
+		if got, ok := envValue(env, name); !ok || got != v {
+			t.Errorf("%s = %q (set %v), want %q", name, got, ok, v)
+		}
+	}
+}
+
 // The overlay is appended with nothing inherited too.
 func TestProcessEnv_OverlayLandsWithNothingInherited(t *testing.T) {
 	testsupport.EmptyEnv(t)
