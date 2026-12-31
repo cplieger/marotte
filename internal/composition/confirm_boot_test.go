@@ -283,6 +283,35 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
 }
 
+// The chats that store back brings back were asked about long ago, over other settings than those of today.
+func TestBuild_AsksAgainOverChatsThatComeBack(t *testing.T) {
+	cfg := oldInstallation(t)
+	app := runApp(t, cfg)
+	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": -1}`, true)
+	app.confirm(t)
+	app.stop()
+	storeCommand(t, cfg.ConfigDir, "backup")
+	list := strings.Fields(storeCommand(t, cfg.ConfigDir, "backups"))
+	at := slices.IndexFunc(list, func(word string) bool { return strings.HasPrefix(word, "marotte-chats-") })
+	storeCommand(t, cfg.ConfigDir, "restore", list[at])
+
+	app = runApp(t, cfg)
+	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 7}`, true)
+	app.confirm(t)
+	app.stop()
+	aDayAfterItWasShortened(t, cfg)
+	storeCommand(t, cfg.ConfigDir, "back")
+
+	app = runApp(t, cfg)
+	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Errorf("chats after store back = %v, want both", got)
+	}
+	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
+		t.Errorf("GET = %d, confirmed %v; want to be asked over the chats that came back", status, confirmed)
+	}
+}
+
 // Also where that could not be written down, as on a full disk.
 func TestStoreMadeAt_IsNowForChatsFromElsewhere(t *testing.T) {
 	db := testsupport.ChatDB(t, t.TempDir())

@@ -143,7 +143,11 @@ insert into turns(log, turn)
 select distinct log, turn from entries where log in (select id from logs where kind <> 'run' and gone = 0)`)
 		return errors.Join(err, memoriesBack(ctx, nil, tx))
 	},
-	WentBack: memoriesBack,
+	// The chats of before were asked about long ago, over other settings than those of today.
+	WentBack: func(ctx context.Context, before, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `delete from asked`)
+		return errors.Join(err, memoriesBack(ctx, before, tx))
+	},
 }
 
 // memoriesBack has the next start write the saved memories into the files of the Bots.
