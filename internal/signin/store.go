@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/cplieger/go/core/sealed"
@@ -33,7 +35,7 @@ create table kiro_sign_ins (
   credential text
 ) strict;
 `}},
-	Secret: []string{"kiro_sign_ins.credential"},
+	Secret: []string{"kiro_sign_ins.credential"}, Sealed: []string{"kiro_sign_ins.credential"},
 }
 
 // file is marotte.db as the store has it.
@@ -49,6 +51,8 @@ type keys interface {
 
 // User text for a sign-in Open could not use. What is saved is kept either way.
 const (
+	textNoKey      = "The saved sign-in does not open: "
+	textNoKeySave  = "marotte could not save the sign-in: "
 	textShut       = "The saved sign-in cannot be read now; the server log has the details."
 	textUnreadable = "The saved sign-in could not be read. Sign in again to replace it."
 )
@@ -64,6 +68,26 @@ type saved struct {
 	lapsed     bool
 }
 
+// errKey is a key file that cannot be used. Its text is a sentence for the page.
+var errKey = errors.New("no key")
+
+func (v *Vault) sealer(ctx context.Context) (*sealed.Sealer, error) {
+	seal, err := v.keys.Sealer(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errKey, err)
+	}
+	return seal, nil
+}
+
+// keyText is lead with why the key file cannot be used, or else when err is another fault.
+func keyText(err error, lead, other string) string {
+	if !errors.Is(err, errKey) {
+		return other
+	}
+	return lead + strings.TrimPrefix(err.Error(), errKey.Error()+": ")
+}
+
+// load reads what is saved into each slot that has no sign-in yet.
 func (v *Vault) load(ctx context.Context) {
 	var rows []saved
 	err := v.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
@@ -75,14 +99,19 @@ func (v *Vault) load(ctx context.Context) {
 	})
 	var seal *sealed.Sealer
 	if err == nil && len(rows) > 0 {
-		seal, err = v.keys.Sealer(ctx)
+		seal, err = v.sealer(ctx)
 	}
 	if err != nil {
 		slog.Error("sign-in: the saved sign-in cannot be read", "error", err)
 		for _, s := range v.slots {
-			s.unavailable = textShut
+			v.takeSaved(s, nil, keyText(err, textNoKey, textShut))
 		}
 		return
+	}
+	for id, s := range v.slots {
+		if !slices.ContainsFunc(rows, func(r saved) bool { return r.backend == id }) {
+			v.takeSaved(s, nil, "")
+		}
 	}
 	for _, r := range rows {
 		s := v.slots[r.backend]
@@ -97,11 +126,45 @@ func (v *Vault) load(ctx context.Context) {
 		}
 		if err != nil {
 			slog.Error("sign-in: a saved sign-in is not usable", "backend", r.backend, "error", err)
-			s.unavailable = textUnreadable
+			v.takeSaved(s, nil, textUnreadable)
 			continue
 		}
-		rec := &record{cred: c, gen: v.gens.Add(1), lapsed: r.lapsed}
-		s.desired, s.effective = rec, rec
+		v.takeSaved(s, &record{cred: c, gen: v.gens.Add(1), lapsed: r.lapsed}, "")
+	}
+}
+
+// takeSaved gives s the saved record, or the reason why it has none, unless somebody has signed in meanwhile.
+func (v *Vault) takeSaved(s *slot, r *record, unavailable string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.desired == nil {
+		s.desired, s.effective, s.unavailable = r, r, unavailable
+	}
+}
+
+// Reload reads the saved sign-ins again that could not be used, once the key file is another one, and tells who listens.
+func (v *Vault) Reload(ctx context.Context) {
+	from := map[BackendID]StatusKind{}
+	for id, s := range v.slots {
+		s.mu.Lock()
+		if kind := s.kindLocked(); kind == statusUnavailable {
+			from[id] = kind
+		}
+		s.mu.Unlock()
+	}
+	if len(from) == 0 {
+		return
+	}
+	v.load(ctx)
+	for id := range from {
+		s := v.slots[id]
+		s.mu.Lock()
+		c := Change{Backend: id, From: from[id], To: s.kindLocked(), AccountPending: s.accountPendingLocked()}
+		t := v.ticket()
+		at, a := v.noteAnswerLocked(s)
+		s.mu.Unlock()
+		v.deliver(t, c)
+		v.deliverAnswer(at, id, a)
 	}
 }
 
@@ -113,7 +176,7 @@ func (v *Vault) save(ctx context.Context, id BackendID, r *record) error {
 			return err
 		})
 	}
-	seal, err := v.keys.Sealer(ctx)
+	seal, err := v.sealer(ctx)
 	if err != nil {
 		return err
 	}
@@ -283,7 +346,7 @@ func publishFailure(j *job, err error) {
 	}
 	slog.Error("sign-in: the sign-in could not be saved", "backend", id, "error", err)
 	s.mu.Lock()
-	s.endAttemptLocked(j.attempt, AttemptFailed, textSaveFailed)
+	s.endAttemptLocked(j.attempt, AttemptFailed, keyText(err, textNoKeySave, textSaveFailed))
 	s.mu.Unlock()
 }
 

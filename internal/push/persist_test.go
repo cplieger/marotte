@@ -129,6 +129,48 @@ func TestAKeyThatDoesNotOpenIsKept(t *testing.T) {
 	wantDevices(t, again, "once the key file is back", chromeDevice)
 }
 
+// Under a new key the devices are of no use, and marotte sends again without a restart.
+func TestForget_MakesRoomForANewKey(t *testing.T) {
+	db := testsupport.SetupDB(t, Part)
+	first := serviceOn(t.Context(), t, db)
+	subscribed(t, first, chromeDevice)
+	seal, err := db.Keys().Sealer(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	forget := func(k *sealed.Sealer) {
+		t.Helper()
+		if err := Forget(t.Context(), db.Setup(), k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forget(seal)
+	wantDevices(t, serviceOn(t.Context(), t, db), "with the key that fits", chromeDevice)
+
+	var k keys = noKey{}
+	off := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
+	k = sealerOf{sealed.New([32]byte{7})}
+	off.Reload(t.Context())
+	if off.publicKey() != "" {
+		t.Error("push is on with a key that does not open")
+	}
+	forget(sealed.New([32]byte{7}))
+	off.Reload(t.Context())
+	if off.publicKey() == "" || off.publicKey() == first.publicKey() || off.HasSubscribers() {
+		t.Errorf("public key %q, devices %v; want a new key and none", off.publicKey(), off.HasSubscribers())
+	}
+	subscribed(t, off, firefoxDevice)
+}
+
+type sealerOf struct{ s *sealed.Sealer }
+
+func (s sealerOf) Sealer(context.Context) (*sealed.Sealer, error) { return s.s, nil }
+
+// swapped is the key file as it is now.
+type swapped struct{ k *keys }
+
+func (s swapped) Sealer(ctx context.Context) (*sealed.Sealer, error) { return (*s.k).Sealer(ctx) }
+
 func TestARestoredFileGetsANewKey(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
 	first := serviceOn(t.Context(), t, db)

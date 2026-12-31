@@ -110,6 +110,17 @@ export const restartEngine = apiAction<void, true>({
   success: false,
 });
 
+/** A person's word that the key file from before is lost (key-file.ts). */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
+export const newKeyFile = apiAction<void, true>({
+  name: "settings.new_key",
+  effect: "write",
+  request: () => ({ method: "POST", path: "/api/key-file/new" }),
+  decode: () => true,
+  error: (_args, err) => serverSentence(err, "Could not begin with a new key"),
+  success: false,
+});
+
 /** Which settings a yes is about, read after every save sent before it. */
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const readSettingSections = apiAction<void, SectionList>({

@@ -77,9 +77,8 @@ type Service struct {
 	lastPush map[pushDebounceKey]time.Time
 	subs     map[string]marotte.PushSubscription
 	prefs    map[marotte.PushKind]bool
-	// vapidPriv signs, and is nil while push is off. Only New sets it.
-	vapidPriv *ecdsa.PrivateKey
-	vapidPub  string
+	// vapid is the pair that signs, nil while push is off.
+	vapid atomic.Pointer[vapidPair]
 	// presence is the ledger's input: each profile's liveness and its pages' views. nil reads
 	// every profile gone, so every subscription is pushed at raise: the fail-open direction.
 	presence *Presence
@@ -138,12 +137,23 @@ func New(ctx context.Context, set *settings.Store, f file, k keys, subject strin
 		// capability token; ssrf's policy deletes it (TestPushRedirectCarriesNoEndpoint).
 		CheckRedirect: ssrf.SafeRedirectPolicy(checkPushRedirect),
 	}
-	if err := s.load(ctx); err != nil {
-		slog.Error("push: the key or the devices cannot be read, so push is off until a restart", "error", err)
-		s.vapidPriv, s.vapidPub = nil, ""
-	}
-	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapidPriv != nil)
+	s.Reload(ctx)
 	return s
+}
+
+// Reload reads the key and the devices while push is off, once the key file is another one.
+func (s *Service) Reload(ctx context.Context) {
+	s.devices.Lock()
+	defer s.devices.Unlock()
+	if s.vapid.Load() != nil {
+		return
+	}
+	if err := s.load(ctx); err != nil {
+		slog.Error("push: the key or the devices cannot be read, so push is off", "error", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapid.Load() != nil)
 }
 
 func checkPushRedirect(req *http.Request, via []*http.Request) error {
@@ -163,7 +173,18 @@ func (s *Service) Close() {
 }
 
 // publicKey returns the VAPID public key used for push subscription registration.
-func (s *Service) publicKey() string { return s.vapidPub }
+func (s *Service) publicKey() string {
+	if pair := s.vapid.Load(); pair != nil {
+		return pair.public
+	}
+	return ""
+}
+
+// vapidPair is the key pair the push services know marotte by.
+type vapidPair struct {
+	signs  *ecdsa.PrivateKey
+	public string
+}
 
 // SetPreferences sets the enabled flag of each kind prefs names; a kind it omits keeps its flag.
 func (s *Service) SetPreferences(prefs map[marotte.PushKind]bool) {
@@ -201,7 +222,7 @@ func (s *Service) HasSubscribers() bool {
 func (s *Service) Wants(kind marotte.PushKind) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.vapidPriv != nil && kind.Valid() && s.prefs[kind] && len(s.subs) > 0
+	return s.vapid.Load() != nil && kind.Valid() && s.prefs[kind] && len(s.subs) > 0
 }
 
 // kindRegistry is the single source of truth for push kinds.

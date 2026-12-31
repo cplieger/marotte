@@ -68,6 +68,7 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	marotte.EngineReasonAccountSwitch:    "the new Kiro account",
 	marotte.EngineReasonSignOut:          "the sign-out",
 	marotte.EngineReasonIdentityProvider: "the organization provider change",
+	marotte.EngineReasonSecretStore:      "the key file",
 }
 
 // engineReasonLabel is r's label, or r itself when it has none.
@@ -97,7 +98,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		Features:          features,
 		HeapMiB:           v.EngineHeapMiB,
 		AgentMemoryMiB:    commandMemory,
-		SecretStorage:     rt.inbound.secrets != nil,
+		SecretStorage:     rt.inbound.secrets.Load() != nil,
 		Knowledge:         v.KnowledgeEnabled,
 		DisableTelemetry:  telemetryOff,
 		DebugLogs:         v.DebugLogs,
@@ -132,6 +133,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		marotte.EngineReasonAccountSwitch:    strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:          strconv.FormatBool(rt.signin.signOutPending()),
 		marotte.EngineReasonIdentityProvider: strconv.FormatBool(rt.identityProviderFenced()),
+		marotte.EngineReasonSecretStore:      strconv.FormatBool(rt.inbound.secrets.Load() != nil),
 	}
 	return engineSpec{opts: opts, fingerprint: fp, trustUnknown: trustUnknown}
 }

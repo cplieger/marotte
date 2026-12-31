@@ -90,6 +90,45 @@ func TestLoad_AnUnusableSignInIsKeptUntilASignInReplacesIt(t *testing.T) {
 	}
 }
 
+// TestReload_TakesUpWhatOpensNow: a key file that is right again gives each saved sign-in back without a restart, tells who
+// listens, and leaves one that somebody made meanwhile alone.
+func TestReload_TakesUpWhatOpensNow(t *testing.T) {
+	fa, fb := newFake(nil, "cb", "_test/auth/token"), newFake(nil, "cb2", "_test/auth/token2")
+	h := newHarness(t, fa, fb)
+	h.signIn(fa, approval{cred: credOf(t, h.account("alice"))})
+	h.close()
+	keys := h.keys
+	h.keys = brokenKeys{}
+	h.open()
+	h.v.Reload(t.Context())
+	if st := h.v.Status("cb"); st.Kind != statusUnavailable {
+		t.Fatalf("cb without the key = %+v, want unavailable", st)
+	}
+	changes := make(chan Change, 4)
+	h.v.OnChange(func(c Change) { changes <- c })
+	h.v.keys = keys
+	h.v.Reload(t.Context())
+	if got := emailOf(h.v.Status("cb")); got != "alice@example.com" {
+		t.Errorf("cb = %q, want alice", got)
+	}
+	if st := h.v.Status("cb2"); st.Kind != StatusSignedOut {
+		t.Errorf("cb2 = %+v, want signed_out: nothing is saved for it", st)
+	}
+	got := map[BackendID]StatusKind{}
+	for range 2 {
+		c := <-changes
+		got[c.Backend] = c.To
+	}
+	if got["cb"] != StatusSignedIn || got["cb2"] != StatusSignedOut {
+		t.Errorf("told %v", got)
+	}
+	h.signIn(fa, approval{cred: credOf(t, h.account("bob"))})
+	h.v.Reload(t.Context())
+	if got := emailOf(h.v.Status("cb")); got != "bob@example.com" {
+		t.Errorf("cb after a new sign-in = %q, want bob", got)
+	}
+}
+
 // TestLoad_ARowWithNoCredentialIsSignedOut is the start after a restore, whose backup holds no secret.
 func TestLoad_ARowWithNoCredentialIsSignedOut(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
@@ -121,12 +160,16 @@ func TestLoad_AStoreOrKeyThatCannotBeReadChangesNothing(t *testing.T) {
 			keys := h.keys
 			damage(h)
 			h.open()
-			if st := h.v.Status("cb"); st.Kind != statusUnavailable || st.Reason != textShut {
-				t.Errorf("cb = %+v, want unavailable with %q", st, textShut)
+			shut, notSaved := textShut, textSaveFailed
+			if name == "key" {
+				shut, notSaved = textNoKey+errFault.Error(), textNoKeySave+errFault.Error()
+			}
+			if st := h.v.Status("cb"); st.Kind != statusUnavailable || st.Reason != shut {
+				t.Errorf("cb = %+v, want unavailable with %q", st, shut)
 			}
 			st := h.signIn(fb, approval{cred: credOf(t, h.account("bob"))})
-			if st.Kind != statusUnavailable || st.Reason != textShut || st.SignIn.State != AttemptFailed || st.SignIn.Error != textSaveFailed {
-				t.Errorf("cb2 after a sign-in = %+v, want unavailable with %q and the attempt failed with %q", st, textShut, textSaveFailed)
+			if st.Kind != statusUnavailable || st.Reason != shut || st.SignIn.State != AttemptFailed || st.SignIn.Error != notSaved {
+				t.Errorf("cb2 after a sign-in = %+v, want unavailable with %q and the attempt failed with %q", st, shut, notSaved)
 			}
 			h.close()
 			h.file.set(func(f *faultFile) { f.shut = nil })

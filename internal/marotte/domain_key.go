@@ -1,0 +1,24 @@
+package marotte
+
+// KeyFault is what is wrong with the key file, by its name in /healthz.
+type KeyFault string
+
+// The faults. While one stands no secret opens and none is saved.
+const (
+	KeyFine    KeyFault = ""
+	KeyMissing KeyFault = "key_file_missing" // and something is sealed with it
+	KeyForeign KeyFault = "key_file_foreign" // it is that of another installation
+)
+
+// KeyFile is how the key file stands, and what has to be entered again with a new one.
+type KeyFile struct {
+	Fault KeyFault `json:"fault"`
+	// Path is where the file has to be on the server.
+	Path        string `json:"path"`
+	KiroSignIns int    `json:"kiro_sign_ins"`
+	GitAccounts int    `json:"git_accounts"`
+	// ToolSecrets are the sign-ins and secrets of MCP servers.
+	ToolSecrets int `json:"tool_secrets"`
+	// Browsers are those that get notifications.
+	Browsers int `json:"browsers"`
+}

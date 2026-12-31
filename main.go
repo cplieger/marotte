@@ -90,8 +90,8 @@ func runSubcommand(args []string) (code int, ran bool) {
 	switch args[0] {
 	default:
 		// The word is not repeated: it can be a secret that stands in the wrong place.
-		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s and %s\n",
-			composition.HealthCommand, composition.StoreCommand)
+		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s, %s and %s\n",
+			composition.HealthCommand, composition.StoreCommand, composition.AdminCommand)
 		return 2, true
 	case forges.HelperCommand:
 		return forges.RunCredentialHelper(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr), true
@@ -99,6 +99,8 @@ func runSubcommand(args []string) (code int, ran bool) {
 		return composition.RunPaths(os.Stdout, os.Stderr), true
 	case composition.HealthCommand:
 		return composition.RunHealth(os.Stderr), true
+	case composition.AdminCommand:
+		return composition.RunAdmin(context.Background(), args[1:], os.Stdout, os.Stderr), true
 	case composition.StoreCommand:
 		return composition.RunStore(context.Background(), args[1:], os.Stdout, os.Stderr), true
 	}

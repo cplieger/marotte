@@ -182,7 +182,7 @@ func TestSend_UnknownKindRejected(t *testing.T) {
 func TestSend_SkipsWhilePushIsOff(t *testing.T) {
 	s := newService(t.Context(), t)
 	s.mu.Lock()
-	s.vapidPriv = nil
+	s.vapid.Store(nil)
 	s.mu.Unlock()
 
 	send(t, s, &marotte.NotificationPayload{Kind: marotte.PushKindAgentFinished, Title: "title", Body: "body"})

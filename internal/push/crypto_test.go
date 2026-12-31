@@ -69,7 +69,7 @@ func TestVAPIDHeader(t *testing.T) {
 		t.Fatalf("sig length = %d, want 64", len(sigBytes))
 	}
 	hash := sha256.Sum256([]byte(segments[0] + "." + segments[1]))
-	if !ecdsa.Verify(&s.vapidPriv.PublicKey, hash[:], decodeBigInt(sigBytes[:32]), decodeBigInt(sigBytes[32:])) {
+	if !ecdsa.Verify(&s.vapid.Load().signs.PublicKey, hash[:], decodeBigInt(sigBytes[:32]), decodeBigInt(sigBytes[32:])) {
 		t.Fatal("signature verification failed")
 	}
 }

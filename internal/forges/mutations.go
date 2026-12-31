@@ -180,7 +180,7 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id, account 
 		return SignedOut{}, err
 	}
 	if out.TokenEnded = removed.Revoked; unusable {
-		m.reload(dctx) // before the row goes from memory: a load under way may have read it when it was still there
+		m.Reload(dctx) // before the row goes from memory: a load under way may have read it when it was still there
 	}
 	m.mu.Lock()
 	delete(m.conns, id)

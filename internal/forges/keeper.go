@@ -46,7 +46,7 @@ func (k *Keeper) pass(ctx context.Context) {
 	m.mu.RUnlock()
 	slog.Info("forges: keeper pass started", "connections", total)
 	if unread {
-		m.reload(ctx)
+		m.Reload(ctx)
 	}
 	checked, changed := 0, 0
 	for _, id := range m.toCheck() {

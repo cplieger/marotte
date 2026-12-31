@@ -14,8 +14,8 @@ const (
 )
 
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
-// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut or
-// EngineReasonIdentityProvider.
+// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut,
+// EngineReasonIdentityProvider or EngineReasonSecretStore.
 type EngineReason string
 
 const (
@@ -28,6 +28,9 @@ const (
 	// EngineReasonIdentityProvider means the organization identity provider changed after the running engine began,
 	// so that engine can no longer save an organization sign-in.
 	EngineReasonIdentityProvider EngineReason = "identity_provider"
+	// EngineReasonSecretStore means that marotte can keep the sign-ins of MCP servers again, which the running engine was
+	// not told.
+	EngineReasonSecretStore EngineReason = "secret_store"
 )
 
 // EngineStatus is GET /api/engine's answer and the engine_status event's payload.

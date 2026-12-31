@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/lifecycle"
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
@@ -102,7 +103,9 @@ type App struct {
 	stopStoreSweep  func()
 	stopSearchIndex func()
 	stopBackups     func()
-	closeStore      func()
+	// stopKeyLook stops the look for a key file that was put back.
+	stopKeyLook func()
+	closeStore  func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
@@ -174,7 +177,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)
 	// Without the key marotte starts all the same, and who needs it says why.
-	seal, _ := db.Keys().Sealer(ctx)
+	key := newKeyFile(ctx, db)
+	seal, err := db.Keys().Sealer(ctx)
+	if err != nil {
+		seal = sealed.NewEphemeral() // the places in a list of the calls need one until the next start
+	}
 	settingsCalls, err := set.Handler(seal)
 	if err != nil {
 		return nil, fmt.Errorf("the calls of the settings: %w", err)
@@ -317,6 +324,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	adminMux := http.NewServeMux()
 	forgesManager.RegisterGit(adminMux)
+	key.changed = func(ctx context.Context) {
+		vault.Reload(ctx)
+		h.ReopenSecretStore(ctx)
+		pushSvc.Reload(ctx)
+		forgesManager.Reload(ctx)
+	}
+	key.registerNewKey(adminMux)
+	stopKeyLook := runBackground(appCtx, "key file", key.run)
 	stopAdmin := serveAdmin(socket, adminMux)
 
 	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), set.MayDelete, func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
@@ -411,6 +426,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
 		server.WithChatBackups(backups.page),
+		server.WithKeyFile(key),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),
@@ -481,6 +497,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopStoreSweep:        stopStoreSweep,
 		stopSearchIndex:       stopSearchIndex,
 		stopBackups:           stopBackups,
+		stopKeyLook:           stopKeyLook,
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -632,6 +649,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopStoreSweep)
 	callIfSet(a.stopSearchIndex)
 	callIfSet(a.stopBackups)
+	callIfSet(a.stopKeyLook)
 	// After the runtime's teardown, which may still call the vault, and before the database closes: the vault saves a
 	// renewal last.
 	callIfSet(a.waitSignIn)

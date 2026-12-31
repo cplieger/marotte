@@ -73,6 +73,10 @@ func (InterruptMode) Values() []string {
 	return strings.Split("steer,queue", ",")
 }
 
+func (KeyFault) Values() []string {
+	return strings.Split(",key_file_missing,key_file_foreign", ",")
+}
+
 func (KiroNoticeSeverity) Values() []string {
 	return strings.Split("info,warning,critical", ",")
 }

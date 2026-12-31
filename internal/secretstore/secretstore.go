@@ -43,7 +43,7 @@ create table tool_secrets (
   value text
 ) strict;
 `}},
-	Secret: []string{"tool_secrets.value"},
+	Secret: []string{"tool_secrets.value"}, Sealed: []string{"tool_secrets.value"},
 }
 
 // file is marotte.db as the store has it.

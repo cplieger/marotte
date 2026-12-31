@@ -249,6 +249,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReferencesPayload](),
 	wiregen.TypeRef[marotte.ChatBackup](),
 	wiregen.TypeRef[marotte.ChatBackups](),
+	wiregen.TypeRef[marotte.KeyFile](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
 	wiregen.TypeRef[marotte.AccountExtra](),
 	wiregen.TypeRef[marotte.AccountUsage](),
@@ -496,6 +497,7 @@ var wireTypes = []wiregen.Type{
 // both languages.
 var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[marotte.SettingsFault](),
+	wiregen.StringEnum[marotte.KeyFault](),
 	wiregen.StringEnum[marotte.ToolKind](),
 	wiregen.StringEnum[marotte.ToolStatus](),
 	// The load card's glyph is picked by it, so the icon table must be total.

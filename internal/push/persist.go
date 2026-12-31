@@ -35,7 +35,7 @@ create table push_devices (
   subscription text
 ) strict;
 `}},
-	Secret: []string{"push_key.private", "push_devices.subscription"},
+	Secret: []string{"push_key.private", "push_devices.subscription"}, Sealed: []string{"push_key.private", "push_devices.subscription"},
 }
 
 // file is marotte.db as the store has it.
@@ -49,7 +49,7 @@ type keys interface {
 	Sealer(ctx context.Context) (*sealed.Sealer, error)
 }
 
-// errOff refuses a device while push is off for this boot.
+// errOff refuses a device while push is off.
 var errOff = errors.New("notifications are off, because their key or the devices could not be read; the server log says why")
 
 var errNotSaved = errors.New("this browser could not be saved for notifications; the server log says why")
@@ -71,12 +71,15 @@ func (s *Service) load(ctx context.Context) error {
 		return err
 	}
 	key, devices, err := s.saved(ctx)
+	var pair *vapidPair
 	if err == nil {
-		err = s.takeKey(ctx, seal, key)
+		pair, err = s.takeKey(ctx, seal, key)
 	}
 	if err != nil {
 		return err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for id, text := range devices {
 		var sub marotte.PushSubscription
 		opened, _, err := seal.OpenAtRest(purpose("subscription", id), text)
@@ -90,6 +93,7 @@ func (s *Service) load(ctx context.Context) error {
 		}
 		s.subs[sub.Endpoint] = sub
 	}
+	s.vapid.Store(pair)
 	return nil
 }
 
@@ -112,20 +116,20 @@ func (s *Service) saved(ctx context.Context) (key string, devices map[string]str
 
 // takeKey takes the saved key, or makes one. A key that does not open is kept, since another key file may lie there by
 // mistake, and no backup holds it.
-func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string) error {
+func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string) (*vapidPair, error) {
 	if text != "" {
 		raw, _, err := seal.OpenAtRest(purpose("private", ""), text)
 		if err != nil {
-			return fmt.Errorf("the saved key for notifications does not open with the key file: %w", err)
+			return nil, fmt.Errorf("the saved key for notifications does not open with the key file: %w", err)
 		}
-		return s.adopt(raw)
+		return pairOf(raw)
 	}
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if text, err = seal.SealAtRest(purpose("private", ""), priv.Bytes()); err != nil {
-		return err
+		return nil, err
 	}
 	err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, execErr := tx.ExecContext(ctx, `
@@ -133,29 +137,49 @@ insert into push_key(one, private) values(1, ?) on conflict(one) do update set p
 		return execErr
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	slog.Info("push: generated VAPID keys")
-	return s.adopt(priv.Bytes())
+	return pairOf(priv.Bytes())
 }
 
-// adopt signs with the private key raw from now on.
-func (s *Service) adopt(raw []byte) error {
+// pairOf is the pair of the private key raw.
+func pairOf(raw []byte) (*vapidPair, error) {
 	priv, err := ecdh.P256().NewPrivateKey(raw)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	signs, err := ecdhToECDSA(priv)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	s.vapidPriv, s.vapidPub = signs, base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
-	return nil
+	return &vapidPair{signs: signs, public: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())}, nil
+}
+
+// Forget deletes the saved key and the devices, when the key does not open with seal: with another one no push service
+// takes what marotte sends to them. The next Reload, or start, makes a new key.
+func Forget(ctx context.Context, f file, seal *sealed.Sealer) error {
+	return f.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		text, found, err := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (text string, err error) {
+			err = rs.Scan(&text)
+			return text, err
+		},
+			`select private from push_key where private is not null`)
+		if err != nil || !found {
+			return err
+		}
+		if _, _, openErr := seal.OpenAtRest(purpose("private", ""), text); openErr == nil {
+			return nil
+		}
+		_, keyErr := tx.ExecContext(ctx, `delete from push_key`)
+		_, devErr := tx.ExecContext(ctx, `delete from push_devices`)
+		return errors.Join(keyErr, devErr)
+	})
 }
 
 // Subscribe saves a device. One that is there is replaced.
 func (s *Service) Subscribe(sub marotte.PushSubscription) error {
-	if s.vapidPriv == nil {
+	if s.vapid.Load() == nil {
 		return errOff
 	}
 	s.devices.Lock()

@@ -27,7 +27,7 @@ func clientSecretHub(t *testing.T) (*Runtime, *fakeBridge) {
 	h, _, _ := newTestHub(t)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	joinInflight(h)
-	h.mcpRegistry.clientSecrets = true
+	h.mcpRegistry.clientSecrets = func() bool { return true }
 	h.SetMCPOAuthClients(fakeOAuthClients{
 		"linear": {URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"},
 		"issued": {URL: "https://mcp.issued.example/mcp", ClientID: "svc", Issuer: "https://auth.issued.example"},
@@ -74,7 +74,7 @@ func TestClientSecret_PutSendsURLAndClientIDToTheEngine(t *testing.T) {
 	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"  "}`).Code; code != http.StatusBadRequest {
 		t.Errorf("blank secret = %d, want 400", code)
 	}
-	h.mcpRegistry.clientSecrets = false
+	h.mcpRegistry.clientSecrets = func() bool { return false }
 	if code := sendClientSecret(h, http.MethodPut, `{"server":"linear","url":"https://mcp.linear.example/mcp","clientId":"marotte-client","secret":"x"}`).Code; code != http.StatusConflict {
 		t.Errorf("no credential store = %d, want 409", code)
 	}

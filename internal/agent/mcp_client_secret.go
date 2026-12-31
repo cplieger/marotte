@@ -88,7 +88,7 @@ const maxIssuerBytes = 512
 // authorizationServer pin, expanded as kiro-cli expands the running config's issuer: kiro-cli compares the parameter
 // unexpanded, so a literal ${VAR} pin would refuse every later connect and set.
 func (reg *mcpRegistry) callClientSecret(ctx context.Context, method string, client mcp.OAuthClient, secret string) error {
-	if !reg.clientSecrets {
+	if !reg.clientSecrets() {
 		return errNoSecretStore
 	}
 	h, release, ok := reg.engine.tryDoor()

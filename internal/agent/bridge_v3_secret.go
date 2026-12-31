@@ -22,17 +22,28 @@ import (
 
 // openSecretStore opens the one store every engine generation's sessions share, nil without a database or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-// The error is the failed open's, nil without a database.
-func openSecretStore(ctx context.Context, db *store.DB) (*secretstore.Store, error) {
+func openSecretStore(ctx context.Context, db *store.DB) *secretstore.Store {
 	if db == nil {
-		return nil, nil
+		return nil
 	}
 	s, err := secretstore.New(ctx, db.Setup(), db.Keys())
 	if err != nil {
 		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
-		return nil, err
+		return nil
 	}
-	return s, nil
+	return s
+}
+
+// ReopenSecretStore opens the store that could not be opened, once the key file is another one. The engine is offered it
+// at its next start, which waits until it is idle.
+func (rt *Runtime) ReopenSecretStore(ctx context.Context) {
+	if rt.inbound.secrets.Load() != nil {
+		return
+	}
+	if s := openSecretStore(ctx, rt.db); s != nil {
+		rt.inbound.secrets.Store(s)
+		rt.engine.refresh(ctx)
+	}
 }
 
 // IdentityProviderChange is what fences every stored organization session for a provider change, nil without a
@@ -40,14 +51,15 @@ func openSecretStore(ctx context.Context, db *store.DB) (*secretstore.Store, err
 // open it refuses every change, a first set-up included: the file may still hold the previous provider's grant, which the next start that
 // opens it would serve beside the new provider.
 func (rt *Runtime) IdentityProviderChange() func(hadProvider bool) (mcp.GrantChange, error) {
-	if rt.inbound.secretsErr != nil {
-		return func(bool) (mcp.GrantChange, error) { return nil, mcp.ErrGrantStoreUnopened }
-	}
-	if rt.inbound.secrets == nil {
+	if rt.db == nil {
 		return nil
 	}
 	return func(hadProvider bool) (mcp.GrantChange, error) {
-		change := rt.inbound.secrets.BeginIdentityProviderChange(hadProvider)
+		secrets := rt.inbound.secrets.Load()
+		if secrets == nil {
+			return nil, mcp.ErrGrantStoreUnopened
+		}
+		change := secrets.BeginIdentityProviderChange(hadProvider)
 		if !hadProvider {
 			return change, nil
 		}
@@ -89,7 +101,7 @@ func (c *engineGrantChange) End() {
 // ended (EngineReasonIdentityProvider).
 func (rt *Runtime) identityProviderFenced() bool {
 	_, gen := rt.engine.current()
-	return rt.inbound.secrets.IdentityProviderFenced(gen)
+	return rt.inbound.secrets.Load().IdentityProviderFenced(gen)
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.
@@ -118,14 +130,14 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 	}
 	switch msg.Method {
 	case methodKiroSecretGet:
-		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets, gen, msg.Params), nil)
+		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets.Load(), gen, msg.Params), nil)
 		return true
 	case methodKiroSecretStore:
-		result, err := secretStoreResult(ctx, in.secrets, gen, msg.Params)
+		result, err := secretStoreResult(ctx, in.secrets.Load(), gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	case methodKiroSecretDelete:
-		result, err := secretDeleteResult(ctx, in.secrets, gen, msg.Params)
+		result, err := secretDeleteResult(ctx, in.secrets.Load(), gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	default:

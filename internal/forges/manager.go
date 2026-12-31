@@ -388,7 +388,7 @@ func (m *Manager) save(ctx context.Context, next *connection) error {
 	return nil
 }
 
-// Load reads the rows. It sends nothing: the keeper's first pass connects them. It never notifies; reload does.
+// Load reads the rows. It sends nothing: the keeper's first pass connects them. It never notifies; Reload does.
 func (m *Manager) Load(ctx context.Context) {
 	m.loading.Lock()
 	m.load(ctx)
@@ -396,9 +396,9 @@ func (m *Manager) Load(ctx context.Context) {
 	m.reconcileGit(ctx)
 }
 
-// reload is the keeper's Load while no row can be used: it notifies once when any row's view changed. Once another load
+// Reload is the Load while no row can be used: it notifies once when any row's view changed. Once another load
 // has repaired that, it does nothing, since its rows would lack who has signed in since.
-func (m *Manager) reload(ctx context.Context) {
+func (m *Manager) Reload(ctx context.Context) {
 	m.loading.Lock()
 	m.mu.RLock()
 	healthy := m.health == ""

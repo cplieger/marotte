@@ -22,11 +22,13 @@ const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
 const REASON_SIGN_OUT = "sign_out";
 const REASON_IDENTITY_PROVIDER = "identity_provider";
+const REASON_SECRET_STORE = "secret_store";
 const NO_ROW: ReadonlySet<string> = new Set([
   REASON_KIRO_CLI_VERSION,
   REASON_ACCOUNT_SWITCH,
   REASON_SIGN_OUT,
   REASON_IDENTITY_PROVIDER,
+  REASON_SECRET_STORE,
 ]);
 
 interface EngineRow {
@@ -120,6 +122,11 @@ export function restartPendingText(reasons: readonly string[]): string {
   }
   if (provider) {
     sentences.push("The organization sign-in change applies after the agent engine restarts.");
+  }
+  if (reasons.includes(REASON_SECRET_STORE)) {
+    sentences.push(
+      "marotte keeps the sign-ins of MCP servers again after the agent engine restarts.",
+    );
   }
   sentences.push("It restarts by itself when nothing is running.");
   return sentences.join(" ");

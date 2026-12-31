@@ -47,6 +47,7 @@ type Server struct {
 	mcpStatus    routeHandler
 	accountUsage AccountUsageProvider
 	chatBackups  func(context.Context) marotte.ChatBackups
+	keyFile      keyFile
 	policy       policyProvider
 	policyReload policyReloader
 	// governance answers the administrator's lock map; nil means nothing is locked.
@@ -171,6 +172,16 @@ func WithSSH(r routeHandler) Option { return func(s *Server) { s.ssh = r } }
 
 // WithTools sets the source of the tools engine backing the /api/tools surface.
 func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src } }
+
+// keyFile is the file every saved secret is sealed with.
+type keyFile interface {
+	Fault() marotte.KeyFault
+	State(ctx context.Context) (marotte.KeyFile, error)
+	BeginAnew(ctx context.Context) error
+}
+
+// WithKeyFile sets the key file; nil leaves its routes unmounted and /healthz without its leg.
+func WithKeyFile(k keyFile) Option { return func(s *Server) { s.keyFile = k } }
 
 // WithChatBackups sets the source of GET /api/backups; nil leaves it unmounted.
 func WithChatBackups(read func(context.Context) marotte.ChatBackups) Option {
@@ -415,6 +426,10 @@ func (s *Server) routes() *http.ServeMux {
 	if s.chatBackups != nil {
 		mux.HandleFunc("/api/backups", s.handleChatBackups)
 	}
+	if s.keyFile != nil {
+		mux.HandleFunc("/api/key-file", s.handleKeyFile)
+		mux.HandleFunc("/api/key-file/new", s.handleNewKey)
+	}
 	s.push.RegisterRoutes(mux)
 	if s.preview != nil {
 		s.preview.RegisterRoutes(mux)
@@ -623,6 +638,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
 		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},
+	}
+	if s.keyFile != nil {
+		if fault := s.keyFile.Fault(); fault != marotte.KeyFine {
+			checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return false }), Reason: string(fault)})
+		}
 	}
 	for _, reason := range []string{reasonInstalling, reasonRetrying, reasonUnavailable, reasonSettings} {
 		checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return kiroFault != reason }), Reason: reason})

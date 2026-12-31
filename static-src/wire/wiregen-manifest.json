@@ -7815,6 +7815,86 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFault"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbKeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFault"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbKeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeKeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFine"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyForeign"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyMissing"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "KiroDefault"
       },
       "ts": {

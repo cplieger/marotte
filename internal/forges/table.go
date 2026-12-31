@@ -33,7 +33,7 @@ create table forge_connections (
   credential text
 ) strict;
 `}},
-	Secret: []string{"forge_connections.client_key", "forge_connections.credential"},
+	Secret: []string{"forge_connections.client_key", "forge_connections.credential"}, Sealed: []string{"forge_connections.client_key", "forge_connections.credential"},
 }
 
 // file is marotte.db as the store has it.

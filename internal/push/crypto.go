@@ -22,7 +22,11 @@ const vapidExpWindow = 12 * 60 * 60
 // vapidHeader constructs the VAPID Authorization header (RFC 8292) for
 // the given endpoint using the service's cached VAPID key pair.
 func (s *Service) vapidHeader(endpoint string) (string, error) {
-	return buildVAPIDHeader(s.vapidPriv, s.vapidPub, s.subject, endpoint)
+	pair := s.vapid.Load()
+	if pair == nil {
+		return "", errOff
+	}
+	return buildVAPIDHeader(pair.signs, pair.public, s.subject, endpoint)
 }
 
 // ecdhToECDSA converts an ECDH P-256 private key to an ECDSA private key, so a

@@ -154,7 +154,7 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 			}
 			s.mu.Lock()
 			if tc.off {
-				s.vapidPriv = nil
+				s.vapid.Store(nil)
 			}
 			s.mu.Unlock()
 			if got := s.Wants(tc.kind); got != tc.want {

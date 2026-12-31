@@ -322,7 +322,7 @@ func (s *Service) peekSend(notifyType marotte.PushKind, subject marotte.PushSubj
 func (s *Service) pushGates(notifyType marotte.PushKind, subject marotte.PushSubject, stamp bool) pushVerdict {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.vapidPriv == nil {
+	if s.vapid.Load() == nil {
 		return pushVerdict{}
 	}
 	if !notifyType.Valid() {

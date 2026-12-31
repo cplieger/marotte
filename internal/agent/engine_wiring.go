@@ -282,7 +282,7 @@ func (rt *Runtime) onEngineEnded(gen uint64) {
 // included: its sign-in secrets, its code index statuses and its Kiro notices. A frame of gen a lane still holds is
 // refused when it is handled.
 func (rt *Runtime) onEngineExit(gen uint64) {
-	rt.inbound.secrets.EndGeneration(gen)
+	rt.inbound.secrets.Load().EndGeneration(gen)
 	rt.codeIndex.retire(gen + 1)
 	rt.retireKiroNotices(gen)
 }

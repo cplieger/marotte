@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -42,11 +44,10 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 // A store that failed to open still answers a provider change, with a refusal: the grant an earlier start wrote stays
 // in the file, and the next start that opens it would serve that grant beside the new provider.
 func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
-	secrets, openErr := openSecretStore(t.Context(), testsupport.ChatDB(t, t.TempDir()))
-	if secrets != nil || openErr == nil {
-		t.Fatalf("openSecretStore() = %v, %v; want no store and the open's error", secrets, openErr)
+	rt := &Runtime{inbound: &inbound{}, db: testsupport.ChatDB(t, t.TempDir())}
+	if rt.inbound.secrets.Store(openSecretStore(t.Context(), rt.db)); rt.inbound.secrets.Load() != nil {
+		t.Fatal("openSecretStore() opened a store without its table")
 	}
-	rt := &Runtime{inbound: &inbound{secrets: secrets, secretsErr: openErr}}
 	begin := rt.IdentityProviderChange()
 	if begin == nil {
 		t.Fatal("IdentityProviderChange() = nil after a failed open, want a change that refuses")
@@ -658,14 +659,14 @@ func TestIdentityProviderChange_RestartsTheEngine(t *testing.T) {
 				executingLease(t, h, "wf_1")
 			}
 			changeIdentityProvider(t, h)
-			if err := h.inbound.secrets.Set(t.Context(), 1, idpSessionKey, "late"); err == nil {
+			if err := h.inbound.secrets.Load().Set(t.Context(), 1, idpSessionKey, "late"); err == nil {
 				t.Error("the engine that ran before the change stored an organization key, want it refused")
 			}
 			assertOneRestart(t, h, src)
 			if h.engine.restartPending() {
 				t.Errorf("restart pending for %v after the restart, want none", h.engine.status().Restart.Reasons)
 			}
-			if err := h.inbound.secrets.Set(t.Context(), 2, idpSessionKey, "new-grant"); err != nil {
+			if err := h.inbound.secrets.Load().Set(t.Context(), 2, idpSessionKey, "new-grant"); err != nil {
 				t.Errorf("the next generation's organization store = %v, want it stored", err)
 			}
 		})
@@ -684,6 +685,49 @@ func TestIdentityProviderChange_AFencedGenerationIsARestartReason(t *testing.T) 
 	defer h.engine.restartMu.Unlock()
 	changeIdentityProvider(t, h)
 	want := []marotte.EngineReason{marotte.EngineReasonIdentityProvider}
+	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, want) {
+		t.Errorf("status = %+v, want a restart pending for %v alone", st.Restart, want)
+	}
+}
+
+// Once the key file is another one, the engine that started without the store is restarted to get it.
+func TestReopenSecretStore_IsARestartReason(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	open := func() *store.DB {
+		db, err := store.Open(t.Context(), dir, "test", secretstore.Part)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.Close(context.Background()) })
+		return db
+	}
+	db := open()
+	s, err := secretstore.New(t.Context(), db.Setup(), db.Keys())
+	if err == nil {
+		s.BeginGeneration(1)
+		err = s.Set(t.Context(), 1, probeKey, "grant")
+	}
+	if err == nil {
+		err = errors.Join(os.Remove(db.Keys().Path()), db.Close(t.Context()))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db = open()
+	h, _ := reopenFixture(t, WithStore(db))
+	awaitBoot(h)
+	executingLease(t, h, "wf_1")
+	h.ReopenSecretStore(t.Context())
+	if st := h.engine.status(); st.Restart.Pending || h.inbound.secrets.Load() != nil {
+		t.Fatalf("status = %+v while the key file is missing, want nothing new", st.Restart)
+	}
+	if _, err := db.Keys().BeginAnew(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.ReopenSecretStore(t.Context())
+	want := []marotte.EngineReason{marotte.EngineReasonSecretStore}
 	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, want) {
 		t.Errorf("status = %+v, want a restart pending for %v alone", st.Restart, want)
 	}

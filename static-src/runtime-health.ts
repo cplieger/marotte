@@ -3,6 +3,7 @@
 import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes, GLOBAL_BANNER } from "./banner-stack.js";
 import { onBus, BUS_RECONCILE } from "./bus.js";
+import { showKeyFile } from "./key-file.js";
 import { openSetting } from "./settings-highlight.js";
 import { getVersions } from "./versions.js";
 import type { BannerLevel } from "./types.js";
@@ -19,6 +20,9 @@ const AUTH_REASON_PREFIX = "sign-in required";
 
 /** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
 const CHATS_REASON = "chats cannot be opened";
+
+/** The key file's faults (internal/marotte KeyFault), whose banner key-file.ts shows beside every other. */
+const KEY_REASON_PREFIX = "key_file_";
 
 interface RuntimeState {
   readonly message: string;
@@ -166,7 +170,9 @@ export async function checkRuntimeHealth(): Promise<void> {
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
   // install begins in.
   armUnreadyPoll(!res.ok);
-  const reasons = reasonsOf(res.body);
+  const all = reasonsOf(res.body);
+  void showKeyFile(all, () => void checkRuntimeHealth());
+  const reasons = all.filter((r) => !r.startsWith(KEY_REASON_PREFIX));
   const reason = reasons[0] ?? "";
   const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
   if (!res.ok && reason === CHATS_REASON) {
@@ -191,7 +197,8 @@ export async function checkRuntimeHealth(): Promise<void> {
   // Healthy, network failure, or a startup/shutdown 503. The transient cases
   // re-assert on the next gap check if still degraded; a stale banner over a working runtime is the
   // worse failure mode.
-  runtimeLine = res.ok ? LINE_READY : LINE_UNKNOWN;
+  // The key file's fault alone says nothing against the runtime.
+  runtimeLine = res.ok || all.length > reasons.length ? LINE_READY : LINE_UNKNOWN;
   clearBannerCodes(GLOBAL_BANNER, [CODE]);
 }
 

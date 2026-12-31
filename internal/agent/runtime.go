@@ -715,15 +715,15 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.specs = coalesce.New(specChangedWindow, func(dir string) {
 		sseP.Broadcast(context.Background(), marotte.NewEvent(marotte.EventSpecChanged, "", marotte.SpecChangedPayload{Dir: dir}))
 	})
-	secrets, secretsErr := openSecretStore(lc.shutdownCtx, h.db)
 	h.inbound = &inbound{
 		lifetime: lc, coord: h.coord,
 		bus: sseP, specs: h.specs,
 		signIns: h.mcpRegistry, stepRun: h.router.StepRun,
-		secrets: secrets, secretsErr: secretsErr,
 		openTabs: tabLister(h.tabs),
 	}
-	h.mcpRegistry.clientSecrets, h.mcpRegistry.credentials = h.inbound.secrets != nil, h.inbound.secrets.Credentials
+	h.inbound.secrets.Store(openSecretStore(lc.shutdownCtx, h.db))
+	h.mcpRegistry.clientSecrets = func() bool { return h.inbound.secrets.Load() != nil }
+	h.mcpRegistry.credentials = func() []string { return h.inbound.secrets.Load().Credentials() }
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)
 	h.environments = newEnvironmentList()
 	h.lines = buffer.NewLineTracker()
