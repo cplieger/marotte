@@ -278,6 +278,7 @@ func (e *Engine) step(ctx context.Context) time.Time {
 		e.resume()
 	}
 	obs.RuleQueueEvents(sum(e.waiting))
+	obs.RuleLooksFailing(e.looksFailing())
 	if len(e.unread) == 0 {
 		obs.RuleEngineSucceeded(now)
 	}

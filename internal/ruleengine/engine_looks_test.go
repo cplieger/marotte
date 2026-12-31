@@ -15,6 +15,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // fakeSites stands in for the looks at git sites. Each look answers the next of prs as opened since the last one, and
@@ -209,6 +210,8 @@ func TestEngine_ATriggerArmedAgainWhileItsLookIsWritten(t *testing.T) {
 	})
 }
 
+const looksFailingSeries = "marotte_rule_looks_failing"
+
 func TestEngine_ALookThatFails(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newLookHarness(t)
@@ -238,6 +241,9 @@ func TestEngine_ALookThatFails(t *testing.T) {
 		if n := h.logs.lines(slog.LevelWarn, looksFail); n != 1 {
 			t.Errorf("%d warnings after four failures, want 1", n)
 		}
+		if got := testsupport.MetricValue(t, looksFailingSeries); got != 1 {
+			t.Errorf("%s = %v while the site is away, want 1", looksFailingSeries, got)
+		}
 		if got := h.eng.Status("b1").Looks; len(got) != 1 || !got[0].Since.Equal(since) {
 			t.Errorf("problems %+v, want one since the first failure", got)
 		}
@@ -251,6 +257,9 @@ func TestEngine_ALookThatFails(t *testing.T) {
 		}
 		if n := h.logs.lines(slog.LevelInfo, looksWork); n != 1 {
 			t.Errorf("%d lines that they work again, want 1", n)
+		}
+		if got := testsupport.MetricValue(t, looksFailingSeries); got != 0 {
+			t.Errorf("%s = %v once the site is back, want 0", looksFailingSeries, got)
 		}
 	})
 }
