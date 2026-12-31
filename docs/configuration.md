@@ -298,6 +298,8 @@ marotte keeps the last two nights of the chats and the last seven of the account
 
 A chat you delete stays in the backups until both nights have passed. In a backup made with the command `store backup` it stays until two newer ones of that kind have taken its place.
 
+Before you bring an older backup back, turn on **Keep forever** in **Settings**, under **Chat and run retention**. Otherwise the chats and workflow runs that ended longer ago than **Days kept** are deleted again soon after the start. Look at what came back, and then set the days as you want them.
+
 To bring a backup back, stop marotte first:
 
 ```sh

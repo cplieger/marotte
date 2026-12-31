@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReportedHookContext, TestCase, TestModule, Vitest } from "vitest/node";
 
 import {
+  atWork,
+  BROWSER_STOPPED,
   CHECK_EVERY_MS,
   RESULT_SLACK_MS,
   SILENCE_FLOOR_MS,
@@ -38,7 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function watchdog(snapshot = (): string => ""): {
+function watchdog(snapshot = (): { text: string; busy: boolean } => ({ text: "", busy: true })): {
   dog: StallWatchdog;
   at: (ms: number) => void;
 } {
@@ -156,7 +158,10 @@ describe("StallWatchdog.check", () => {
 });
 
 describe("StallWatchdog run", () => {
-  it("exits 1 after writing the stall and the snapshot to stderr", () => {
+  it.each([
+    ["a page at work", true, 1],
+    ["a browser that stopped", false, BROWSER_STOPPED],
+  ])("writes the stall and the snapshot to stderr, then exits: %s", (_name, busy, code) => {
     vi.useFakeTimers();
     const written: string[] = [];
     vi.spyOn(process.stderr, "write").mockImplementation(((chunk: string, done?: () => void) => {
@@ -169,19 +174,35 @@ describe("StallWatchdog run", () => {
       .mockImplementation((() => undefined) as typeof process.exit);
     const exitCode = process.exitCode;
     try {
-      const { dog, at } = watchdog(() => "PROCESS SNAPSHOT");
+      const { dog, at } = watchdog(() => ({ text: "PROCESS SNAPSHOT", busy }));
       dog.onTestRunStart();
       dog.onTestModuleQueued(module("rail-position-css.test.ts"));
       at(SILENCE_FLOOR_MS + 1);
       vi.advanceTimersByTime(2 * CHECK_EVERY_MS);
 
-      expect(process.exitCode).toBe(1);
-      expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+      expect(process.exitCode).toBe(code);
+      expect(exit).toHaveBeenCalledExactlyOnceWith(code);
       expect(written.join("")).toContain("browser rail-position-css.test.ts: silent");
       expect(written.join("")).toContain("PROCESS SNAPSHOT");
     } finally {
       process.exitCode = exitCode;
     }
+  });
+});
+
+describe("atWork", () => {
+  const seconds = (...s: number[]): Map<number, number> => new Map(s.map((n, i) => [i, n]));
+
+  it("tells a page in a loop from a browser that stopped", () => {
+    expect(atWork(seconds(30, 257), seconds(30, 262))).toBe(true);
+    expect(atWork(seconds(30, 257), seconds(30, 257))).toBe(false);
+    // A browser that waits still keeps its books.
+    expect(atWork(seconds(30, 257), seconds(31, 257))).toBe(false);
+  });
+
+  it("claims no stop when it could not look", () => {
+    expect(atWork(new Map(), seconds(30))).toBe(true);
+    expect(atWork(seconds(30), new Map())).toBe(true);
   });
 });
 
