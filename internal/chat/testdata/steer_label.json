@@ -221,7 +221,7 @@
       "sites": [
         "internal/agent/entry_merge.go:968",
         "internal/agent/runtime.go:992",
-        "internal/chat/store_log.go:132"
+        "internal/chat/store_log.go:135"
       ]
     },
     {
@@ -333,7 +333,7 @@
       "reason": "hook_blocked"
     },
     {
-      "site": "internal/chat/store_log.go:132",
+      "site": "internal/chat/store_log.go:135",
       "form": "literal",
       "origin": "user",
       "state": "dropped",

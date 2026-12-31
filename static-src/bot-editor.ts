@@ -95,7 +95,7 @@ export interface FieldError extends BotFieldError {
 }
 
 /** An import's notice; `ruleID` names the imported rule a `rules[i]…` field is under. */
-export interface ImportNotice extends BotImportNotice {
+interface ImportNotice extends BotImportNotice {
   readonly ruleID?: string;
 }
 

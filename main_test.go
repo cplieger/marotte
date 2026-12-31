@@ -44,7 +44,7 @@ func runHelper(t *testing.T, cfgDir, socket, host string) (stdout, stderr string
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, forges.HelperCommand, "--config-dir", cfgDir, "--socket", socket, "get")
+	cmd := exec.CommandContext(ctx, self, forges.HelperCommand, "--socket", socket, "get")
 	cmd.Env = testchild.Env("MAROTTE_BUNDLED_TOOLS=" + filepath.Join(cfgDir, "absent.json"))
 	cmd.Stdin = strings.NewReader("protocol=http\nhost=" + host + "\n\n")
 	var out, diag bytes.Buffer

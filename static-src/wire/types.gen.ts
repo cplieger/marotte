@@ -4881,6 +4881,8 @@ export interface RunEntry {
    * paused, Resume released it and its turn has not opened, so it still goes in every life.
    */
   bot_held?: boolean;
+  /** Joined marks a row that goes out in the prompt of the entry before it, whose turn is not open yet: no turn of its own. */
+  joined?: boolean;
 }
 
 /** RunEntryView is one entry as the header draws it. */
@@ -4922,6 +4924,8 @@ export interface RunEntryView {
    * paused, Resume released it and its turn has not opened, so it still goes in every life.
    */
   bot_held?: boolean;
+  /** Joined marks a row that goes out in the prompt of the entry before it, whose turn is not open yet: no turn of its own. */
+  joined?: boolean;
   wait: RunWait;
   /** CarriesUnread marks the entry whose turn the awaits-prompt steers ride. */
   carries_unread?: boolean;

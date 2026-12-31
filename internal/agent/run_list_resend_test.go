@@ -658,3 +658,23 @@ func TestRunList_AResendStoppedBeforeItsTurnOpenedIsDropped(t *testing.T) {
 		t.Errorf("list = %q, want the stopped resend gone, so no Resume sends it", w.order())
 	}
 }
+
+// A stop between the turn's opening and its prompt sends nothing. What a program sent comes back with the words of every
+// row the prompt joined.
+func TestRunList_AnUnsentJoinedPromptComesBackWhole(t *testing.T) {
+	t.Parallel()
+	l := unreadCarrier()
+	lead := l.entries[0]
+	lead.origin, lead.row.Caller = marotte.RunFromNotify, &marotte.Caller{Label: "grelot"}
+	l.remove(lead)
+	l.requeueUnsent(lead, 7)
+	if len(l.entries) != 1 || !carriedBoth(l.entries[0].row) || l.entries[0].id == "m-1" {
+		t.Fatalf("the list = %+v, want one new row with both messages", l.project())
+	}
+
+	newer := &runEntry{id: "m-9", kind: marotte.RunKindRow, origin: marotte.RunFromNotify, row: &marotte.QueuedPrompt{ID: "m-9", Text: "3 new"}}
+	l.doorOnto(l.entries[0], newer, &orderFacts{}, false)
+	if row := l.entries[0].row; row.Text != "3 new" || len(row.Parts) != 0 {
+		t.Errorf("after the program's next notice the row = %+v, want its words alone", row)
+	}
+}
