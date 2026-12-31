@@ -54,40 +54,71 @@ function change(b: HTMLInputElement): void {
 
 beforeEach(() => {
   vi.mocked(patchSettings).mockClear();
-  days().value = days().defaultValue;
 });
 
+/** What the last change saved. */
+const saved = (): unknown => vi.mocked(patchSettings).mock.lastCall?.[0];
+
+function keepForever(on: boolean): void {
+  forever().checked = on;
+  change(forever());
+  if (on) {
+    stored(-1);
+  }
+}
+
 describe("Days kept", () => {
-  it.each(["", "-3", "2.5"])("saves nothing for %j, and shows the stored days again", (typed) => {
-    stored(14);
-    days().value = typed;
-    change(days());
-    expect(patchSettings).not.toHaveBeenCalled();
-    expect(days().value).toBe("14");
+  // First, while the page has met no number of days.
+  it("starts at the most days it offers when Keep forever goes off", () => {
+    stored(-1);
+    keepForever(false);
+    expect(saved()).toEqual({ chat_retention_days: 90 });
+    expect(days().value).toBe("90");
   });
+
+  it.each(["", "-3", "2.5", "1e-324"])(
+    "saves nothing for %j, and shows the stored days again",
+    (typed) => {
+      stored(14);
+      days().value = typed;
+      change(days());
+      expect(patchSettings).not.toHaveBeenCalled();
+      expect(days().value).toBe("14");
+    },
+  );
 
   it.each([0, 30])("saves %i", (n) => {
     stored(14);
     days().value = String(n);
     change(days());
-    expect(vi.mocked(patchSettings).mock.calls[0]?.[0]).toEqual({ chat_retention_days: n });
+    expect(saved()).toEqual({ chat_retention_days: n });
   });
 
-  it("starts at the most days it offers when Keep forever goes off", () => {
-    stored(-1);
-    forever().checked = false;
-    change(forever());
-    expect(vi.mocked(patchSettings).mock.calls[0]?.[0]).toEqual({ chat_retention_days: 90 });
-    expect(days().max).toBe("90");
-  });
-
-  it("does not take an emptied box for 0 when Keep forever goes off", () => {
+  it("goes back to the days before Keep forever, whatever the box holds", () => {
     stored(14);
-    forever().checked = true;
-    change(forever());
+    keepForever(true);
     days().value = "";
-    forever().checked = false;
-    change(forever());
-    expect(vi.mocked(patchSettings).mock.calls[1]?.[0]).toEqual({ chat_retention_days: 14 });
+    keepForever(false);
+    expect(saved()).toEqual({ chat_retention_days: 14 });
+    expect(days().value).toBe("14");
+  });
+
+  it("goes back to the days another device chose while the box was in use", () => {
+    stored(0);
+    days().focus();
+    stored(30);
+    days().blur();
+    keepForever(true);
+    keepForever(false);
+    expect(saved()).toEqual({ chat_retention_days: 30 });
+  });
+
+  it("goes back to the days typed right before Keep forever", () => {
+    stored(14);
+    days().value = "60";
+    change(days());
+    keepForever(true);
+    keepForever(false);
+    expect(saved()).toEqual({ chat_retention_days: 60 });
   });
 });
