@@ -204,6 +204,10 @@ func TestKeys_NoNewKeyWhileTheStoreCannotBeAsked(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, keyPath)); !os.IsNotExist(err) {
 		t.Errorf("the key file: %v, want none", err)
 	}
+	putKey(t, dir, moved(t, sealedStore(t)))
+	if _, err := d.Keys().Sealer(t.Context()); err == nil || d.Keys().Fault() != marotte.KeyForeign {
+		t.Errorf("with the file of another installation = %v, fault %q; want it told from the file that opens", err, d.Keys().Fault())
+	}
 	putKey(t, dir, own)
 	if _, err := d.Keys().Sealer(t.Context()); err != nil {
 		t.Errorf("Sealer = %v, want the key that is there: what it opens is needed more than ever", err)

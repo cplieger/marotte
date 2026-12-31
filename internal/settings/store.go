@@ -28,8 +28,6 @@ create table remembered (
   value text not null
 ) strict, without rowid;
 `}},
-	// The yes in the file of before was one to the settings of then, over other data than today's.
-	WentBack: func(ctx context.Context, _, tx *sqlitestore.Tx) error { return settingsapi.AskAgain(ctx, tx) },
 }}
 
 // all are the sections as the library has them.

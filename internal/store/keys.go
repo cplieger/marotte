@@ -74,9 +74,9 @@ func (k *Keys) look(ctx context.Context, anew bool) (*sealed.Sealer, error) {
 	there := k.held.Sealer().KeyIDs() != (sealed.KeyIDs{})
 	fits, err := k.check(ctx)
 	switch {
-	case err != nil && there && !anew: // the key may serve, and the next caller asks again
+	case err != nil && there && !fits.Foreign && !anew: // the key may serve, and the next caller asks again
 		return k.held.Sealer(), nil
-	case err != nil:
+	case err != nil && (anew || !fits.Foreign):
 		return nil, k.unsure(there, fmt.Errorf("the store cannot say whether something in it needs the key file %s (%w)", k.path, err))
 	case there && !fits.Foreign:
 		k.settled()
