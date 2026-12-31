@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, afterEach, type Mock } from "vitest";
 import type {
   CreateTerminalOptions,
+  PersistedScrollback,
   TerminalContext,
   TerminalFeature,
   TerminalHandle,
@@ -24,6 +25,7 @@ let bootSeq = 0;
 interface Live {
   createTerminal: (root: HTMLElement, opts: CreateTerminalOptions) => TerminalHandle;
   localScrollbackStorage: (opts: unknown) => unknown;
+  clearLocalScrollback: (opts: unknown) => unknown;
   presetSingle: (...args: unknown[]) => unknown;
   mobileToolbar: (...args: unknown[]) => unknown;
   getScrollEl: () => HTMLElement;
@@ -44,6 +46,7 @@ vi.mock("@cplieger/web-terminal-ui", () => ({
   createTerminal: (root: HTMLElement, opts: CreateTerminalOptions): TerminalHandle =>
     live.createTerminal(root, opts),
   localScrollbackStorage: (opts: unknown): unknown => live.localScrollbackStorage(opts),
+  clearLocalScrollback: (opts: unknown): unknown => live.clearLocalScrollback(opts),
 }));
 // presetTouch is NOT mocked because the panel does not import it: it composes presetSingle with
 // its own externally-toggled mobileToolbar, so the key grid's trigger can live in the panel header
@@ -101,6 +104,8 @@ interface Harness {
   mod: typeof Shell;
   createTerminal: ReturnType<typeof vi.fn>;
   localScrollbackStorage: ReturnType<typeof vi.fn>;
+  clearLocalScrollback: ReturnType<typeof vi.fn>;
+  saveOutput: ReturnType<typeof vi.fn>;
   mobileToolbar: ReturnType<typeof vi.fn>;
   kbToggleSpy: ReturnType<typeof vi.fn>;
   resetSpy: ReturnType<typeof vi.fn>;
@@ -293,7 +298,9 @@ async function setup(
   }));
   // A sentinel, so the assertion below checks the panel hands the LIBRARY's localStorage store
   // through rather than inventing storage of its own.
-  const localScrollbackStorage = vi.fn(() => ({ kind: "scrollback-store" }));
+  const saveOutput = vi.fn();
+  const clearLocalScrollback = vi.fn();
+  const localScrollbackStorage = vi.fn(() => ({ kind: "scrollback-store", save: saveOutput }));
   const scrollEl = document.createElement("div");
   const getScrollEl = vi.fn(() => scrollEl);
   let runCb: ((cmd: string) => void) | null = null;
@@ -311,6 +318,7 @@ async function setup(
   live = {
     createTerminal,
     localScrollbackStorage,
+    clearLocalScrollback,
     presetSingle,
     mobileToolbar,
     getScrollEl,
@@ -340,6 +348,8 @@ async function setup(
     mod,
     createTerminal,
     localScrollbackStorage,
+    clearLocalScrollback,
+    saveOutput,
     mobileToolbar,
     kbToggleSpy,
     resetSpy,
@@ -476,7 +486,28 @@ describe("shell.ts: lazy terminal creation", () => {
       prefix: "marotte.shell-scrollback.",
     });
     const [, opts] = h.createTerminal.mock.calls.at(0) as [HTMLElement, CreateTerminalOptions];
-    expect(opts.persistScrollback).toEqual({ kind: "scrollback-store" });
+    expect(opts.persistScrollback).toMatchObject({ kind: "scrollback-store" });
+  });
+
+  it("keeps none of the shell's output after a sign-out, though the shell stays open", async () => {
+    const h = await setup();
+    h.mod.initShellPanel();
+    h.shellBtn.click();
+    const [, opts] = h.createTerminal.mock.calls.at(0) as [HTMLElement, CreateTerminalOptions];
+    const entry = { savedAt: 1, snapshot: {} } as unknown as PersistedScrollback;
+    opts.persistScrollback?.save("s1", entry);
+    expect(h.saveOutput).toHaveBeenCalledExactlyOnceWith("s1", entry);
+
+    h.mod.keepShellOutput(false);
+    opts.persistScrollback?.save("s1", entry);
+    expect(h.clearLocalScrollback).toHaveBeenCalledExactlyOnceWith({
+      prefix: "marotte.shell-scrollback.",
+    });
+    expect(h.saveOutput).toHaveBeenCalledTimes(1);
+
+    h.mod.keepShellOutput(true);
+    opts.persistScrollback?.save("s1", entry);
+    expect(h.saveOutput).toHaveBeenCalledTimes(2);
   });
 
   it("speaks the terminal's announcements through marotte's live region", async () => {
