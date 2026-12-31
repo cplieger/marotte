@@ -136,7 +136,7 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 // A miss and a nil store both answer null, never an error.
 func secretGetResult(secrets *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
 	p := decodeSecretKey(params)
-	if store == nil || p.Key == "" {
+	if secrets == nil || p.Key == "" {
 		return secretGetBody{}
 	}
 	v, ok := secrets.Get(gen, p.Key)
@@ -159,7 +159,7 @@ func secretStoreResult(ctx context.Context, secrets *secretstore.Store, gen uint
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/store: key is required"}
 	}
-	if store == nil {
+	if secrets == nil {
 		// Unreachable unless the peer calls a method it was not offered: answered as a protocol error.
 		slog.Warn("v3 secret store: no store configured, credential not persisted", "key", p.Key)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: no credential store configured"}
@@ -178,7 +178,7 @@ func secretDeleteResult(ctx context.Context, secrets *secretstore.Store, gen uin
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/delete: key is required"}
 	}
-	if store == nil {
+	if secrets == nil {
 		// Nothing was stored, so the key is already absent.
 		return map[string]any{}, nil
 	}

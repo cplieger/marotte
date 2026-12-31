@@ -54,6 +54,10 @@ func listingsInOneDiscoveryInterval(t *testing.T, f gateFixture) (listed, presen
 		}
 	}
 	db := testsupport.SetupDB(t, push.Part)
+	// Before the bubble, since it is closed after it.
+	if _, err := db.Keys().Sealer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		presence := push.NewPresence()
 		svc := push.New(t.Context(), dir, db.Setup(), db.Keys(), "mailto:test@example.com", push.WithPresence(presence))

@@ -27,7 +27,7 @@ var shippedAlerts = map[string]string{
 	"MarotteEngineMemoryHigh":            "",
 	"MarotteEngineWithoutHighThroughput": "",
 	"MarottePromptFailures":              "",
-	"MarotteSignInStagedCopyLeft":        "",
+	"MarotteSignInStagedCopyLeft":        "removed: a save in the database leaves no file behind",
 	"MarotteSignInFailing":               "",
 	"MarotteSignedOut":                   "",
 	"MarotteScheduleFailing":             "removed: marotte starts no workflow on a schedule or a forge event",

@@ -136,7 +136,7 @@ marotte_prompt_failures_total{class="rejected"} 0
 marotte_prompt_failures_total{class="signin_outage"} 0
 marotte_prompt_failures_total{class="throttled"} 0
 marotte_prompt_failures_total{class="transient"} 0
-# HELP marotte_signin_save_failures_total Sign-in changes the sign-in file could not take, by backend and reason.
+# HELP marotte_signin_save_failures_total Sign-in changes that could not be saved, by backend and reason.
 # TYPE marotte_signin_save_failures_total counter
 marotte_signin_save_failures_total{backend="golden-backend",reason="write_failed"} 1
 # HELP marotte_bot_unattended_answers_total Permission asks of automatic Bot turns answered with nobody watching, by answer.
@@ -259,7 +259,7 @@ marotte_prompt_failures_total{class="rejected"} 0
 marotte_prompt_failures_total{class="signin_outage"} 0
 marotte_prompt_failures_total{class="throttled"} 0
 marotte_prompt_failures_total{class="transient"} 0
-# HELP marotte_signin_save_failures_total Sign-in changes the sign-in file could not take, by backend and reason.
+# HELP marotte_signin_save_failures_total Sign-in changes that could not be saved, by backend and reason.
 # TYPE marotte_signin_save_failures_total counter
 marotte_signin_save_failures_total{backend="golden-backend",reason="write_failed"} 1
 # HELP marotte_bot_unattended_answers_total Permission asks of automatic Bot turns answered with nobody watching, by answer.
@@ -379,7 +379,7 @@ marotte_prompt_failures_total{class="rejected"} 0
 marotte_prompt_failures_total{class="signin_outage"} 0
 marotte_prompt_failures_total{class="throttled"} 0
 marotte_prompt_failures_total{class="transient"} 0
-# HELP marotte_signin_save_failures_total Sign-in changes the sign-in file could not take, by backend and reason.
+# HELP marotte_signin_save_failures_total Sign-in changes that could not be saved, by backend and reason.
 # TYPE marotte_signin_save_failures_total counter
 marotte_signin_save_failures_total{backend="golden-backend",reason="write_failed"} 1
 # HELP marotte_bot_unattended_answers_total Permission asks of automatic Bot turns answered with nobody watching, by answer.

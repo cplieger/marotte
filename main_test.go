@@ -80,7 +80,7 @@ func signedInMarotte(t *testing.T, cfgDir, socket string) (host string) {
 		t.Fatalf("Setup: open the store: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close(context.Background()) })
-	m := forges.NewManager(cfgDir, socket, db.Setup(), func(context.Context, forges.Change) {})
+	m := forges.NewManager(cfgDir, socket, db.Setup(), db.Keys(), func(context.Context, forges.Change) {})
 	t.Cleanup(func() { _ = m.Shutdown(context.Background()) })
 	m.Load(t.Context())
 
