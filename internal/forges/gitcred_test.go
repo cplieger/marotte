@@ -247,7 +247,7 @@ func TestReconcileGit_ComesLastBesideAComment(t *testing.T) {
 func TestReconcileGit_LeavesTheEntriesOfAnotherMarotte(t *testing.T) {
 	r := checkManager(t, &whoSite{})
 	want := helperValuesFor(t, githubOrigin)
-	other := NewManager(t.TempDir(), "/run/other.sock", r.disk, func(context.Context, Change) {})
+	other := NewManager(t.TempDir(), "/run/other.sock", r.disk, r.keys, func(context.Context, Change) {})
 	other.reconcileGit(t.Context()) // it has no account
 	if got := helperValuesFor(t, githubOrigin); !slices.Equal(got, want) || len(want) != 2 {
 		t.Errorf("after the other's pass the entries are %q, want %q", got, want)

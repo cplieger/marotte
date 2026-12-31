@@ -67,6 +67,7 @@ type DB struct {
 	set *sqlitestore.Set
 	// setup is there when Open got parts for it.
 	chats, setup File
+	keys         Keys
 	// wake asks the sweep for a pass, changed says that lines were saved (Changed).
 	wake, changed chan struct{}
 	// mu is held shared by every call and alone by a reopening.
@@ -83,6 +84,7 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 	}
 	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
 	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without it until a restart: no account at a git site, no approval of a spec, and nothing is deleted by age for a day"}
+	d.keys.init(configDir, &d.setup, setup)
 	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
 		return nil, fmt.Errorf("%s: %w", storecmd.Explain(appName, err), err)
 	}
@@ -172,7 +174,7 @@ func (d *DB) Close(ctx context.Context) error {
 			f.db, f.why = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed)
 		}
 	}
-	return err
+	return errors.Join(err, d.keys.close())
 }
 
 func (d *DB) read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {

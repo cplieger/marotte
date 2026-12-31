@@ -260,7 +260,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
 	socket := adminSocket(cfg.ConfigDir)
-	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
+	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), db.Keys(), forgeNotify.notify)
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
@@ -320,7 +320,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopAdmin := serveAdmin(socket, adminMux)
 
 	backups, err := newChatBackups(db, chatStore,
-		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, forgesManager.KeyID)
+		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}

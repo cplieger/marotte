@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/sealed"
 )
@@ -25,13 +26,13 @@ func TestKeyFile_IsMadeOnceForItsOwnerAlone(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("the key file after a first start: %v (%v), want mode 0600", info, err)
 	}
-	id, bytes := h.m.KeyID(), fileBytes(t, h.keyPath())
+	id, bytes := h.keys.ID(), fileBytes(t, h.keyPath())
 	if id == "" {
 		t.Error("the backups are told no name of the key")
 	}
 	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
 	h.restart(t)
-	if h.m.KeyID() != id || fileBytes(t, h.keyPath()) != bytes {
+	if h.keys.ID() != id || fileBytes(t, h.keyPath()) != bytes {
 		t.Error("a second start made another key")
 	}
 }
@@ -223,7 +224,7 @@ func TestKeyFile_ASecondRepairReadsNothing(t *testing.T) {
 func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
 	h, _ := lostKey(t)
 	signedOut(t, h, "gitlab:gitlab.com")
-	ctx, cancel := context.WithTimeout(t.Context(), keyFileWait/2)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var both sync.WaitGroup
 	for range 4 {

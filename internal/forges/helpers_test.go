@@ -164,6 +164,7 @@ type rig struct {
 	m       *Manager
 	changes *changeLog
 	disk    *disk
+	keys    *store.Keys
 	stop    func()
 	dir     string
 }
@@ -174,7 +175,8 @@ func newRig(t *testing.T, dir string, open openSite) *rig {
 	t.Helper()
 	db := openStore(t, dir)
 	r := &rig{dir: dir, changes: &changeLog{}, disk: &disk{file: db.Setup()}}
-	r.m = NewManager(dir, socketIn(dir), r.disk, r.changes.notify)
+	r.m = NewManager(dir, socketIn(dir), r.disk, db.Keys(), r.changes.notify)
+	r.keys = db.Keys()
 	r.m.executable = func() (string, error) { return testHelperBin, nil }
 	if open != nil {
 		r.m.openSite = open
@@ -222,9 +224,11 @@ func staticCredential(account, token string) creds.Record {
 // saveRow saves s with rec as its sign-in, as a sign-in does.
 func saveRow(t *testing.T, m *Manager, s spec, rec creds.Record) {
 	t.Helper()
-	if err := m.openKeys(t.Context()); err != nil {
+	seal, err := m.keys.Sealer(t.Context())
+	if err != nil {
 		t.Fatalf("Setup: open the key file: %v", err)
 	}
+	m.table.seal.Store(seal)
 	conn := s.connection()
 	dest, err := creds.DigestDestination(conn, append(slices.Clone(m.shared), s.options()...)...)
 	if err != nil {

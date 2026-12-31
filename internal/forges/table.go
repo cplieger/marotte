@@ -111,18 +111,6 @@ func (t *table) rows(ctx context.Context) (all []row, err error) {
 	return all, err
 }
 
-// holdsSecrets says whether a row holds a sealed text, whether it opens or not.
-func (t *table) holdsSecrets(ctx context.Context) (holds bool, err error) {
-	err = t.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, holds, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (n int, err error) {
-			err = rs.Scan(&n)
-			return n, err
-		}, `select 1 from forge_connections where client_key is not null or credential is not null limit 1`)
-		return err
-	})
-	return holds, err
-}
-
 // Load answers the credential of connection id. While the file cannot be read it is an error, never "not there".
 func (t *table) Load(ctx context.Context, id string) (s creds.Stored, found bool, err error) {
 	var credential sql.NullString

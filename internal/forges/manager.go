@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"sync"
@@ -40,7 +39,7 @@ type Manager struct {
 	table      *table
 	custody    *creds.Custody
 	connector  *forgewire.Connector
-	keys       *sealed.KeyFile
+	keys       keys
 	conns      map[string]*connection
 	lists      *listCaches
 	// health is "" while the rows can be used, else why not; every row then reads unusable.
@@ -55,7 +54,7 @@ type Manager struct {
 	deadlines mutationDeadlines
 	grants    grants
 	gitMu     sync.Mutex
-	// loading lets one load run at a time, and holds keys. It is taken before mu.
+	// loading lets one load run at a time. It is taken before mu.
 	loading sync.Mutex
 	mu      sync.RWMutex
 }
@@ -116,21 +115,21 @@ var (
 
 const codeConnectionUnusable = "connection_unusable"
 
-// keyFile is the file with the key the secrets are sealed with, in a folder of its own that no backup of the store holds.
-const keyFile = "keys/marotte.key"
+// keys is where the key comes from that every secret of a row is sealed with.
+type keys interface {
+	Sealer(ctx context.Context) (*sealed.Sealer, error)
+}
 
-// keyFileWait bounds the wait for another program that holds the key file.
-const keyFileWait = 10 * time.Second
-
-// NewManager builds a Manager over the rows in db; Load reads them. socket is where RegisterGit's routes are served.
+// NewManager builds a Manager over the rows in db, whose secrets k's key seals; Load reads them. socket is where RegisterGit's routes are served.
 // notify is required: it is told every change a mutation, a check or a healing Load makes, and must not block.
-func NewManager(configDir, socket string, db file, notify func(context.Context, Change)) *Manager {
+func NewManager(configDir, socket string, db file, k keys, notify func(context.Context, Change)) *Manager {
 	logger := slog.Default().With("component", "forges")
 	m := &Manager{
 		notify:     notify,
 		executable: resolvedExecutable,
 		openSite:   openClient,
 		table:      &table{file: db},
+		keys:       k,
 		conns:      map[string]*connection{},
 		lists:      newListCaches(),
 		configDir:  configDir,
@@ -168,9 +167,6 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	m.loading.Lock()
 	defer m.loading.Unlock()
-	if m.keys != nil {
-		err = errors.Join(err, m.keys.Close())
-	}
 	return err
 }
 
@@ -421,8 +417,10 @@ func (m *Manager) reload(ctx context.Context) {
 // load reads the rows and puts them in place of those in memory. The caller holds loading.
 func (m *Manager) load(ctx context.Context) (changed bool) {
 	health := ""
-	if err := m.openKeys(ctx); err != nil {
+	if s, err := m.keys.Sealer(ctx); err != nil {
 		health = err.Error()
+	} else {
+		m.table.seal.Store(s)
 	}
 	rows, err := m.table.rows(ctx)
 	if err != nil {
@@ -466,45 +464,6 @@ func (m *Manager) signatures() map[string]ConfiguredForge {
 		out[id] = signature(&v)
 	}
 	return out
-}
-
-// openKeys opens the key file, once. It makes one only while nothing is sealed yet, so a file that is lost shows as that
-// and never as a new key. The caller holds loading.
-func (m *Manager) openKeys(ctx context.Context) error {
-	if m.keys != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, keyFileWait)
-	defer cancel()
-	path := filepath.Join(m.configDir, keyFile)
-	keys, err := sealed.OpenKeyFile(ctx, path, sealed.WithLogger(slog.Default()))
-	if err != nil {
-		return fmt.Errorf("the key file %s cannot be used (%w)", path, err)
-	}
-	if keys.Sealer().KeyIDs() == (sealed.KeyIDs{}) {
-		holds, err := m.table.holdsSecrets(ctx)
-		switch {
-		case err != nil:
-		case holds:
-			err = fmt.Errorf("the key file %s is missing, and the saved sign-ins open with no other. Put it back, or remove these accounts and sign in again", path)
-		default:
-			err = keys.Create(ctx)
-		}
-		if err != nil {
-			return errors.Join(err, keys.Close())
-		}
-	}
-	m.keys = keys
-	m.table.seal.Store(keys.Sealer())
-	return nil
-}
-
-// KeyID names the key the secrets are sealed with, "" while there is none.
-func (m *Manager) KeyID() string {
-	if s := m.table.seal.Load(); s != nil {
-		return s.KeyIDs().Current
-	}
-	return ""
 }
 
 // capabilities answers what h's instance and credential can do, through the
