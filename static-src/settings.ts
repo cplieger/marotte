@@ -344,10 +344,23 @@ function initHistoryWindowControl(): void {
 // Days-kept number field carries 0 (off) .. N (keep N days); the Keep-forever checkbox overrides it
 // to -1 (kept, never purged) and HIDES the Days-kept row.
 
-/** Module state because the Keep-forever listener is registered once and still has to fall back to
- *  the SERVER's number for this key — not a constant restated here — when the day box holds empty or
- *  non-numeric text. */
-let serverRetentionDays = 0;
+/** The server's number, for a Keep-forever turned off over an empty day box. */
+let serverRetentionDays = -1;
+
+/** The days in the box, null for what is no count of days: an empty box is not 0, which deletes each chat at its
+ *  close. */
+function typedDays(box: HTMLInputElement): number | null {
+  const n = box.valueAsNumber;
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
+/** The days to keep once Keep forever is off. The markup's number stands in while nobody has named one: the longest,
+ *  since chats past it are deleted within minutes. */
+function daysAfterForever(box: HTMLInputElement): number {
+  return (
+    typedDays(box) ?? (serverRetentionDays >= 0 ? serverRetentionDays : Number(box.defaultValue))
+  );
+}
 
 function retentionEls(): {
   daysInput: HTMLInputElement;
@@ -400,13 +413,21 @@ function initChatRetentionControls(): void {
     if (foreverInput.checked) {
       return; // forever wins; the Days-kept row is hidden
     }
-    const n = parseInt(daysInput.value, 10);
-    saveControl(daysInput, { chat_retention_days: !isNaN(n) && n >= 0 ? n : 0 }, (shown) => {
+    const paint = (shown: EffectiveSettings): void => {
       if (shown.chat_retention_days >= 0) {
         daysInput.value = String(shown.chat_retention_days);
       }
       paintHistoryWindow(shown);
-    });
+    };
+    const days = typedDays(daysInput);
+    if (days === null) {
+      const shown = settingsAsShown();
+      if (shown !== null) {
+        paint(shown);
+      }
+      return;
+    }
+    saveControl(daysInput, { chat_retention_days: days }, paint);
   });
   foreverInput.addEventListener("change", () => {
     daysRow?.classList.toggle("hidden", foreverInput.checked);
@@ -414,8 +435,7 @@ function initChatRetentionControls(): void {
       persist(-1, forever);
       return;
     }
-    const n = parseInt(daysInput.value, 10);
-    persist(!isNaN(n) && n >= 0 ? n : serverRetentionDays, forever);
+    persist(daysAfterForever(daysInput), forever);
   });
 }
 
