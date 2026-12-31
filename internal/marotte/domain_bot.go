@@ -176,6 +176,16 @@ type BotEngine struct {
 	Since int64 `json:"since,omitempty"`
 	// CeilingUntil is when the Bot falls back under its hourly ceiling, while a prompt waits on it.
 	CeilingUntil int64 `json:"ceiling_until,omitempty"`
+	// Looks are the triggers whose looks at a git site fail.
+	Looks []BotLookProblem `json:"looks,omitempty"`
+}
+
+// BotLookProblem is a trigger whose looks at a git site fail since Since: the next one that works tells what they missed.
+type BotLookProblem struct {
+	Rule    string `json:"rule"`
+	Trigger string `json:"trigger"`
+	Reason  string `json:"reason"`
+	Since   int64  `json:"since"`
 }
 
 // RuleTestOutcome is whether a dry run's event would send the prompt.

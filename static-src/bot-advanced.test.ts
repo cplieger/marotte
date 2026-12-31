@@ -102,7 +102,13 @@ import {
 } from "./__test-helpers__/bot-page.js";
 import { forgeRow } from "./__test-helpers__/forge-rows.js";
 import { _resetForTest as resetForges, readForges } from "./forge-store.js";
-import type { BotFile, BotImportAnswer, BotSetup, RuleSpec } from "./wire/types.gen.js";
+import type {
+  BotFile,
+  BotImportAnswer,
+  BotSetup,
+  RuleSpec,
+  RuleTrigger,
+} from "./wire/types.gen.js";
 import type { ModelInfo } from "./types.js";
 import { editorFor, edit as editStore } from "./bot-editor.js";
 import { unsavedOwners } from "./unsaved.js";
@@ -1407,6 +1413,69 @@ describe("a rule on a git account", () => {
     expect(ruleCards()[0]?.textContent).toContain(
       "when the account at github.com has to sign in again",
     );
+  });
+
+  it("saves a new look on the first account, which is read after the kind is picked", async () => {
+    server.forges = [HUB];
+    await openBotPage();
+    const card = ruleCards()[0] as HTMLElement;
+    (card.querySelector(".bot-rule-head") as HTMLButtonElement).click();
+    pick(card.querySelector(".rule-flow-kind") as HTMLSelectElement, "run_concluded");
+    await readForges();
+    await vi.waitFor(() => {
+      expect(field<HTMLSelectElement>("Account").value).toBe(HUB.id);
+    });
+    type(field("Repository"), "octocat/hello");
+    expect(card.querySelector(".bot-rule-say")?.textContent).toContain(
+      "when a workflow fails in octocat/hello",
+    );
+    button("Save changes").click();
+    await vi.waitFor(() => {
+      expect(saves()).toHaveLength(1);
+    });
+    expect(saves()[0]?.rules?.[0]?.spec.triggers).toEqual([
+      {
+        git: { connection: HUB.id, repo: "octocat/hello", results: ["failure"], minutes: 5 },
+        id: "T1",
+        kind: "run_concluded",
+        limits: { hold: "fifo", hold_cap: 10, max_per_hour: 12 },
+      },
+    ]);
+  });
+});
+
+describe("a rule whose looks at a git site fail", () => {
+  it("says so on its card, a line for each trigger, with the site as text", async () => {
+    const at = (h: number, m: number): number => new Date().setHours(h, m, 0, 0);
+    const watching = (id: string, connection: string): RuleTrigger => ({
+      git: { connection, repo: "octocat/hello", results: ["failure"], minutes: 5 },
+      id,
+      kind: "run_concluded",
+      limits: { hold: "fifo", hold_cap: 10, max_per_hour: 12 },
+    });
+    const triggers = [watching("T1", "github:github.com"), watching("T2", "gitea:<b>x</b>:3000")];
+    await openBotPage(
+      [rule("R2", checkIn({}, every(60, "T3"))), rule("R1", checkIn({ triggers }))],
+      {
+        engine: {
+          looks: [
+            { rule: "R1", trigger: "T1", reason: "the site is down.", since: at(14, 5) },
+            { rule: "R1", trigger: "T2", reason: "<i>no</i>", since: at(9, 0) },
+            { rule: "gone", trigger: "T9", reason: "x", since: at(9, 0) },
+          ],
+        },
+      },
+    );
+    const [second, first] = ruleCards().map((c) => c.querySelector(".bot-rule-notice"));
+    const later = "What happens there meanwhile is told once they work again.";
+    expect(
+      [...(first?.childNodes ?? [])].map((n) => n.textContent).filter((t) => t !== ""),
+    ).toEqual([
+      `The looks at github.com fail since 14:05: the site is down. ${later}`,
+      `The looks at <b>x</b>:3000 fail since 09:00: <i>no</i>. ${later}`,
+    ]);
+    expect(visible(first)).toBe(true);
+    expect(visible(second)).toBe(false);
   });
 });
 

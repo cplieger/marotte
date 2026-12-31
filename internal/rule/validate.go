@@ -226,6 +226,88 @@ func checkGit(t *Trigger, path string, add addFunc) {
 	}
 }
 
+// The names a git trigger watches by, as every kind of site spells them. None takes a "#", a "[" only in "[bot]".
+var (
+	repoPath     = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+$`)
+	ownerPath    = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
+	login        = regexp.MustCompile(`^[A-Za-z0-9._-]+(\[bot\])?$`)
+	workflowFile = regexp.MustCompile(`^[A-Za-z0-9._ /-]+\.ya?ml$`)
+)
+
+const forgeGitLab = "gitlab"
+
+func checkPROpened(t *Trigger, path string, add addFunc) {
+	g := t.Git
+	if g == nil {
+		return
+	}
+	checkLook(g, path, add)
+	switch {
+	case g.Repo != "" && g.Owner != "":
+		add(path+".owner", "Watch one repository or everything of an owner, not both")
+	case g.Owner != "":
+		if len(g.Owner) > maxPlaceBytes || !ownerPath.MatchString(g.Owner) {
+			add(path+".owner", "Use the owner's name as the site shows it")
+		}
+	default:
+		checkRepo(g, path, add)
+	}
+	switch {
+	case len(g.Authors) == 0:
+		add(path+".authors", "Name at least one account whose pull requests count")
+	case len(g.Authors) > maxAuthors:
+		add(path+".authors", fmt.Sprintf("Name at most %d accounts", maxAuthors), KindOverBound)
+	case slices.ContainsFunc(g.Authors, func(a string) bool { return len(a) > maxPlaceBytes || !login.MatchString(a) }):
+		add(path+".authors", "Use logins as the site shows them, one a line, such as octocat or renovate[bot]")
+	}
+}
+
+func checkRunConcluded(t *Trigger, path string, add addFunc) {
+	g := t.Git
+	if g == nil {
+		return
+	}
+	checkLook(g, path, add)
+	checkRepo(g, path, add)
+	switch forge, _, _ := strings.Cut(g.Connection, ":"); {
+	case g.Workflow == "":
+	case forge == forgeGitLab:
+		add(path+".workflow", "GitLab has one pipeline for a project and no workflow files. Leave this empty")
+	case len(g.Workflow) > maxPlaceBytes || !workflowFile.MatchString(g.Workflow):
+		add(path+".workflow", "Use the workflow's file name, such as build.yaml")
+	}
+	if len(g.Branch) > maxPlaceBytes || hasControl(g.Branch, false) || strings.ContainsAny(g.Branch, " #[") {
+		add(path+".branch", "Use the branch's name as the site shows it")
+	}
+	seen := map[RunResult]bool{}
+	for _, r := range g.Results {
+		if !slices.Contains(runResults, r) || seen[r] {
+			add(path+".results", "Pick each result once", KindUnknownValue)
+			return
+		}
+		seen[r] = true
+	}
+	if len(seen) == 0 {
+		add(path+".results", "Pick at least one result")
+	}
+}
+
+// checkLook checks what every look at a site needs.
+func checkLook(g *GitTrigger, path string, add addFunc) {
+	if !connectionID.MatchString(g.Connection) {
+		add(path+".connection", "Pick an account")
+	}
+	if g.Minutes < minLookMinutes || g.Minutes > maxLookMinutes {
+		add(path+".minutes", fmt.Sprintf("Use %d to %d minutes", minLookMinutes, maxLookMinutes), KindOverBound)
+	}
+}
+
+func checkRepo(g *GitTrigger, path string, add addFunc) {
+	if len(g.Repo) > maxPlaceBytes || !repoPath.MatchString(g.Repo) {
+		add(path+".repo", "Pick a repository, such as octocat/hello")
+	}
+}
+
 func checkWeekdays(days []int, path string, add addFunc) {
 	if len(days) == 0 {
 		add(path, "Pick at least one day")

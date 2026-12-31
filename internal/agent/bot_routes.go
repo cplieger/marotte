@@ -60,6 +60,11 @@ func (rt *Runtime) botEngine(id marotte.ChatID) marotte.BotEngine {
 	if !st.CeilingUntil.IsZero() {
 		out.CeilingUntil = st.CeilingUntil.UnixMilli()
 	}
+	for _, p := range st.Looks {
+		out.Looks = append(out.Looks, marotte.BotLookProblem{
+			Rule: p.Rule, Trigger: p.Trigger, Reason: p.Reason, Since: p.Since.UnixMilli(),
+		})
+	}
 	return out
 }
 

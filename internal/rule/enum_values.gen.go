@@ -35,6 +35,10 @@ func (PressOutcome) Values() []string {
 	return []string{"fired", "queued", "skipped", "failed"}
 }
 
+func (RunResult) Values() []string {
+	return []string{"success", "failure", "cancelled", "skipped"}
+}
+
 func (TriggerKind) Values() []string {
-	return []string{"every", "at", "forge_reconnect"}
+	return []string{"every", "at", "pr_opened", "run_concluded", "forge_reconnect"}
 }

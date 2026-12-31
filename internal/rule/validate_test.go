@@ -134,7 +134,7 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		path string
 	}{
 		{"an unknown kind", Trigger{ID: "new-a", Kind: "cron"}, "triggers[0].kind"},
-		{"a kind not built yet", Trigger{ID: "new-a", Kind: "pr_opened"}, "triggers[0].kind"},
+		{"a kind not built yet", Trigger{ID: "new-a", Kind: "issue_opened"}, "triggers[0].kind"},
 		{"every with no every field", Trigger{ID: "new-a", Kind: KindEvery}, "triggers[0].every"},
 		{"at with no at field", Trigger{ID: "new-a", Kind: KindAt}, "triggers[0].at"},
 		{"every carrying an at field", Trigger{
@@ -168,6 +168,26 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		{"a git account with no kind", reconnectTrigger("new-a", "github.com"), "triggers[0].git.connection"},
 		{"a git account with no site", reconnectTrigger("new-a", "github:"), "triggers[0].git.connection"},
 		{"a git account holding a context mention", reconnectTrigger("new-a", "github:#[[file:a]]"), "triggers[0].git.connection"},
+		{"a pull request with no account", prTrigger("new-a", func(g *GitTrigger) { g.Connection = "" }), "triggers[0].git.connection"},
+		{"a pull request with no place", prTrigger("new-a", func(g *GitTrigger) { g.Repo = "" }), "triggers[0].git.repo"},
+		{"a pull request in a repository with no owner", prTrigger("new-a", func(g *GitTrigger) { g.Repo = "hello" }), "triggers[0].git.repo"},
+		{"a repository holding a context mention", prTrigger("new-a", func(g *GitTrigger) { g.Repo = "a/#[[file:a]]" }), "triggers[0].git.repo"},
+		{"a repository and an owner", prTrigger("new-a", func(g *GitTrigger) { g.Owner = "octocat" }), "triggers[0].git.owner"},
+		{"an owner with a space", prTrigger("new-a", func(g *GitTrigger) { g.Repo, g.Owner = "", "octo cat" }), "triggers[0].git.owner"},
+		{"a pull request by nobody", prTrigger("new-a", func(g *GitTrigger) { g.Authors = nil }), "triggers[0].git.authors"},
+		{"a pull request by everybody", prTrigger("new-a", func(g *GitTrigger) { g.Authors = []string{"*"} }), "triggers[0].git.authors"},
+		{"51 logins", prTrigger("new-a", func(g *GitTrigger) { g.Authors = slices.Repeat([]string{"a"}, 51) }), "triggers[0].git.authors"},
+		{"a look each minute", prTrigger("new-a", func(g *GitTrigger) { g.Minutes = 1 }), "triggers[0].git.minutes"},
+		{"a look every 61 minutes", runTrigger("new-a", func(g *GitTrigger) { g.Minutes = 61 }), "triggers[0].git.minutes"},
+		{"a run at an owner", runTrigger("new-a", func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" }), "triggers[0].git.repo"},
+		{"a run with no result", runTrigger("new-a", func(g *GitTrigger) { g.Results = nil }), "triggers[0].git.results"},
+		{"a run with a result twice", runTrigger("new-a", func(g *GitTrigger) { g.Results = []RunResult{"failure", "failure"} }), "triggers[0].git.results"},
+		{"a run with an unknown result", runTrigger("new-a", func(g *GitTrigger) { g.Results = []RunResult{"lost"} }), "triggers[0].git.results"},
+		{"a workflow that is no file", runTrigger("new-a", func(g *GitTrigger) { g.Workflow = "Weekly" }), "triggers[0].git.workflow"},
+		{"a workflow file at GitLab", runTrigger("new-a", func(g *GitTrigger) {
+			g.Connection, g.Workflow = "gitlab:gitlab.com", "weekly.yaml"
+		}), "triggers[0].git.workflow"},
+		{"a branch holding a context mention", runTrigger("new-a", func(g *GitTrigger) { g.Branch = "#[[file:a]]" }), "triggers[0].git.branch"},
 		{"every carrying limits", Trigger{
 			ID: "new-a", Kind: KindEvery, Every: &EveryTrigger{Minutes: 60},
 			Limits: &TriggerLimits{MaxPerHour: 12, HoldCap: 10},
@@ -181,6 +201,22 @@ func TestValidate_RefusesATriggerOutsideItsKindsBounds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			wantOnly(t, Validate(eventSpec(tc.trig)), tc.path)
 		})
+	}
+}
+
+func TestValidate_TakesEveryWayToWatchAGitSite(t *testing.T) {
+	for name, trig := range map[string]Trigger{
+		"a pull request": prTrigger("new-a", nil),
+		"a pull request in a nested GitLab project, by an App": prTrigger("new-a", func(g *GitTrigger) {
+			g.Connection, g.Repo, g.Authors = "gitlab:gitlab.com", "group/sub.group/hello_world", []string{"octocat", "renovate[bot]"}
+		}),
+		"a pull request at a nested owner": prTrigger("new-a", func(g *GitTrigger) { g.Repo, g.Owner = "", "group/sub" }),
+		"a run":                            runTrigger("new-a", nil),
+		"a run of a file named by its path": runTrigger("new-a", func(g *GitTrigger) {
+			g.Workflow, g.Branch, g.Results, g.Outsiders = ".github/workflows/weekly.yml", "release/1.x", slices.Clone(runResults), true
+		}),
+	} {
+		t.Run(name, func(t *testing.T) { wantNone(t, Validate(eventSpec(trig))) })
 	}
 }
 

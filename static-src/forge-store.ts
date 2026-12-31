@@ -198,6 +198,20 @@ export function ensureListing(id: string): RepoListing | undefined {
   return undefined;
 }
 
+/** The listing held for the row's current account once its first read has ended, undefined while the row is gone or
+ *  unusable. */
+export async function readListing(id: string): Promise<RepoListing | undefined> {
+  await ensureForges();
+  const account = usableAccount(id);
+  if (account === undefined) {
+    return undefined;
+  }
+  if (listings.get(id)?.account !== account) {
+    await readFirst(id, account, false);
+  }
+  return listings.get(id)?.listing;
+}
+
 /** Read a row's first page from its forge rather than the server's cache. Resolves false on failure. */
 export async function refreshListing(id: string): Promise<boolean> {
   const row = rowOf(id);

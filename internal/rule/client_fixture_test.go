@@ -61,6 +61,16 @@ func fixtureTriggers() []phraseCase {
 		{"the 22nd", monthly(22)},
 		{"any git account", reconnectTrigger("t", "")},
 		{"one git account", reconnectTrigger("t", "gitea:git.example.com:3000")},
+		{"a pull request in a repository", prTrigger("t", nil)},
+		{"a pull request at an owner", prTrigger("t", func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" })},
+		{"any run", runTrigger("t", nil)},
+		{"any run at GitLab", runTrigger("t", func(g *GitTrigger) { g.Connection = "gitlab:gitlab.com" })},
+		{"a run of one file on one branch, two results", runTrigger("t", func(g *GitTrigger) {
+			g.Workflow, g.Branch, g.Results = "weekly.yaml", "main", []RunResult{ResultSuccess, ResultFailure}
+		})},
+		{"a cancelled or skipped run", runTrigger("t", func(g *GitTrigger) {
+			g.Results = []RunResult{ResultCancelled, ResultSkipped}
+		})},
 	}
 	out := make([]phraseCase, len(cases))
 	for i, c := range cases {

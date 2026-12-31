@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"time"
 
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -21,6 +23,9 @@ type ruleTaps interface {
 	RunEnded(parent marotte.ChatID, workflowID string, depth int)
 	SessionEnded(chatID marotte.ChatID)
 }
+
+// GitLook is ruleengine.Deps's Look.
+type GitLook func(ctx context.Context, spec *rule.Spec, t *rule.Trigger, last json.RawMessage, now time.Time) (rule.Found, error)
 
 // ruleEngine is the rule engine as the runtime wires it: its taps, the Bot commands' way in, and the setup's view.
 type ruleEngine interface {
@@ -46,6 +51,9 @@ func (rt *Runtime) SetRuleEngine(e ruleEngine) {
 // SetGitAccounts wires where the rules and a Bot file's import read the accounts at git sites. Call it before RuleDeps.
 func (rt *Runtime) SetGitAccounts(read func() ([]rule.Account, bool)) { rt.gitAccounts = read }
 
+// SetGitLook wires how a rule looks at a git site. Call it before RuleDeps.
+func (rt *Runtime) SetGitLook(look GitLook) { rt.gitLook = look }
+
 // RuleDeps answers the rule engine's dependencies on this runtime, over store: the notify door's delivery, the drain
 // and readiness gates the HTTP notify door is built with, each chat's turn and waiting state, the wake hold, and the
 // push for a prompt the engine gave up on.
@@ -58,6 +66,7 @@ func (rt *Runtime) RuleDeps(store ruleengine.Store) *ruleengine.Deps {
 		TurnLive: rt.turnLive,
 		Waiting:  rt.bus.chatStatus.waiting,
 		Accounts: rt.gitAccounts,
+		Look:     rt.gitLook,
 		Blocked:  rt.coord.turnsBlocked,
 		WakeHold: wakeHoldBound,
 		NotDelivered: func(ctx context.Context, chatID marotte.ChatID, ruleName string, cause error) {

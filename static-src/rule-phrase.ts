@@ -3,7 +3,14 @@
 // internal/rule's TestClientPhraseFixture pins the two to one fixture. Times of day follow the
 // Clock setting.
 import { formatTimeOfDay } from "./locale-time.js";
-import type { RuleCatalog, RuleLeaf, RuleTrigger, RuleWords } from "./wire/types.gen.js";
+import type {
+  GitTrigger,
+  RuleCatalog,
+  RuleKindEntry,
+  RuleLeaf,
+  RuleTrigger,
+  RuleWords,
+} from "./wire/types.gen.js";
 
 const MONTH_DAY_LAST = -1;
 
@@ -93,6 +100,39 @@ export function accountSite(id: string): string {
   return id.slice(id.indexOf(":") + 1);
 }
 
+/** Whether the git account `id` is at a GitLab site, which has one pipeline and no workflow files. */
+export function atGitLab(id: string): boolean {
+  return id.startsWith("gitlab:");
+}
+
+/** The template a git trigger is said with: the one that names what it holds. */
+function gitTemplate(kind: RuleTrigger["kind"], g: GitTrigger): string {
+  if (kind === "pr_opened") {
+    return (g.owner ?? "") === "" ? "repo" : "owner";
+  }
+  if (kind === "run_concluded") {
+    return (g.branch ?? "") === "" ? "any" : "branch";
+  }
+  return (g.connection ?? "") === "" ? "any" : "one";
+}
+
+/** A git trigger's phrase, "…" standing for what is not filled in yet. */
+function gitPhrase(entry: RuleKindEntry, g: GitTrigger, w: RuleWords): string {
+  const id = g.connection ?? "";
+  const or = (value: string | undefined, none = "…"): string =>
+    value === undefined || value === "" ? none : value;
+  const order = entry.params.find((p) => p.name === "results")?.choices ?? [];
+  const chosen = order.filter((r) => g.results?.some((x) => x === r) === true);
+  return fill(entry.phrases[gitTemplate(entry.kind, g)] ?? "", {
+    site: accountSite(id),
+    repo: or(g.repo),
+    owner: or(g.owner),
+    branch: or(g.branch),
+    workflow: or(g.workflow, atGitLab(id) ? w.pipeline : w.workflow),
+    results: or(chosen.map((r) => w.results[r] ?? r).join(" or ")),
+  });
+}
+
 /** A trigger as the summary says it ("every 3 h", "Mondays at 14:00"); its kind for a kind the
  *  catalogue does not list. */
 export function triggerPhrase(t: RuleTrigger, catalog: RuleCatalog): string {
@@ -110,8 +150,7 @@ export function triggerPhrase(t: RuleTrigger, catalog: RuleCatalog): string {
     });
   }
   if (entry !== undefined && t.git !== undefined) {
-    const id = t.git.connection ?? "";
-    return fill(entry.phrases[id === "" ? "any" : "one"] ?? "", { site: accountSite(id) });
+    return gitPhrase(entry, t.git, w);
   }
   return t.kind;
 }

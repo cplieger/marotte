@@ -3635,6 +3635,36 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotLookProblem"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbBotLookProblem"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotLookProblem"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeBotLookProblem"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotLookProblem"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "BotLookProblem"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "BotMemoryStat"
       },
       "ts": {
@@ -17835,6 +17865,26 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindPROpened"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "KindRunConcluded"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "TriggerKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
         "name": "LastRanLeaf"
       },
       "ts": {
@@ -18245,6 +18295,46 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "ResultCancelled"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "RunResult"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "ResultFailure"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "RunResult"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "ResultSkipped"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "RunResult"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "ResultSuccess"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "RunResult"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
         "name": "Rule"
       },
       "ts": {
@@ -18270,6 +18360,26 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "Rule"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "RunResult"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbRunResult"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/rule",
+        "name": "RunResult"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "RunResult"
       }
     },
     {

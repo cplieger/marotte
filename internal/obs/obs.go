@@ -64,7 +64,7 @@ const (
 var botAnswers = []string{BotAnswerRefused, BotAnswerApproved}
 
 // ruleTriggers are internal/rule's built trigger kinds plus "manual", a Run now press, which belongs to no trigger.
-var ruleTriggers = []string{"every", "at", "forge_reconnect", "manual"}
+var ruleTriggers = []string{"every", "at", "run_concluded", "pr_opened", "forge_reconnect", "manual"}
 
 // The outcomes of a rule's evaluation.
 const (

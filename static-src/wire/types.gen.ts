@@ -124,6 +124,8 @@ export type RunNodeStatus = "pending" | "running" | "paused" | "completed" | "fa
 
 export type RunProgressKind = "node_start" | "node_complete" | "node_paused" | "loop_iteration" | "watch_poll" | "paused" | "steps_queued" | "silence";
 
+export type RunResult = "success" | "failure" | "cancelled" | "skipped";
+
 export type RunStandingKind = "step" | "watch" | "pass_limit";
 
 export type RunStatus = "running" | "paused" | "completed" | "failed" | "aborted" | "cancelled";
@@ -198,7 +200,7 @@ export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "a
 
 export type Transport = "stdio" | "http" | "sse" | "registry";
 
-export type TriggerKind = "every" | "at" | "forge_reconnect";
+export type TriggerKind = "every" | "at" | "pr_opened" | "run_concluded" | "forge_reconnect";
 
 export type TurnOpenSourceName = "prompt" | "wire_turn_start" | "empty_retry" | "event" | "revert" | "workflow_step";
 
@@ -277,6 +279,7 @@ export const ENUM_VALUES = {
   RunLaunchRefusal: ["chat_required", "chat_not_found", "chat_closed", "chat_session_unavailable", "chat_autonomous", "chat_no_folder", "recipe_busy", "source_required", "recipe_unknown", "agent_name_invalid", "agent_prompt_required", "launch_refused"],
   RunNodeStatus: ["pending", "running", "paused", "completed", "failed", "aborted", "skipped"],
   RunProgressKind: ["node_start", "node_complete", "node_paused", "loop_iteration", "watch_poll", "paused", "steps_queued", "silence"],
+  RunResult: ["success", "failure", "cancelled", "skipped"],
   RunStandingKind: ["step", "watch", "pass_limit"],
   RunStatus: ["running", "paused", "completed", "failed", "aborted", "cancelled"],
   RunStepEndRefusal: ["step_not_paused", "step_unnamed"],
@@ -314,7 +317,7 @@ export const ENUM_VALUES = {
   ToolKind: ["execute", "shell", "read", "search", "fetch", "edit", "think", "hook", "steering", "write", "delete", "move", "command", "browser", "switch_mode", "mcp", "other"],
   ToolStatus: ["pending", "in_progress", "completed", "failed", "aborted"],
   Transport: ["stdio", "http", "sse", "registry"],
-  TriggerKind: ["every", "at", "forge_reconnect"],
+  TriggerKind: ["every", "at", "pr_opened", "run_concluded", "forge_reconnect"],
   TurnOpenSourceName: ["prompt", "wire_turn_start", "empty_retry", "event", "revert", "workflow_step"],
   TurnOutcome: ["running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty"],
   TurnRevertCause: ["rewind"],
@@ -603,6 +606,8 @@ export interface BotEngine {
   since?: number;
   /** CeilingUntil is when the Bot falls back under its hourly ceiling, while a prompt waits on it. */
   ceiling_until?: number;
+  /** Looks are the triggers whose looks at a git site fail. */
+  looks?: BotLookProblem[];
 }
 
 /** File is a Bot's setup. */
@@ -643,6 +648,14 @@ export interface BotImportNotice {
   field: string;
   code: BotImportNoticeCode;
   text: string;
+}
+
+/** BotLookProblem is a trigger whose looks at a git site fail since Since: the next one that works tells what they missed. */
+export interface BotLookProblem {
+  rule: string;
+  trigger: string;
+  reason: string;
+  since: number;
 }
 
 /** BotMemoryStat is the memory file's size and last write. */
@@ -2691,8 +2704,31 @@ export interface ForgeRateLimit {
 
 /** GitTrigger is what a trigger on git accounts watches. */
 export interface GitTrigger {
-  /** Connection is the id internal/forges gave one account ("github:github.com"), "" for any account. */
+  /**
+   * Connection is the id internal/forges gave one account ("github:github.com"), "" for any account, which only
+   * forge_reconnect takes.
+   */
   connection?: string;
+  /**
+   * Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request takes either, a run
+   * takes a Repo.
+   */
+  repo?: string;
+  owner?: string;
+  /** Workflow and Branch narrow the runs, "" for all. Workflow is the file's name or its path in the repository. */
+  workflow?: string;
+  branch?: string;
+  /** Authors are the logins whose pull request counts, a GitHub App's with its "[bot]". */
+  authors?: string[];
+  /** Results are the ends of a run that count. */
+  results?: RunResult[];
+  /** Minutes lie between two looks at the site. */
+  minutes?: number;
+  /**
+   * Outsiders counts the runs too that somebody without write access can start: a pull request's, a comment's, and
+   * one whose origin the site does not name.
+   */
+  outsiders?: boolean;
 }
 
 /**
@@ -4615,7 +4651,8 @@ export interface RuleBounds {
  * from the item's fields: {minutes} as a duration ("1 h 30 min"), {time}, {from} and {to} as HH:MM, {weekdays} as
  * an at trigger's recurrence ("weekdays", "Mondays", "on Tue to Thu", "every day"), {days} as a time window's set
  * ("on Mon to Fri", "on Sun", "every day"), {month_day} as "the 15th" or "the last day", {values} joined with ", ",
- * {op} as the operator's phrase, and {site} as the host of a git account.
+ * {op} as the operator's phrase, {site} as the host of a git account, {results} as Words.Results joined with " or ",
+ * and {workflow} as the trigger's own or, without one, Words.Workflow, at GitLab Words.Pipeline.
  */
 export interface RuleCatalog {
   words: RuleWords;
@@ -4650,8 +4687,8 @@ export interface RuleDayCount {
 /** KindEntry is one trigger kind the editor offers. */
 export interface RuleKindEntry {
   /**
-   * Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, a git
-   * trigger's any or one account.
+   * Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, an
+   * account's "any" or "one", a pull request's "repo" or "owner", a run's "any" or "branch".
    */
   phrases: { [key: string]: string };
   kind: TriggerKind;
@@ -4835,6 +4872,10 @@ export interface RuleWords {
   weekdays: string;
   every_day: string;
   last_day: string;
+  workflow: string;
+  pipeline: string;
+  /** Results says each RunResult as what a run does. */
+  results: { [key: string]: string };
   /** Days and DaysPlural are indexed by time.Weekday: "Sun" and "Sundays" first. */
   days: string[];
   days_plural: string[];
