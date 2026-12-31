@@ -2,6 +2,7 @@
 // build on its own stream: app.ts's frame route compares the build before any handler reads.
 import { afterAll, describe, expect, it, vi } from "vitest";
 
+import { pageLineText } from "./__test-helpers__/build-skew.js";
 import { bootCanned } from "./__test-helpers__/canned-app.js";
 import type { CannedConnect } from "./__test-helpers__/canned.js";
 import connectText from "./perf/canned/frames/connect.json?raw";
@@ -18,7 +19,7 @@ afterAll(() => {
 });
 
 describe("a connected frame from a server of another build", () => {
-  it("shows the update banner and reads nothing after it", async () => {
+  it("says so in the line and reads nothing after it", async () => {
     const app = await bootCanned("chat-long");
     // Imported once the app has booted, so these are the instances app.ts imported.
     const [pageReload, bus] = await Promise.all([import("./page-reload.js"), import("./bus.js")]);
@@ -27,7 +28,7 @@ describe("a connected frame from a server of another build", () => {
       reloads++;
     });
     expect(recorded, "the canned set records a connected frame").toBeDefined();
-    expect(document.querySelector("#banner-stack .banner-msg")).toBeNull();
+    expect(pageLineText()).toBe("");
 
     // A whole re-read of the projection, as a reconnect at a new epoch asks.
     const reconcile = (): void => {
@@ -51,7 +52,7 @@ describe("a connected frame from a server of another build", () => {
       after.filter((r) => r.startsWith("GET ") || r === "POST /api/sync"),
       "reads after the frame",
     ).toEqual([]);
-    expect(document.querySelector("#banner-stack .banner-msg")?.textContent).toBe(UPDATED);
+    expect(pageLineText()).toBe(UPDATED);
     expect(reloads, "a visible page waits for its Reload").toBe(0);
   }, 120_000);
 });
