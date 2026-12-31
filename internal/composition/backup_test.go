@@ -194,6 +194,40 @@ func TestStoreCommand_BringsABackupBack(t *testing.T) {
 	}
 }
 
+// The sweep of Kiro's sessions spares what is older than MadeAt. A chat that store back can bring back needs its session.
+func TestRunStore_SparesTheSessionsOfChatsThatCanComeBack(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	madeAt := func() time.Time {
+		db, _ := openChatsOf(t, configDir)
+		at, err := db.MadeAt()
+		if err = errors.Join(err, db.Close(t.Context())); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	made := madeAt()
+	name, _, _ := strings.Cut(storeCommand(t, configDir, "backup"), " ")
+	if at := madeAt(); !at.Equal(made) {
+		t.Errorf("MadeAt after a backup = %v, want %v", at, made)
+	}
+	for _, args := range [][]string{{"restore", name}, {"back"}, {"reset", "chats"}} {
+		before := time.Now()
+		storeCommand(t, configDir, args...)
+		if at := madeAt(); at.Before(before) {
+			t.Errorf("MadeAt after store %v = %v, want %v or later", args, at, before)
+		}
+	}
+}
+
+func TestRunStore_ARestoreWithoutAStoreBeforeMakesNoneUp(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	t.Setenv(configDirVar, configDir)
+	if code := RunStore(t.Context(), []string{"restore", "none.db"}, io.Discard, io.Discard); code == 0 {
+		t.Fatal("a restore of no backup = 0")
+	}
+	openChatsOf(t, configDir) // refused, were the failed restore taken for a store that is gone
+}
+
 // Going back to a database from before an update takes the version from before, so the command must not update it first.
 func TestRunStore_UpdatesNoDatabase(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")

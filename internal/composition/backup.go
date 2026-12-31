@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -33,6 +34,12 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	configDir := resolveBootPaths(envx.Source{}).configDir
 	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
 		keepMemoriesOfToday(ctx, configDir)
+	}
+	if len(args) > 0 && slices.Contains([]string{"restore", "back", "reset"}, args[0]) {
+		if err := store.Remade(ctx, configDir); err != nil {
+			fmt.Fprintf(errs, "Nothing was done: the configuration folder takes no file (%v).\n", err)
+			return 1
+		}
 	}
 	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, forges.Part), args, out, errs)
 }
