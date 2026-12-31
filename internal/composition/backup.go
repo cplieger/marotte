@@ -109,7 +109,7 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() int { return c.hour(ctx) })
+	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), nil })
 }
 
 // hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
