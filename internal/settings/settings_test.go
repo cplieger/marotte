@@ -139,7 +139,7 @@ var ruleCases = map[string]struct {
 		sentence: " must have a size of at least 64 words and an overlap from 0 to below the size",
 	},
 
-	"auto_compaction_enabled": {good: []string{`false`}, bad: []string{`"no"`}, sentence: " must be true or false"},
+	"auto_compaction_enabled": {good: []string{`false`}, bad: []string{`"no"`}, sentence: noSuchValue},
 	"auto_compact_pct":        {good: []string{`50`, `55`, `80`}, bad: []string{`45`, `85`, `52`, `"80"`}, sentence: " must be a whole number from 50 to 80 in steps of 5"},
 	"compaction_instructions": {good: []string{`"keep the plan"`, `""`}, bad: []string{`"` + strings.Repeat("a", 4001) + `"`, `1`}, sentence: " must be text of at most 4000 characters"},
 	"chat_retention_days":     {good: []string{`-1`, `0`, `1`, `36500`}, bad: []string{`-2`, `36501`, `1.5`, `"7"`}, sentence: " must be a whole number of days from -1 to 36500"},

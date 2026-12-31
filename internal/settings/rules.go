@@ -133,7 +133,6 @@ var rules = map[string]rule{
 			return c.Size != nil && c.Overlap != nil && *c.Size >= 64 && *c.Overlap >= 0 && *c.Overlap < *c.Size
 		}),
 
-	KeyAutoCompactionEnabled: takes("must be true or false", func(bool) bool { return true }),
 	KeyAutoCompactPct: takes(fmt.Sprintf("must be a whole number from %d to %d in steps of %d", autoCompactPctMin, autoCompactPctMax, autoCompactPctStep),
 		func(n int) bool {
 			return n >= autoCompactPctMin && n <= autoCompactPctMax && n%autoCompactPctStep == 0
