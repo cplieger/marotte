@@ -493,7 +493,10 @@ func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T
 	var tries atomic.Int32
 	onReleaseTry(t, h, func(resumeOutcome) { tries.Add(1) })
 
-	(&gateRun{h: h, br: br, vault: vault, b: b}).signIn(t)
+	// Not gateRun.signIn, which opens the gate itself, before the vault has told marotte to reload the chats.
+	if _, err := vault.StartSignIn(t.Context(), gateBackendID, signin.FlowParams{Flow: signin.FlowDevice}); err != nil {
+		t.Fatal(err)
+	}
 	waitUntil(t, "every try of both releases", func() bool { return tries.Load() >= 2*maxReleaseAttempts })
 	time.Sleep(quietWindow)
 
