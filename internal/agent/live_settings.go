@@ -110,10 +110,10 @@ func (rt *Runtime) syncProcessLive(ctx context.Context) {
 	defer p.lock.unlock()
 	deadline, _ := ctx.Deadline()
 	ctx = heldContext(ctx)
-	if !rt.lifecycle.settings.Known() {
+	now := rt.lifecycle.settings.Now()
+	if !now.Known() {
 		return
 	}
-	now := rt.lifecycle.settings.Now()
 	if rt.mcpRender != nil {
 		if rendered, known := rt.mcpRender.RenderedWaitForReady(); !known || rendered != now.MCPWaitForReady {
 			rctx, rcancel := context.WithDeadline(ctx, deadline)

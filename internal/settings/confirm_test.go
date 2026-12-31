@@ -26,10 +26,10 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	s.OnSave(func(context.Context, marotte.ServerEvent) { events++ })
 	check := func(when string, s *Store, want bool) {
 		t.Helper()
-		if _, days := s.DaysKept(); days != want || s.PrunesStepLogs() != want || s.Confirmed() != want ||
-			s.Effective().Confirmed != want || s.StartsSupervised() == want || isClosed(s.WhenStarted()) != want {
+		if _, days := s.DaysKept(); days != want || s.PrunesStepLogs() != want || s.Effective().Confirmed != want ||
+			s.Effective().Confirmed != want || s.Now().SupervisedDefault == want || isClosed(s.WhenStarted()) != want {
 			t.Errorf("%s: days %v, prunes %v, confirmed %v, shown %v, supervised %v, told %v; want %v for all but supervised",
-				when, days, s.PrunesStepLogs(), s.Confirmed(), s.Effective().Confirmed, s.StartsSupervised(), isClosed(s.WhenStarted()), want)
+				when, days, s.PrunesStepLogs(), s.Effective().Confirmed, s.Effective().Confirmed, s.Now().SupervisedDefault, isClosed(s.WhenStarted()), want)
 		}
 	}
 	check("with data from before", s, false)
@@ -67,8 +67,8 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 
 	unasked := Past{HasData: true, Unasked: true}
 	undo = storetest.RefuseSaves(t, f.db, errors.New("the disk is full"))
-	if s := Open(t.Context(), f, AgentDirs{}, unasked); s.Known() || s.Confirmed() {
-		t.Errorf("chats nobody saw, on a full disk: known %v, confirmed %v; want neither", s.Known(), s.Confirmed())
+	if s := Open(t.Context(), f, AgentDirs{}, unasked); s.Known() || s.Effective().Confirmed {
+		t.Errorf("chats nobody saw, on a full disk: known %v, confirmed %v; want neither", s.Known(), s.Effective().Confirmed)
 	}
 	undo()
 	check("chats nobody saw", Open(t.Context(), f, AgentDirs{}, unasked), false)

@@ -80,10 +80,8 @@ func engineReasonLabel(r marotte.EngineReason) string {
 
 // resolveEngine reads the engine options a spawn at path starts with, and the fingerprint of their restart-only part.
 func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
-	stored := rt.lifecycle.settings
-	// Before the values: a repair in between must not start the engine on the trust that was only the default.
-	trustUnknown := !stored.May(settingsapi.Trusts) || stored.Invalid(settings.KeyWorkspaceTrust)
-	v := stored.Now()
+	v := rt.lifecycle.settings.Now()
+	trustUnknown := !v.May(settingsapi.Trusts) || v.Invalid(settings.KeyWorkspaceTrust)
 	features, untrusted, commandMemory := engineFeatures(v), v.WorkspaceTrust == settings.WorkspaceTrustUntrusted, v.CommandMemoryMiB()
 	telemetryOff := rt.lifecycle.telemetryDisabled(rt.config.GovernanceLocks)
 	k := features.Knowledge
@@ -166,7 +164,7 @@ func (rt *Runtime) readSessionSettings() sessionSettings {
 	}
 	return sessionSettings{
 		Presets:                securityPresets(v.SecurityProfile),
-		AdditionalDirectories:  rt.lifecycle.sessionDirs(rt.lifecycle.settings.Directories()),
+		AdditionalDirectories:  rt.lifecycle.sessionDirs(v.AdditionalDirectories),
 		Features:               features,
 		AutoCompactPct:         v.AutoCompactPct,
 		AutoCompaction:         v.AutoCompactionEnabled,

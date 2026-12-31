@@ -17,7 +17,6 @@ import (
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
-	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/forges"
@@ -130,7 +129,7 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 // nightlyBackup is the switch in Settings. A new backup takes the place of an old one, so none is made before a person
 // confirmed the settings.
 func nightlyBackup(set *settings.Store) func(context.Context) bool {
-	return func(context.Context) bool { return set.May(settingsapi.Deletes) && set.Now().NightlyBackup }
+	return func(context.Context) bool { return set.Now().NightlyBackup }
 }
 
 // zoneOf is the time zone in the settings.

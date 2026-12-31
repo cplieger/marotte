@@ -141,8 +141,8 @@ func TestCalls_WhatTakesAPerson(t *testing.T) {
 			t.Errorf("%s from a program = %d %s (%s)", name, status, a.Code, body)
 		}
 	}
-	if s.Confirmed() || s.Now().WorkspaceTrust != "trusted" {
-		t.Errorf("a program's calls did something: confirmed %v, trust %q", s.Confirmed(), s.Now().WorkspaceTrust)
+	if s.Effective().Confirmed || s.Chosen().WorkspaceTrust != "trusted" {
+		t.Errorf("a program's calls did something: confirmed %v, trust %q", s.Effective().Confirmed, s.Chosen().WorkspaceTrust)
 	}
 	if status, _, body := call(t, s, true, http.MethodPut, "security", sec.Tag, string(whole)); status != http.StatusOK || s.Now().WorkspaceTrust != "untrusted" {
 		t.Errorf("a person's save = %d %s", status, body)
@@ -189,11 +189,11 @@ func TestCalls_AFileOutAndIn(t *testing.T) {
 	if a, b := valuesJSON(t, from), valuesJSON(t, to); a != b {
 		t.Errorf("a file out and in gives\n%s\nwant\n%s", b, a)
 	}
-	if to.Confirmed() || to.May(settingsapi.Deletes) || to.May(settingsapi.Trusts) {
+	if to.Effective().Confirmed || to.Now().May(settingsapi.Deletes) || to.Now().May(settingsapi.Trusts) {
 		t.Error("what a file changed counts without a yes")
 	}
 	confirm(t, to)
-	if !to.Confirmed() {
+	if !to.Effective().Confirmed {
 		t.Error("the yes does not count")
 	}
 }
@@ -216,8 +216,8 @@ func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
 			t.Fatalf("%s: import = %d %s", name, status, body)
 		}
 		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
-			if s.May(c.waits) || !s.May(settingsapi.Deletes) || len(s.Directories()) != 0 {
-				t.Errorf("%s, %s: may %v, may delete %v, folders %v; want it held back alone", name, when, s.May(c.waits), s.May(settingsapi.Deletes), s.Directories())
+			if s.Now().May(c.waits) || !s.Now().May(settingsapi.Deletes) || len(s.Now().AdditionalDirectories) != 0 {
+				t.Errorf("%s, %s: may %v, may delete %v, folders %v; want it held back alone", name, when, s.Now().May(c.waits), s.Now().May(settingsapi.Deletes), s.Now().AdditionalDirectories)
 			}
 		}
 		s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
@@ -225,8 +225,8 @@ func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
 			t.Errorf("%s: a start before the yes lets the agent begin", name)
 		}
 		confirm(t, s)
-		if want := len(from.Directories()); !isClosed(s.WhenStarted()) || !s.May(c.waits) || len(s.Directories()) != want {
-			t.Errorf("%s: after the yes started %v, folders %v", name, isClosed(s.WhenStarted()), s.Directories())
+		if want := len(from.Now().AdditionalDirectories); !isClosed(s.WhenStarted()) || !s.Now().May(c.waits) || len(s.Now().AdditionalDirectories) != want {
+			t.Errorf("%s: after the yes started %v, folders %v", name, isClosed(s.WhenStarted()), s.Now().AdditionalDirectories)
 		}
 	}
 }

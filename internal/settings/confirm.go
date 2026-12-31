@@ -18,43 +18,17 @@ type Past struct {
 
 // begin comes before any job: while nobody has confirmed the settings beside data that is older, marotte deletes nothing
 // by age or number, trusts nothing, shares nothing and starts no agent (settingsapi.Set.Begin).
-func (s *Store) begin(past Past) func(context.Context, *sqlitestore.Tx) error {
-	return func(ctx context.Context, tx *sqlitestore.Tx) error {
-		if past.Unasked {
-			if err := settingsapi.AskAgain(ctx, tx); err != nil {
-				return err
-			}
+func (s *Store) begin(ctx context.Context, tx *sqlitestore.Tx) error {
+	if s.past.Unasked {
+		if err := settingsapi.AskAgain(ctx, tx); err != nil {
+			return err
 		}
-		return s.set.Begin(ctx, tx, past.HasData)
 	}
+	return s.set.Begin(ctx, tx, s.past.HasData)
 }
-
-// May reports whether marotte may do by its settings what nobody can take back.
-func (s *Store) May(effect settingsapi.Effect) bool { return s.Known() && !s.now.Load().waits[effect] }
-
-// Confirmed reports whether the settings are known and nothing waits for a person's yes to them.
-func (s *Store) Confirmed() bool { return s.Known() && len(s.now.Load().waits) == 0 }
 
 // WhenStarted is closed once the agent and the Bots may start, so never while the settings cannot be read.
 func (s *Store) WhenStarted() <-chan struct{} { return s.started }
-
-func (st *state) startable() bool {
-	return !st.waits[settingsapi.Starts] && !st.waits[settingsapi.Trusts]
-}
-
-// StartsSupervised is whether a new chat begins supervised. It keeps what it begins with, so it does before the
-// confirmation.
-func (s *Store) StartsSupervised() bool {
-	return !s.May(settingsapi.Trusts) || s.Now().SupervisedDefault
-}
-
-// Directories are the additional directories a person trusts agents with, for AgentDirs.Assess.
-func (s *Store) Directories() []string {
-	if !s.May(settingsapi.Trusts) {
-		return nil
-	}
-	return s.Now().AdditionalDirectories
-}
 
 // loadWaits reads what waits for a person, and when Days kept was last made fewer.
 func (st *state) loadWaits(ctx context.Context, tx *sqlitestore.Tx) error {

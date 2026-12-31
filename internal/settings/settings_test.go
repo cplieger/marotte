@@ -91,7 +91,7 @@ func valuesJSON(t *testing.T, s *Store) string {
 	t.Helper()
 	e := s.Effective()
 	e.SettingsEpoch, e.SettingsRevision, e.Confirmed, e.SettingsReadable = 0, 0, false, false
-	b, err := json.Marshal([]any{s.Now(), e})
+	b, err := json.Marshal([]any{s.Chosen(), e})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,8 +209,8 @@ func TestRules_HoldForAPatchAndForWhatIsStored(t *testing.T) {
 			for _, raw := range tc.bad {
 				plant(t, f, rows[home[key]], fmt.Sprintf(`{%q: %s}`, key, raw))
 				got := Open(t.Context(), f, AgentDirs{}, Past{})
-				if v := string(fieldsOf(got.Now())[key]); v != def || !got.Invalid(key) || !got.Known() {
-					t.Errorf("stored as %s it is %s, invalid %v; want the default %s and invalid", raw, v, got.Invalid(key), def)
+				if v := string(fieldsOf(got.Chosen())[key]); v != def || !got.Now().Invalid(key) || !got.Known() {
+					t.Errorf("stored as %s it is %s, invalid %v; want the default %s and invalid", raw, v, got.Now().Invalid(key), def)
 				}
 			}
 		})
@@ -417,10 +417,10 @@ func TestDaysKept(t *testing.T) {
 		`{"chat_retention_days": 30}`:    {days: 30, ok: true, keeps: true},
 		`{"chat_retention_days": -1}`:    {days: -1, ok: true, keeps: true},
 		`{"chat_retention_days": 0}`:     {days: 0, ok: true},
-		`{"chat_retention_days": 40000}`: {days: 7, keeps: true},
-		`{"chat_retention_days": -5}`:    {days: 7, keeps: true},
-		`{"chat_retention_days": "0"}`:   {days: 7, keeps: true},
-		`[]`:                             {days: 7, keeps: true},
+		`{"chat_retention_days": 40000}`: {days: -1, keeps: true},
+		`{"chat_retention_days": -5}`:    {days: -1, keeps: true},
+		`{"chat_retention_days": "0"}`:   {days: -1, keeps: true},
+		`[]`:                             {days: -1, keeps: true},
 	} {
 		f := newFile(t)
 		plant(t, f, "chats", body)
@@ -453,13 +453,13 @@ func TestInvalid_EndsWhenThePersonChoosesAgain(t *testing.T) {
 	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	mustPatch(t, s, `{"bot_auto_approve": true}`)
 	e := s.Effective()
-	if !s.Invalid(KeyWorkspaceTrust) || !s.Now().SupervisedDefault || !s.Now().BotAutoApprove ||
+	if !s.Now().Invalid(KeyWorkspaceTrust) || !s.Now().SupervisedDefault || !s.Now().BotAutoApprove ||
 		!slices.Equal(e.RejectedKeys, []string{KeyWorkspaceTrust}) || e.RejectedValues[KeyWorkspaceTrust] == "" {
-		t.Errorf("another choice in the section: invalid %v, values %+v, rejected %v", s.Invalid(KeyWorkspaceTrust), s.Now().Security, e.RejectedValues)
+		t.Errorf("another choice in the section: invalid %v, values %+v, rejected %v", s.Now().Invalid(KeyWorkspaceTrust), s.Now().Security, e.RejectedValues)
 	}
 	mustPatch(t, s, `{"workspace_trust": "trusted"}`)
 	for name, got := range map[string]*Store{"now": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{})} {
-		if got.Invalid(KeyWorkspaceTrust) || len(got.Effective().RejectedKeys) != 0 || got.Now().WorkspaceTrust != "trusted" {
+		if got.Now().Invalid(KeyWorkspaceTrust) || len(got.Effective().RejectedKeys) != 0 || got.Now().WorkspaceTrust != "trusted" {
 			t.Errorf("%s: still invalid after the choice", name)
 		}
 	}

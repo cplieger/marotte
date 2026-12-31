@@ -227,7 +227,7 @@ func TestBotFloor_TheSwitchWaitsForTheConfirmation(t *testing.T) {
 	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{})
 	h, br := floorHub(t, nil, WithSettings(set))
 	openedWith(t, h, policyfile.ProfileTrusted)
-	if status, answer := testsupport.CallSettings(t, set, true, http.MethodPost, "import", "", string(mustJSON(t, file))); status != http.StatusOK || !set.Now().BotAutoApprove {
+	if status, answer := testsupport.CallSettings(t, set, true, http.MethodPost, "import", "", string(mustJSON(t, file))); status != http.StatusOK || !set.Chosen().BotAutoApprove {
 		t.Fatalf("import = %d %v", status, answer)
 	}
 	openRuleTurn(t, h, 1)

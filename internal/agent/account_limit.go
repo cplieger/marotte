@@ -133,8 +133,8 @@ func (l *accountLimit) read(judge bool) {
 
 // turnsBlocked is why marotte starts no turn by itself now, "" when nothing says so.
 func (bc *bridgeCoordinator) turnsBlocked() string {
-	switch {
-	case !bc.lifecycle.settings.May(settingsapi.Starts), !bc.lifecycle.settings.May(settingsapi.Trusts):
+	switch v := bc.lifecycle.settings.Now(); {
+	case !v.May(settingsapi.Starts), !v.May(settingsapi.Trusts):
 		return "nobody has confirmed the settings yet"
 	case bc.signin.signedOut():
 		return "nobody is signed in to Kiro"

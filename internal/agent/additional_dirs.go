@@ -16,7 +16,7 @@ func (lt *lifetime) agentDirs() settings.AgentDirs {
 // grantedDirs is the additional directories agents may reach at this moment, read per call so a
 // removal revokes access at once.
 func (lt *lifetime) grantedDirs() []string {
-	granted, _, _ := lt.agentDirs().Assess(lt.settings.Directories())
+	granted, _, _ := lt.agentDirs().Assess(lt.settings.Now().AdditionalDirectories)
 	return granted
 }
 

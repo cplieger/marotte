@@ -181,7 +181,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	logctl.SetDebug(set.Now().DebugLogs)
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
-		granted, _, _ := agentDirs.Assess(set.Directories())
+		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
 		return granted
 	})
 	regenerateSteering(ctx, steer.Generate)
@@ -198,7 +198,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	apiKey := apiKeyReachesEngine(cfg)
 
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
-		mcp.WithWaitForReady(func(context.Context) (bool, bool) { return set.Now().MCPWaitForReady, set.Known() }),
+		mcp.WithWaitForReady(func(context.Context) (bool, bool) {
+			v := set.Now()
+			return v.MCPWaitForReady, v.Known()
+		}),
 		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
 	if err != nil {
 		return nil, err
@@ -336,7 +339,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots,
 		filebrowse.WithOwner(tools.manifest, tools),
 		filebrowse.WithLiveRoots(func(context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.Assess(set.Directories()))
+			return additionalDirRoots(agentDirs.Assess(set.Now().AdditionalDirectories))
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
@@ -367,6 +370,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
+	set.OnReadAgain(h.SettingsWritten)
 	set.CountsLosses(countsLosses(chatStore, sessionReaper, removes))
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)

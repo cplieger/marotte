@@ -114,20 +114,11 @@ func (guard) Codes(httpwire.Access) []errcode.Code {
 func (s *Store) landed(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next, was := newState(), s.now.Load()
-	if err := s.file.Read(ctx, next.load); err != nil {
-		return err
-	}
-	next.revision = was.revision + 1
-	now, before := fieldsOf(&next.Values), fieldsOf(&was.Values)
-	for key := range home {
-		if string(now[key]) != string(before[key]) {
-			s.saved = append(s.saved, key)
-		}
-	}
+	was := s.now.Load()
+	err := s.settle(context.WithoutCancel(ctx)) // the call may be over, its save is not
+	s.saved = append(s.saved, differ(was, s.now.Load())...)
 	s.anySaved = true
-	s.take(ctx, next)
-	return nil
+	return err
 }
 
 // TakeLanded answers once what the calls of Handler have changed since it was asked last. saved is true also when a call

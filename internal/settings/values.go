@@ -18,7 +18,8 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// Values are all settings. A stored value that no longer passes its rule is the default here (Store.Invalid).
+// Values are all settings, as they are in force (Store.Now) or as they were chosen (Store.Chosen). A stored value that no
+// longer passes its rule is the default here (Invalid).
 type Values struct {
 	marotte.AgentSettings
 	marotte.KnowledgeSettings
@@ -27,6 +28,7 @@ type Values struct {
 	marotte.GeneralSettings
 	marotte.EngineSettings
 	marotte.NotificationSettings
+	standing standing
 	// General is what every app has. It is no part of the flat settings.
 	General settingsapi.GeneralSettings `json:"-"`
 }
@@ -51,6 +53,8 @@ type section interface {
 	defaults() map[string]json.RawMessage
 	// fits reports whether raw is of key's type.
 	fits(key string, raw json.RawMessage) bool
+	// hold gives each of its settings in v that waits for a person its value of held.
+	hold(v *Values)
 	// row is the section's calls for st.
 	row(st *Store) settingsapi.Row
 }
@@ -76,6 +80,13 @@ func newGroup[T any](name, title string, in func(*Values) *T, def T, effects ...
 		},
 	}}
 	g.calls = settingsapi.Section[T, settingsapi.NoSecrets]{Section: g.Section, Title: title, Effects: effects, Rule: patchRule[T]}
+	for _, e := range effects {
+		for _, key := range e.Fields {
+			if held[key] == nil || !g.fits(key, heldJSON(key)) {
+				panic("settings: no value of held for " + key)
+			}
+		}
+	}
 	return g
 }
 

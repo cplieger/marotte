@@ -45,7 +45,7 @@ type Store struct {
 
 // Active is the profile chosen, policyfile.DefaultProfile while no known one is.
 func (s *Store) Active() string {
-	id := s.Settings.Now().SecurityProfile
+	id := s.Settings.Chosen().SecurityProfile
 	if _, ok := policyfile.ProfileFor(id); !ok {
 		return policyfile.DefaultProfile
 	}

@@ -61,6 +61,10 @@ type state struct {
 	// shortened is when Days kept was last made fewer.
 	shortened time.Time
 	revision  uint64
+	// inForce are the settings that marotte goes by: Values, with what waits for a person held.
+	inForce *Values
+	// unknown is true while what a person chose cannot be read. The rest is then from before.
+	unknown bool
 }
 
 func newState() *state {
@@ -68,16 +72,19 @@ func newState() *state {
 	for _, s := range sections {
 		s.reset(to)
 	}
+	to.enforce()
 	return to
 }
 
 // Store is the settings.
 type Store struct {
 	file file
-	// why the settings could not be read, nil when they were.
+	// why the settings cannot be read or saved, nil when they can. begun says that begin is saved. Both are under mu.
 	why     error
 	publish func(context.Context, marotte.ServerEvent)
-	now     atomic.Pointer[state]
+	// told is called when marotte could read the settings again by itself.
+	told func(ctx context.Context, changed []string)
+	now  atomic.Pointer[state]
 	// set is what settingsapi serves of the settings, nil for InMemory.
 	set *settingsapi.Set
 	// losses counts what fewer days delete, nil while nobody can.
@@ -85,42 +92,99 @@ type Store struct {
 	// saved are the keys that the calls of Handler have changed, for TakeLanded, and anySaved whether one has landed.
 	saved    []string
 	anySaved bool
+	begun    bool
 	// started is closed under mu once the agent and the Bots may start.
 	started chan struct{}
 	dirs    AgentDirs
+	past    Past
 	epoch   uint64
 	// mu is held over a save, the swap after it and its event, so versions leave in their order.
 	mu sync.Mutex
 }
 
-// Open reads the settings in f, which has Parts. When it cannot, they are the defaults, Known is false and nothing can
-// be saved until a restart. dirs is what a new additional directory is held against.
+// readAgain is how often marotte tries to read settings that it could not read.
+const readAgain = 10 * time.Second
+
+// Open reads the settings in f, which has Parts. While it cannot, or cannot save that a person has to confirm them,
+// everything that waits for a person is held, Known is false and nothing can be saved; it tries again until ctx ends.
+// dirs is what a new additional directory is held against.
 func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
-	s := &Store{file: f, dirs: dirs, epoch: uint64(max(time.Now().UnixMilli(), 0)), started: make(chan struct{})}
+	return open(ctx, f, dirs, past, readAgain)
+}
+
+func open(ctx context.Context, f file, dirs AgentDirs, past Past, again time.Duration) *Store {
+	s := &Store{file: f, dirs: dirs, past: past, epoch: uint64(max(time.Now().UnixMilli(), 0)), started: make(chan struct{})}
 	s.set = s.newSet()
-	begun := f.Save(ctx, s.begin(past))
-	next := newState()
-	s.why = f.Read(ctx, next.load)
-	if s.why == nil && past.Unasked {
-		s.why = begun // else an old confirmation would count for the new chats
-	}
-	if s.why != nil {
-		slog.Error("the settings could not be read: marotte runs on the defaults, the agent engine waits and nothing is deleted by age", "error", s.why)
-		next = newState()
-	} else if len(next.waits) > 0 {
-		slog.Warn("nobody has confirmed the settings yet: until somebody does on marotte's page, nothing is deleted by age or number, no content is shared and no agent starts")
-		if begun != nil {
-			slog.Warn("settings: what was here before this start could not be saved", "error", begun)
+	s.now.Store(newState())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settle(ctx) == nil {
+		st := s.now.Load()
+		if len(st.waits) > 0 {
+			slog.Warn("nobody has confirmed the settings yet: until somebody does on marotte's page, nothing is deleted by age or number, no content is shared and no agent starts")
+		}
+		if bad := st.rejected(); len(bad) > 0 {
+			slog.Warn("settings: stored values that are no longer accepted, so their defaults apply; choose them again", "keys", bad)
 		}
 	}
-	if s.why == nil && next.startable() {
-		close(s.started)
-	}
-	if bad := next.rejected(); len(bad) > 0 {
-		slog.Warn("settings: stored values that are no longer accepted, so their defaults apply; choose them again", "keys", bad)
-	}
-	s.now.Store(next)
+	s.now.Load().revision = 0 // nobody has it yet
+	go s.keepReading(ctx, again)
 	return s
+}
+
+// settle goes by what is stored, after begin. When it cannot, it holds everything until it can. It runs under mu.
+func (s *Store) settle(ctx context.Context) error {
+	next, was := newState(), s.now.Load()
+	var err error
+	if !s.begun {
+		err = s.file.Save(ctx, s.begin)
+		s.begun = err == nil
+	}
+	if err == nil {
+		err = s.file.Read(ctx, next.load)
+	}
+	if err != nil {
+		if s.why == nil {
+			slog.Error("the settings cannot be read or saved: until they can, no agent starts, nothing is deleted by age, trusted or shared by them, and no setting is saved", "error", err)
+		}
+		held := *was
+		next, held.unknown = &held, true
+	} else if s.why != nil {
+		slog.Info("the settings can be read and saved again")
+	}
+	s.why = err
+	next.revision = was.revision + 1
+	s.take(ctx, next)
+	return err
+}
+
+// keepReading reads the settings again while they cannot be read, until ctx ends.
+func (s *Store) keepReading(ctx context.Context, again time.Duration) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(again):
+		}
+		if s.Known() {
+			continue
+		}
+		s.mu.Lock()
+		was := s.now.Load()
+		err := s.settle(ctx)
+		changed, told := differ(was, s.now.Load()), s.told
+		s.mu.Unlock()
+		if err == nil && told != nil {
+			told(ctx, changed)
+		}
+	}
+}
+
+// OnReadAgain names who hears which settings changed when marotte could read them again by itself.
+func (s *Store) OnReadAgain(told func(ctx context.Context, changed []string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.told = told
 }
 
 func (st *state) load(ctx context.Context, tx *sqlitestore.Tx) error {
@@ -163,14 +227,15 @@ func (s *Store) OnSave(publish func(context.Context, marotte.ServerEvent)) {
 	s.publish = publish
 }
 
-// Now is the settings at this moment.
-func (s *Store) Now() *Values { return &s.now.Load().Values }
+// Now is the settings in force at this moment. What waits for a person has its value of held, so whoever goes by one
+// answer never does what nobody has confirmed. Ask once for each piece of work.
+func (s *Store) Now() *Values { return s.now.Load().inForce }
 
-// Known is false when the settings could not be read, so that Now says nothing of what a person chose.
-func (s *Store) Known() bool { return s.why == nil }
+// Chosen is the settings as a person chose them, also what waits for the confirmation: for showing them alone.
+func (s *Store) Chosen() *Values { return &s.now.Load().Values }
 
-// Invalid reports whether the stored value of key no longer passes its rule.
-func (s *Store) Invalid(key string) bool { return slices.Contains(s.now.Load().rejected(), key) }
+// Known is Values.Known of Now.
+func (s *Store) Known() bool { return s.Now().Known() }
 
 func (st *state) rejected() []string {
 	return slices.Sorted(slices.Values(slices.Concat(slices.Collect(maps.Values(st.invalid))...)))
@@ -180,25 +245,18 @@ func (st *state) rejected() []string {
 // marotte.db is not open, the settings are not confirmed, the stored value does not pass, or it was shortened a moment ago.
 func (s *Store) DaysKept() (days int, ok bool) {
 	st := s.now.Load()
-	return st.ChatRetentionDays, !st.spares() && s.mayDelete(st, KeyChatRetentionDays)
+	v := st.inForce
+	return v.ChatRetentionDays, v.May(settingsapi.Deletes) && !v.Invalid(KeyChatRetentionDays) && !st.spares() && s.isOpen()
 }
 
 // PrunesStepLogs reports whether the step logs may be pruned.
-func (s *Store) PrunesStepLogs() bool {
-	st := s.now.Load()
-	return st.PruneStepLogs && s.mayDelete(st, KeyPruneStepLogs)
-}
+func (s *Store) PrunesStepLogs() bool { return s.Now().PruneStepLogs && s.isOpen() }
 
-func (s *Store) mayDelete(st *state, key string) bool {
-	return s.Known() && !st.waits[settingsapi.Deletes] && (s.file == nil || s.file.Err() == nil) && !slices.Contains(st.rejected(), key)
-}
+func (s *Store) isOpen() bool { return s.file == nil || s.file.Err() == nil }
 
 // KeepsClosed reports whether a closed chat stays; in doubt it does. A day to think again is not for a person's close,
 // whose button says that it deletes.
-func (s *Store) KeepsClosed() bool {
-	st := s.now.Load()
-	return st.ChatRetentionDays != 0 || !s.mayDelete(st, KeyChatRetentionDays)
-}
+func (s *Store) KeepsClosed() bool { return s.Now().ChatRetentionDays != 0 || !s.isOpen() }
 
 // RefusedError is a patch that cannot be saved, in the words the page shows.
 type RefusedError struct{ error }
@@ -214,7 +272,7 @@ func (s *Store) Patch(ctx context.Context, who string, patch map[string]json.Raw
 	defer s.mu.Unlock()
 	// Ahead of the save: a network folder that does not answer must not hold every other save to marotte.db.
 	if raw, ok := patch[KeyAdditionalDirectories]; ok {
-		if err = s.dirs.checkChange(s.Now().AdditionalDirectories, raw); err != nil {
+		if err = s.dirs.checkChange(s.Chosen().AdditionalDirectories, raw); err != nil {
 			return nil, RefusedError{err}
 		}
 	}
@@ -289,36 +347,44 @@ insert into remembered(name, value) values(?, ?) on conflict(name) do update set
 	return nil
 }
 
-// save makes one save out of do, which also changes next, and then lets next take the place of what was. do can run twice.
-// It runs under mu.
+// save makes one save out of do, which also changes next, what is stored now, and then lets next take the place of what
+// was. do can run twice. It runs under mu.
 func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlitestore.Tx, next *state) error) error {
 	if s.why != nil {
-		return s.why
+		if err := s.settle(ctx); err != nil {
+			return err
+		}
 	}
-	var next state
-	one := func(ctx context.Context, tx *sqlitestore.Tx) error {
-		next = *s.now.Load()
-		next.remembered, next.invalid = maps.Clone(next.remembered), maps.Clone(next.invalid)
-		next.revision++
-		return do(ctx, tx, &next)
-	}
+	was := s.now.Load()
+	var next *state
 	var err error
 	if s.file == nil {
-		err = one(ctx, nil)
+		copied := *was
+		copied.remembered, copied.invalid = maps.Clone(was.remembered), maps.Clone(was.invalid)
+		next = &copied
+		err = do(ctx, nil, next)
 	} else {
-		err = s.file.Save(ctx, one)
+		err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+			next = newState()
+			if err := next.load(ctx, tx); err != nil {
+				return err
+			}
+			return do(ctx, tx, next)
+		})
 	}
 	if err != nil {
 		return err
 	}
-	s.take(ctx, &next)
+	next.revision = was.revision + 1
+	s.take(ctx, next)
 	return nil
 }
 
 // take goes by next from now on. It runs under mu.
 func (s *Store) take(ctx context.Context, next *state) {
+	next.enforce()
 	s.now.Store(next)
-	if next.startable() {
+	if v := next.inForce; v.May(settingsapi.Starts) && v.May(settingsapi.Trusts) {
 		select {
 		case <-s.started:
 		default:
@@ -364,8 +430,8 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		SettingsRevision:             st.revision,
 		RejectedKeys:                 append([]string{}, st.rejected()...),
 		RejectedValues:               map[string]string{},
-		Confirmed:                    s.Known() && len(st.waits) == 0,
-		SettingsReadable:             s.Known(),
+		Confirmed:                    !st.unknown && len(st.waits) == 0,
+		SettingsReadable:             !st.unknown,
 		// Never nil, which would be null on the wire.
 		AdditionalDirectoriesRefused: map[string]string{},
 		EffortDefaults:               map[string]string{},

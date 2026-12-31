@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
@@ -49,7 +48,7 @@ func (rt *Runtime) permissionWithBotFloor(inner askHandler) askHandler {
 func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acpID int64, turnID string, params json.RawMessage) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-	approve, delegated := rt.lifecycle.settings.May(settingsapi.Trusts) && rt.lifecycle.settings.Now().BotAutoApprove, rt.botSessionDelegated(chatID)
+	approve, delegated := rt.lifecycle.settings.Now().BotAutoApprove, rt.botSessionDelegated(chatID)
 	// After the reads: a person's steer accepted during them keeps the ask. The claim decides the race with a person
 	// on the page, as the run floor's does.
 	if !rt.coord.turns.stillUnattended(chatID, turnID) {

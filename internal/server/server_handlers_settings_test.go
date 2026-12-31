@@ -220,8 +220,8 @@ func TestSettingsCalls_TellTheEngine(t *testing.T) {
 	if code, _ := send(false, http.MethodPost, "confirm", tag, ""); code != http.StatusForbidden || eng.reconciles != 0 {
 		t.Errorf("a program's yes = %d, the engine told %d times; want 403 and nothing", code, eng.reconciles)
 	}
-	if code, _ := send(true, http.MethodPost, "confirm", tag, ""); code != http.StatusNoContent || !set.Confirmed() || eng.reconciles != 1 || len(eng.written[0]) != 0 {
-		t.Errorf("a person's yes = %d, confirmed %v, the engine told %d times of %v", code, set.Confirmed(), eng.reconciles, eng.written)
+	if code, _ := send(true, http.MethodPost, "confirm", tag, ""); code != http.StatusNoContent || !set.Effective().Confirmed || eng.reconciles != 1 || !slices.Contains(eng.written[0], settings.KeySecurityProfile) {
+		t.Errorf("a person's yes = %d, confirmed %v, the engine told %d times of %v", code, set.Effective().Confirmed, eng.reconciles, eng.written)
 	}
 	_, tag = send(true, http.MethodGet, "engine", "", "")
 	if code, _ := send(false, http.MethodPut, "engine", tag, `{"value": {"engine_heap_mib": 0, "high_throughput_optimizations": false}}`); code != http.StatusOK || eng.reconciles != 2 || len(eng.written) != 2 || !slices.Equal(eng.written[1], []string{"high_throughput_optimizations"}) {

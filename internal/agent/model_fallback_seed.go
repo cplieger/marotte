@@ -34,7 +34,7 @@ func (st *Settings) seedModelFallbacks(ctx context.Context) {
 		return
 	}
 	stored := st.lifecycle.settings
-	if !stored.Known() || !stored.Now().ModelFallback {
+	if v := stored.Now(); !v.Known() || !v.ModelFallback {
 		return
 	}
 	var done []string
