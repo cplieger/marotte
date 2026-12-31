@@ -756,7 +756,7 @@ func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
 
 func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
 	t.Parallel()
-	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, true)
+	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{HasData: true})
 	h := reopenFixtureIn(t, set, nil)
 	testsupport.Set(t, set, `{"workspace_trust":"untrusted"}`)
 	h.SettingsWritten(t.Context(), []string{settings.KeyWorkspaceTrust})
@@ -791,5 +791,5 @@ func storedSecurity(t *testing.T, values map[string]any) *settings.Store {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return settings.Open(t.Context(), openFile{db}, settings.AgentDirs{}, false)
+	return settings.Open(t.Context(), openFile{db}, settings.AgentDirs{}, settings.Past{})
 }

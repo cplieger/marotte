@@ -191,7 +191,7 @@ func TestRules_HoldForAPatchAndForWhatIsStored(t *testing.T) {
 			def := string(fieldsOf(&newState().Values)[key])
 			for _, raw := range tc.bad {
 				plant(t, f, rows[home[key]], fmt.Sprintf(`{%q: %s}`, key, raw))
-				got := Open(t.Context(), f, AgentDirs{}, false)
+				got := Open(t.Context(), f, AgentDirs{}, Past{})
 				if v := string(fieldsOf(got.Now())[key]); v != def || !got.Invalid(key) || !got.Known() {
 					t.Errorf("stored as %s it is %s, invalid %v; want the default %s and invalid", raw, v, got.Invalid(key), def)
 				}
@@ -230,7 +230,7 @@ func TestPatch_TheHeapHasToFitThisMachine(t *testing.T) {
 
 func TestStore_TheNextStartHasWhatThisOneSaved(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	changed := mustPatch(t, s, `{"debug_logs": true, "chat_retention_days": 30, "knowledge_chunking": {"size": 600, "overlap": 100},
 		"agent_command_memory_mib": 2048, "security_profile": "custom", "theme": "dark", "last_merge_method": "squash", "nightly_backup": true}`)
 	if want := []string{"agent_command_memory_mib", "chat_retention_days", "debug_logs", "knowledge_chunking", "security_profile"}; !slices.Equal(slices.Sorted(slices.Values(changed)), want) {
@@ -239,7 +239,7 @@ func TestStore_TheNextStartHasWhatThisOneSaved(t *testing.T) {
 	if err := s.Remember(t.Context(), KeyModelFallbackSeeded, []string{"a", "b"}); err != nil {
 		t.Fatal(err)
 	}
-	next := Open(t.Context(), f, AgentDirs{}, false)
+	next := Open(t.Context(), f, AgentDirs{}, Past{})
 	if a, b := valuesJSON(t, s), valuesJSON(t, next); a != b {
 		t.Errorf("the settings of the next start differ:\n%s\n%s", a, b)
 	}
@@ -260,11 +260,11 @@ func TestStore_TheNextStartHasWhatThisOneSaved(t *testing.T) {
 // saved on a smaller machine.
 func TestStore_TheCommandLimitFollowsTheMachineUntilChosen(t *testing.T) {
 	f := newFile(t)
-	mustPatch(t, Open(t.Context(), f, AgentDirs{}, false), `{"high_throughput_optimizations": false}`)
+	mustPatch(t, Open(t.Context(), f, AgentDirs{}, Past{}), `{"high_throughput_optimizations": false}`)
 	was := defaultCommandMemoryMiB
 	defaultCommandMemoryMiB = func() int { return 4242 }
 	defer func() { defaultCommandMemoryMiB = was }()
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	if e := s.Effective(); e.AgentCommandMemoryMiB != 4242 || e.AgentCommandMemoryDefaultMiB != 4242 {
 		t.Errorf("limit = %d, default %d, want 4242 for both", e.AgentCommandMemoryMiB, e.AgentCommandMemoryDefaultMiB)
 	}
@@ -277,7 +277,7 @@ func TestStore_TheCommandLimitFollowsTheMachineUntilChosen(t *testing.T) {
 
 func TestPatch_IsAllOrNothing(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	var events int
 	s.OnSave(func(context.Context, marotte.ServerEvent) { events++ })
 	before := valuesJSON(t, s)
@@ -296,14 +296,14 @@ func TestPatch_IsAllOrNothing(t *testing.T) {
 	if got := valuesJSON(t, s); got != before || events != 0 || s.Effective().SettingsRevision != 0 {
 		t.Errorf("after two failed patches: %d events, revision %d, settings\n%s\nwant\n%s", events, s.Effective().SettingsRevision, got, before)
 	}
-	if got := valuesJSON(t, Open(t.Context(), f, AgentDirs{}, false)); got != before {
+	if got := valuesJSON(t, Open(t.Context(), f, AgentDirs{}, Past{})); got != before {
 		t.Errorf("a failed patch is in the file:\n%s\nwant\n%s", got, before)
 	}
 }
 
 func TestPatch_AtOnceLosesNothingAndVersionsLeaveInOrder(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	var versions []uint64
 	s.OnSave(func(_ context.Context, e marotte.ServerEvent) {
 		p, ok := e.Payload.(marotte.SettingsUpdatedPayload)
@@ -330,7 +330,7 @@ func TestPatch_AtOnceLosesNothingAndVersionsLeaveInOrder(t *testing.T) {
 	if want := []uint64{1, 2, 3, 4, 5, 6, 6}; !slices.Equal(versions, want) {
 		t.Errorf("versions = %v, want %v", versions, want)
 	}
-	for name, got := range map[string]*Store{"in memory": s, "in the file": Open(t.Context(), f, AgentDirs{}, false)} {
+	for name, got := range map[string]*Store{"in memory": s, "in the file": Open(t.Context(), f, AgentDirs{}, Past{})} {
 		e := got.Effective()
 		if !e.NotifyPRStatus || !e.NotifyBotRule || !e.NotificationsEnabled || !e.DebugLogs || e.Theme != "dark" || e.LastMergeMethod != "rebase" {
 			t.Errorf("%s a patch is lost: %+v", name, e)
@@ -340,7 +340,7 @@ func TestPatch_AtOnceLosesNothingAndVersionsLeaveInOrder(t *testing.T) {
 
 // A value from Now never changes under its reader.
 func TestNow_StaysWhatItWas(t *testing.T) {
-	for name, s := range map[string]*Store{"file": Open(t.Context(), newFile(t), AgentDirs{}, false), "memory": InMemory(AgentDirs{})} {
+	for name, s := range map[string]*Store{"file": Open(t.Context(), newFile(t), AgentDirs{}, Past{}), "memory": InMemory(AgentDirs{})} {
 		mustPatch(t, s, `{"agent_ignore_files": [".a", ".b"], "agent_command_memory_mib": 2048}`)
 		v := s.Now()
 		mustPatch(t, s, `{"agent_ignore_files": [".c", ".d"], "agent_command_memory_mib": 4096}`)
@@ -355,7 +355,7 @@ func TestStore_ThatCouldNotBeReadHasTheDefaultsAndSavesNothing(t *testing.T) {
 	plant(t, broken, "chats", `not json`)
 	for name, f := range map[string]file{"not open": shutFile{}, "not readable": broken} {
 		t.Run(name, func(t *testing.T) {
-			s := Open(t.Context(), f, AgentDirs{}, false)
+			s := Open(t.Context(), f, AgentDirs{}, Past{})
 			if s.Known() || valuesJSON(t, s) != valuesJSON(t, InMemory(AgentDirs{})) {
 				t.Errorf("Known = %v, %s", s.Known(), valuesJSON(t, s))
 			}
@@ -388,12 +388,12 @@ func TestDaysKept(t *testing.T) {
 	} {
 		f := newFile(t)
 		plant(t, f, "chats", body)
-		s := Open(t.Context(), f, AgentDirs{}, false)
+		s := Open(t.Context(), f, AgentDirs{}, Past{})
 		if days, ok := s.DaysKept(); days != want.days || ok != want.ok || s.KeepsClosed() != want.keeps {
 			t.Errorf("%s: DaysKept = %d, %v, KeepsClosed = %v; want %+v", body, days, ok, s.KeepsClosed(), want)
 		}
 	}
-	s := Open(t.Context(), newFile(t), AgentDirs{}, false)
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
 	mustPatch(t, s, `{"chat_retention_days": 0}`)
 	s.file = shutFile{}
 	if _, ok := s.DaysKept(); ok || !s.KeepsClosed() {
@@ -405,7 +405,7 @@ func TestPrunesStepLogs_NotOnAValueThatDoesNotPass(t *testing.T) {
 	for body, want := range map[string]bool{`{}`: true, `{"prune_step_logs": false}`: false, `{"prune_step_logs": "yes"}`: false, `{"prune_step_logs": 1}`: false} {
 		f := newFile(t)
 		plant(t, f, "chats", body)
-		if got := Open(t.Context(), f, AgentDirs{}, false).PrunesStepLogs(); got != want {
+		if got := Open(t.Context(), f, AgentDirs{}, Past{}).PrunesStepLogs(); got != want {
 			t.Errorf("%s: PrunesStepLogs = %v, want %v", body, got, want)
 		}
 	}
@@ -414,7 +414,7 @@ func TestPrunesStepLogs_NotOnAValueThatDoesNotPass(t *testing.T) {
 func TestInvalid_EndsWhenThePersonChoosesAgain(t *testing.T) {
 	f := newFile(t)
 	plant(t, f, "security", `{"workspace_trust": "maybe", "supervised_default": true}`)
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	mustPatch(t, s, `{"bot_auto_approve": true}`)
 	e := s.Effective()
 	if !s.Invalid(KeyWorkspaceTrust) || !s.Now().SupervisedDefault || !s.Now().BotAutoApprove ||
@@ -422,7 +422,7 @@ func TestInvalid_EndsWhenThePersonChoosesAgain(t *testing.T) {
 		t.Errorf("another choice in the section: invalid %v, values %+v, rejected %v", s.Invalid(KeyWorkspaceTrust), s.Now().Security, e.RejectedValues)
 	}
 	mustPatch(t, s, `{"workspace_trust": "trusted"}`)
-	for name, got := range map[string]*Store{"now": s, "at the next start": Open(t.Context(), f, AgentDirs{}, false)} {
+	for name, got := range map[string]*Store{"now": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{})} {
 		if got.Invalid(KeyWorkspaceTrust) || len(got.Effective().RejectedKeys) != 0 || got.Now().WorkspaceTrust != "trusted" {
 			t.Errorf("%s: still invalid after the choice", name)
 		}

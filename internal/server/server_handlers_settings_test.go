@@ -78,7 +78,7 @@ func TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, st := range map[string]*settings.Store{
-		"a new file":         settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, false),
+		"a new file":         settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{}),
 		"a file that is out": testsupport.UnreadSettings(t),
 	} {
 		e, got := readSettings(t, &Server{settings: st})
@@ -179,7 +179,7 @@ func TestSettingsWrite_AProgramMaySetTheRest(t *testing.T) {
 
 func TestSettingsConfirm(t *testing.T) {
 	eng := &fakeEngine{}
-	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, true)
+	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{HasData: true})
 	s := &Server{agent: eng, settings: set}
 	ask := func(r *http.Request) (int, marotte.EffectiveSettings) {
 		rec := httptest.NewRecorder()

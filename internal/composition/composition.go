@@ -172,8 +172,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
-	set := settings.Open(ctx, db.Setup(), agentDirs,
-		!db.Created() || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)))
+	set := openSettings(ctx, db, cfg, agentDirs)
 	logctl.SetDebug(set.Now().DebugLogs)
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
 		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
@@ -489,6 +488,23 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
+}
+
+// openSettings opens the settings, which a person has to confirm when something here is older than they are or came with
+// a restore.
+func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.AgentDirs) *settings.Store {
+	unasked, err := db.Unasked(ctx)
+	set := settings.Open(ctx, db.Setup(), dirs, settings.Past{
+		HasData: !db.Created() || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)),
+		Unasked: unasked,
+	})
+	if err == nil && set.Known() {
+		err = db.Asked(ctx)
+	}
+	if err != nil {
+		slog.Warn("settings: whether the chats came with a restore is not known; the next start asks again", "error", err)
+	}
+	return set
 }
 
 // holdsAnything reports whether dir has an entry; in doubt it does.

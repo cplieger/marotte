@@ -30,6 +30,29 @@ func Begin(ctx context.Context, tx *sqlitestore.Tx, hasData bool) error {
 	return confirm(ctx, tx)
 }
 
+// AskAgain takes the confirmation back: data has come that nobody saw the settings beside.
+func AskAgain(ctx context.Context, tx *sqlitestore.Tx) error {
+	_, err := tx.ExecContext(ctx, `delete from settings_confirmed`)
+	return err
+}
+
+// Past is what was there before this start.
+type Past struct {
+	// HasData says that something is older than the settings, or that nobody knows.
+	HasData bool
+	// Unasked says that chats came which nobody saw the settings beside, as a restore brings them.
+	Unasked bool
+}
+
+func (p Past) begin(ctx context.Context, tx *sqlitestore.Tx) error {
+	if p.Unasked {
+		if err := AskAgain(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return Begin(ctx, tx, p.HasData)
+}
+
 // Confirmed reports whether the settings are confirmed. An error counts as no.
 func Confirmed(ctx context.Context, q sqlitestore.Queryer) (bool, error) {
 	_, found, err := sqlitestore.One(ctx, q, func(rs *sql.Rows) (one int, err error) {

@@ -292,7 +292,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Confirming the settings
 
-After an update that could not take your settings over, and after a restore of the settings, a line below the title bar asks you to look at them once. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, shares no content with AWS, and starts no agent and no Bot. **Open settings** leads to **Days kept**, **Workspace trust** and **Share content with AWS for service improvement**, which are the ones to check first. Only the page can confirm, a program cannot. A new installation is not asked.
+After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, shares no content with AWS, and starts no agent and no Bot. **Open settings** leads to **Days kept**, **Workspace trust** and **Share content with AWS for service improvement**, which are the ones to check first. Only the page can confirm, a program cannot. A new installation is not asked.
 
 ## Backups of the chats
 
@@ -311,7 +311,7 @@ docker compose run --rm marotte store restore <name>
 docker compose start marotte
 ```
 
-`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days and needs its full size on the disk, and `store back` returns to it, the notes of the Bots included. After a restore, **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
+`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days and needs its full size on the disk, and `store back` returns to it, the notes of the Bots included. After a restore, marotte asks you to [confirm the settings](#confirming-the-settings), and **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
 
 `store check` reads the whole database and says what is wrong with it. `store backup` makes a backup while marotte is stopped, and `store help` lists all commands.
 

@@ -80,10 +80,10 @@ type Store struct {
 }
 
 // Open reads the settings in f, which has Parts. When it cannot, they are the defaults, Known is false and nothing can
-// be saved until a restart. dirs is what a new additional directory is held against, hasData what Begin takes.
-func Open(ctx context.Context, f file, dirs AgentDirs, hasData bool) *Store {
+// be saved until a restart. dirs is what a new additional directory is held against.
+func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
 	s := &Store{file: f, dirs: dirs, epoch: uint64(max(time.Now().UnixMilli(), 0)), whenConfirmed: make(chan struct{})}
-	begun := f.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return Begin(ctx, tx, hasData) })
+	begun := f.Save(ctx, past.begin)
 	next := newState()
 	s.why = f.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		if next.confirmed, err = Confirmed(ctx, tx); err != nil {
@@ -104,6 +104,9 @@ func Open(ctx context.Context, f file, dirs AgentDirs, hasData bool) *Store {
 		}
 		return err
 	})
+	if s.why == nil && past.Unasked {
+		s.why = begun // else an old confirmation would count for the new chats
+	}
 	if s.why != nil {
 		slog.Error("the settings could not be read: marotte runs on the defaults, the agent engine waits and nothing is deleted by age", "error", s.why)
 		next = newState()

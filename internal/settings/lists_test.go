@@ -162,7 +162,7 @@ func (f saveless) Save(context.Context, func(context.Context, *sqlitestore.Tx) e
 
 func TestPatch_LooksAtTheFoldersBeforeTheSave(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{}, false)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
 	s.file = saveless{f, t}
 	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"additional_directories": ["/no/such/folder"]}`)); err == nil {
 		t.Error("Patch = nil for a folder that is not there")

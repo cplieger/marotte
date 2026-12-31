@@ -197,3 +197,38 @@ func TestBuild_WhoHasToConfirm(t *testing.T) {
 		t.Error("a start beside a Bot's folder is not asked")
 	}
 }
+
+// The chats have a backup of their own, so they can come back beside settings that were confirmed without them.
+func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
+	cfg := oldInstallation(t)
+	app := runApp(t, cfg)
+	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": -1}`, true)
+	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.stop()
+	storeCommand(t, cfg.ConfigDir, "backup")
+	list := storeCommand(t, cfg.ConfigDir, "backups")
+	at := slices.IndexFunc(strings.Fields(list), func(word string) bool { return strings.HasPrefix(word, "marotte-chats-") })
+
+	app = runApp(t, cfg)
+	if status, confirmed := app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 7}`, true); status != http.StatusOK || !confirmed {
+		t.Fatalf("PATCH = %d, confirmed %v; a start after the confirmation asks for none", status, confirmed)
+	}
+	app.passes(t)
+	testsupport.Eventually(t, "the chats to go by age", func() bool { return len(chatIDs(t, cfg)) == 0 })
+	app.stop()
+	storeCommand(t, cfg.ConfigDir, "restore", strings.Fields(list)[at])
+
+	app = runApp(t, cfg)
+	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Fatalf("chats after the restore = %v, want both until somebody confirmed", got)
+	}
+	app.stop()
+	app = runApp(t, cfg) // asked once, it goes on asking
+	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
+		t.Errorf("GET = %d, confirmed %v; want false until somebody said yes", status, confirmed)
+	}
+	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.passes(t)
+	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
+}

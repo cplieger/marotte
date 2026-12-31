@@ -20,7 +20,7 @@ func isClosed(c <-chan struct{}) bool {
 
 func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{}, true)
+	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
 	var events int
 	s.OnSave(func(context.Context, marotte.ServerEvent) { events++ })
 	check := func(when string, s *Store, want bool) {
@@ -37,7 +37,7 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	}
 	mustPatch(t, s, `{"chat_retention_days": 0}`)
 	check("after a change", s, false)
-	check("at the next start", Open(t.Context(), f, AgentDirs{}, true), false)
+	check("at the next start", Open(t.Context(), f, AgentDirs{}, Past{HasData: true}), false)
 
 	undo := storetest.RefuseSaves(t, f.DB, errors.New("the disk is full"))
 	if err := s.Confirm(t.Context()); err == nil {
@@ -56,6 +56,14 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	if events != 2 {
 		t.Errorf("%d events, want one for each", events)
 	}
-	check("at the start after it", Open(t.Context(), f, AgentDirs{}, true), true)
-	check("a new installation", Open(t.Context(), newFile(t), AgentDirs{}, false), true)
+	check("at the start after it", Open(t.Context(), f, AgentDirs{}, Past{HasData: true}), true)
+
+	unasked := Past{HasData: true, Unasked: true}
+	undo = storetest.RefuseSaves(t, f.DB, errors.New("the disk is full"))
+	if s := Open(t.Context(), f, AgentDirs{}, unasked); s.Known() || s.Confirmed() {
+		t.Errorf("chats nobody saw, on a full disk: known %v, confirmed %v; want neither", s.Known(), s.Confirmed())
+	}
+	undo()
+	check("chats nobody saw", Open(t.Context(), f, AgentDirs{}, unasked), false)
+	check("a new installation", Open(t.Context(), newFile(t), AgentDirs{}, Past{}), true)
 }

@@ -34,7 +34,7 @@ func Set(t testing.TB, s *settings.Store, text string) {
 // UnreadSettings is a store whose marotte.db is not open: nobody knows what was chosen, and nothing can be saved.
 func UnreadSettings(t testing.TB) *settings.Store {
 	t.Helper()
-	return settings.Open(t.Context(), shutFile{}, settings.AgentDirs{}, true)
+	return settings.Open(t.Context(), shutFile{}, settings.AgentDirs{}, settings.Past{HasData: true})
 }
 
 type shutFile struct{}

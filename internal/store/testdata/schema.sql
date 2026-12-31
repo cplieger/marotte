@@ -1,4 +1,7 @@
 CREATE VIRTUAL TABLE found using fts5(text, content='', contentless_delete=1, tokenize='trigram case_sensitive 1');
+CREATE TABLE asked (
+  one integer primary key check (one = 1)
+) strict;
 CREATE TABLE cards (
   turn  integer not null references turns(id),
   child text not null
