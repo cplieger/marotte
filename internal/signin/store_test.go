@@ -572,9 +572,9 @@ func TestRefresh_TheLastSaveAtTheShutdownSavesARenewal(t *testing.T) {
 	h.file.set(failNext(1))
 	h.mustAnswer("cb")
 	testsupport.Eventually(t, "the renewal's save to fail", func() bool { return h.file.saveCount() == 2 })
-	h.reopen()
-	if a := h.mustAnswer("cb"); a.Token != "rotated" {
-		t.Errorf("after the restart answered %q, want the renewal", a.Token)
+	h.close()
+	if got := h.savedToken("cb"); got != "rotated" {
+		t.Errorf("a restart reads the token %q, want the renewal", got)
 	}
 }
 

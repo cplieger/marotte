@@ -87,7 +87,8 @@ func emptyStore(parts []sqlitestore.Part) (map[string][]byte, error) {
 		names.WriteString(parts[i].Name + "\n")
 	}
 	made, _ := empties.LoadOrStore(names.String(), sync.OnceValues(func() (map[string][]byte, error) { return makeEmpty(parts) }))
-	return made.(func() (map[string][]byte, error))()
+	files, _ := made.(func() (map[string][]byte, error))
+	return files()
 }
 
 func makeEmpty(parts []sqlitestore.Part) (files map[string][]byte, err error) {

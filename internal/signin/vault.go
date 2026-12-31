@@ -1011,8 +1011,7 @@ func (v *Vault) renew(s *slot, f *flight) {
 		attrs = append(attrs, "error", err)
 	}
 	slog.Info("sign-in: renewal finished", attrs...)
-	late := save && v.lifetime.Err() != nil
-	if save && !late {
+	if save {
 		v.nudge()
 	}
 	if probe {
@@ -1024,12 +1023,18 @@ func (v *Vault) renew(s *slot, f *flight) {
 		v.deliver(t, c)
 	}
 	v.deliverAnswer(at, s.decl.Backend, a)
-	if late {
-		// The worker may have made its last save already. One still under way can hold the record of before, so this waits,
-		// and only after the deliveries, which the worker may be waiting for.
-		<-v.stopped
-		v.flushOnStop()
+	v.saveLate()
+}
+
+// saveLate saves what a renewal that ended after the lifetime left, since the worker may have made its last save already.
+// One still under way can hold the record of before, so this waits for it. Call it after the renewal's deliveries: the
+// worker may be waiting for them.
+func (v *Vault) saveLate() {
+	if v.lifetime.Err() == nil {
+		return
 	}
+	<-v.stopped
+	v.flushOnStop()
 }
 
 // failingFrom is a renewal's next failingSince: kept while failing, set at now on the first failure, zero after a
