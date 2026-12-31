@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -147,13 +148,36 @@ func TestJobsAPI_CancelSendsTheJobAndReportsKiroCLIsAnswer(t *testing.T) {
 
 		rec := jobRequest(t, h, http.MethodPost, "/api/chats/c1/jobs/7/cancel")
 
-		if rec.Code != http.StatusAccepted {
-			t.Errorf("answer = %d %s, want 202", rec.Code, rec.Body.String())
+		if rec.Code != http.StatusAccepted || strings.TrimSpace(rec.Body.String()) != `{"unconfirmed":false}` {
+			t.Errorf("answer = %d %s, want 202 and confirmed", rec.Code, rec.Body.String())
 		}
 		if p := br.paramsFor(methodKiroJobCancel); p["jobId"] != "7" || fmt.Sprint(p[marotte.KeySessionID]) != string(br.SessionID()) {
 			t.Errorf("params = %v, want job 7 on the chat's session", p)
 		}
 	})
+	for name, set := range map[string]func(*fakeBridge){
+		"not confirmed by kiro-cli": func(br *fakeBridge) {
+			br.setCallResult(methodKiroJobCancel, json.RawMessage(`{"jobs":[{"jobId":"7","wasRunning":true,"confirmed":false}]}`))
+		},
+		"still under way": func(br *fakeBridge) {
+			br.setCallErr(methodKiroJobCancel, fmt.Errorf("call: %w", context.DeadlineExceeded))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, br := jobsHub(t)
+			seedRunningJob(t, h, br)
+			set(br)
+
+			rec := jobRequest(t, h, http.MethodPost, "/api/chats/c1/jobs/7/cancel")
+
+			if rec.Code != http.StatusAccepted || strings.TrimSpace(rec.Body.String()) != `{"unconfirmed":true}` {
+				t.Errorf("answer = %d %s, want 202 and unconfirmed", rec.Code, rec.Body.String())
+			}
+			if got := h.translator.RunningJobs(); len(got) != 1 {
+				t.Errorf("running = %+v, want the job to stay", got)
+			}
+		})
+	}
 	t.Run("already ended", func(t *testing.T) {
 		h, br := jobsHub(t)
 		br.setCallResult(methodKiroJobCancel, json.RawMessage(`{"jobs":[{"jobId":"7","wasRunning":false,"confirmed":true}]}`))

@@ -85,6 +85,12 @@ type BackgroundJobsView struct {
 	Jobs []BackgroundJobPayload `json:"jobs"`
 }
 
+// BackgroundJobStop is the answer of POST /api/chats/{id}/jobs/{job}/cancel. Unconfirmed: nobody knows yet whether the
+// job has ended, so part of it may still be running; its end arrives as job_update when it comes.
+type BackgroundJobStop struct {
+	Unconfirmed bool `json:"unconfirmed"`
+}
+
 // BackgroundJobOutput is GET /api/chats/{id}/jobs/{job}/output: the last lines of the job's log. Gap is set
 // when kiro-cli skipped lines it could not read whole, Cut when the lines are the log's end and not all of it.
 // LogFile is the whole log's path on the engine's host, "" when marotte does not know it.

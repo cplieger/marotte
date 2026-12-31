@@ -158,6 +158,38 @@ describe("mountJobsTracker", () => {
     expect(stop?.disabled).toBe(false);
   });
 
+  it("says when a stop is not confirmed, and offers it again", async () => {
+    answer = () => Response.json({ unconfirmed: true }, { status: 202 });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    const stop = rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-stop");
+
+    stop?.click();
+
+    await vi.waitFor(() => {
+      expect(rows()[0]?.querySelector(".jobs-tracker-message")?.textContent).toBe(
+        "Not ended yet, part of it may still be running. Press Stop to try again.",
+      );
+    });
+    expect(stop?.disabled).toBe(false);
+  });
+
+  it("stays at Stopping while a confirmed stop waits for the job's end", async () => {
+    answer = () => Response.json({ unconfirmed: false }, { status: 202 });
+    mountJobsTracker();
+    applyJobUpdate("c1", job("7"));
+    const stop = rows()[0]?.querySelector<HTMLButtonElement>(".jobs-tracker-stop");
+
+    stop?.click();
+    await vi.waitFor(() => {
+      expect(requests.some((r) => r.path === "/api/chats/c1/jobs/7/cancel")).toBe(true);
+    });
+    await new Promise((r) => setTimeout(r, 50));
+
+    expect(stop?.disabled).toBe(true);
+    expect(rows()[0]?.querySelector<HTMLElement>(".jobs-tracker-message")?.hidden).toBe(true);
+  });
+
   const opener = (id: string): HTMLElement | null | undefined =>
     rows()
       .find((r) => r.dataset["jobId"] === id)
