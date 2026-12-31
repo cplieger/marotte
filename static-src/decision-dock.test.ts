@@ -6,6 +6,7 @@
 import { vi, describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from "vitest";
 import { userEvent } from "vitest/browser";
 import { join } from "@cplieger/keyenc";
+import type * as ComposerState from "./composer-state.js";
 
 // The store is real: the chat-switch trigger is an effect over the real `activeSession` computed.
 vi.mock("./editor-openers.js", () => ({
@@ -15,7 +16,15 @@ vi.mock("./editor-openers.js", () => ({
   openFileGitDiff: vi.fn(),
 }));
 // Mocked to be asserted: the attribution toast is the observable half of a card collapsing under the reader.
-const { mockToastInfo } = vi.hoisted(() => ({ mockToastInfo: vi.fn() }));
+const { mockToastInfo, mockGiveBack } = vi.hoisted(() => ({
+  mockToastInfo: vi.fn(),
+  mockGiveBack: vi.fn(),
+}));
+// Mocked to be asserted: where words that never reached the agent go.
+vi.mock("./composer-state.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof ComposerState>()),
+  giveBackComposerText: mockGiveBack,
+}));
 // The canonical factory: failure-notice.ts, in this graph, imports `errorWithAction`.
 vi.mock("./toast.js", () =>
   import("./__test-helpers__/toast-mock.js").then((m) => ({
@@ -30,6 +39,7 @@ import {
   mountRunDecisionDock,
   rerenderDocks,
   pushDecision,
+  reofferDecisions,
   dropDecisions,
   collapseSettledDecision,
   dropRunRequests,
@@ -200,6 +210,7 @@ beforeEach(() => {
   _resetForTest();
   _resetRunAsksForTest();
   mockToastInfo.mockClear();
+  mockGiveBack.mockClear();
   document.body.innerHTML = `<div id="decision-dock" class="hidden"></div>`;
   setSessions([session("c1"), session("c2")]);
   setActive("c1");
@@ -1065,6 +1076,171 @@ describe("an answer the server has not settled yet", () => {
   });
 });
 
+describe("words typed into the agent's question", () => {
+  function ask(
+    question = "Which database?",
+    submit: (action: "answered" | "dismissed", answer?: string) => Promise<AnswerOutcome> = () =>
+      Promise.resolve("answered"),
+  ): void {
+    pushDecision({
+      kind: "user_input",
+      chatID: "c1",
+      requestID: 7,
+      payload: {
+        request_id: 7,
+        question,
+        options: [{ title: "SQLite", sub_options: [{ title: "with WAL" }] }, { title: "Postgres" }],
+      },
+      submit,
+    });
+  }
+
+  function box(): HTMLTextAreaElement {
+    return liveCard()?.querySelector("textarea") as HTMLTextAreaElement;
+  }
+
+  it("are there again after a look at another chat, and are answered with", () => {
+    const submit = vi.fn(() => Promise.resolve<AnswerOutcome>("answered"));
+    ask("Which database?", submit);
+    box().value = "the one we have";
+    setActive("c2");
+    settleMotion();
+    expect(liveCard()).toBeNull();
+    setActive("c1");
+    expect(box().value).toBe("the one we have");
+
+    clickButton("Send");
+    expect(submit).toHaveBeenCalledExactlyOnceWith("answered", "the one we have");
+  });
+
+  it("stay through a gap in the stream that offers the question again, in the same card", () => {
+    ask();
+    box().value = "the one we have";
+    const card = liveCard();
+    reofferDecisions(() => {
+      ask();
+    });
+    expect(liveCard()).toBe(card);
+    expect(box().value).toBe("the one we have");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
+  it("go to the draft when the gap ended the question, and never into another one with its number", () => {
+    ask();
+    box().value = "the one we have";
+    reofferDecisions(() => {
+      ask("Delete the old files?");
+    });
+    settleMotion();
+    expect(box().value).toBe("");
+    expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "the one we have");
+  });
+
+  it("wait through a gap with their answer on its way, and are the person's again when it fails", async () => {
+    const { submit, answer } = inFlight();
+    ask("Which database?", submit);
+    box().value = "the one we have";
+    clickButton("Send");
+    reofferDecisions(() => {
+      ask();
+    });
+    expect(liveCard()?.inert).toBe(true);
+    answer("failed");
+    await Promise.resolve();
+    expect(liveCard()?.inert).toBe(false);
+    expect(box().value).toBe("the one we have");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
+  it("are not given back when the agent has them and only its word of it was lost in the gap", async () => {
+    ask();
+    box().value = "the one we have";
+    clickButton("Send");
+    await Promise.resolve();
+    reofferDecisions(() => undefined);
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
+  it("never lock the same question asked anew after a restart", async () => {
+    ask();
+    clickButton("Skip");
+    await Promise.resolve();
+    reofferDecisions(() => {
+      ask();
+    });
+    settleMotion();
+    expect(liveCard()?.inert).toBe(false);
+  });
+
+  it.each(["superseded", "withdrawn", "failed"] as const)(
+    "go to the draft once when another window's answer won over them: %s",
+    async (outcome) => {
+      const { submit, answer } = inFlight();
+      ask("Which database?", submit);
+      box().value = "the one we have";
+      clickButton("Send");
+      collapseSettledDecision("c1", "user_input", 7, "user");
+      expect(mockGiveBack).not.toHaveBeenCalled();
+      answer(outcome);
+      await Promise.resolve();
+      expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "the one we have");
+    },
+  );
+
+  it("go to the draft from both places that show the question", () => {
+    const second = document.createElement("div");
+    document.body.append(second);
+    mountChatDecisionDock(second, () => "c1");
+    ask();
+    box().value = "here";
+    (liveCard(second)?.querySelector("textarea") as HTMLTextAreaElement).value = "there";
+    dropTurnDecisions("c1");
+    expect(mockGiveBack.mock.calls).toEqual([
+      ["c1", "here"],
+      ["c1", "there"],
+    ]);
+  });
+
+  it.each([
+    ["another window answered", () => void collapseSettledDecision("c1", "user_input", 7, "user")],
+    ["the turn ended", () => void dropTurnDecisions("c1")],
+  ])("go to the draft when %s", (_name, end) => {
+    ask();
+    box().value = " half a tho ";
+    end();
+    expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "half a tho");
+  });
+
+  it("go to the draft from a card that is not on the page, too", () => {
+    ask();
+    box().value = "half a tho";
+    setActive("c2");
+    settleMotion();
+    collapseSettledDecision("c1", "user_input", 7, "moot");
+    expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "half a tho");
+  });
+
+  it("go to the draft on Skip, and nowhere once the agent has them", () => {
+    ask("Which database?", deliveredHere("c1", "user_input", 7));
+    box().value = "the one we have";
+    clickButton("Send");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+
+    settleMotion();
+    ask("Which database?", deliveredHere("c1", "user_input", 7));
+    box().value = "or none";
+    clickButton("Skip");
+    expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "or none");
+  });
+
+  it("go nowhere when the chat itself is gone", () => {
+    ask();
+    box().value = "half a tho";
+    dropDecisions("c1");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+});
+
 describe("an answered agent question on the bus", () => {
   // Announces rather than calls: `spec-view.ts` imports this module, so the reverse edge would close a cycle.
 
@@ -1538,6 +1714,16 @@ describe("a question longer than the card", () => {
 
   // The observer holds targets strongly and its zero-size callback may never arrive, so only the explicit release drops a
   // leaving card. A delta, not a count: every mounted dock's effect stays live and clamps.
+  it("opens on one press after the card was off the page", () => {
+    longAsk("c1");
+    setActive("c2");
+    settleMotion();
+    setActive("c1");
+    const more = liveCard()?.querySelector<HTMLButtonElement>(".dock-ask-more");
+    more?.click();
+    expect(more?.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("releases the clamp when the card leaves", () => {
     const before = clampObservationCount();
     longAsk("c1");

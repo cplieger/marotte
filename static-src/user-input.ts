@@ -29,8 +29,10 @@ export function buildUserInputCard(
   const optionsEl = el("div", { className: "user-input-options" });
   const editorEl = el("div", { className: "dock-ask-editor" });
   const actions = askActions();
+  const options = payload.options ?? [];
+  const send = answerEditor(editorEl, options.length > 0, onSubmit);
 
-  renderOptionsStage(optionsEl, editorEl, actions, payload.options ?? [], onSubmit);
+  renderOptionsStage(optionsEl, editorEl, actions, options, send, onSubmit);
 
   return el("div", { className: "dock-card dock-user-input" }, body, optionsEl, editorEl, actions);
 }
@@ -41,17 +43,17 @@ function renderOptionsStage(
   editorEl: HTMLElement,
   actions: HTMLElement,
   options: readonly UserInputOption[],
+  send: HTMLButtonElement,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
-  editorEl.replaceChildren();
-  actions.replaceChildren();
+  editorEl.hidden = false;
 
   for (const opt of options) {
     optionsEl.appendChild(
       optionCard(opt, () => {
         if ((opt.sub_options ?? []).length > 0) {
-          renderSubOptionsStage(optionsEl, editorEl, actions, opt, options, submit);
+          renderSubOptionsStage(optionsEl, editorEl, actions, opt, options, send, submit);
         } else {
           submit("answered", opt.title);
         }
@@ -59,9 +61,7 @@ function renderOptionsStage(
     );
   }
 
-  // Send goes into `actions` BEFORE Skip, so the row reads primary-then-secondary.
-  renderEditor(editorEl, actions, options.length > 0, submit);
-  actions.appendChild(dismissButton(submit));
+  actions.replaceChildren(send, dismissButton(submit));
 }
 
 /** One selectable answer card: title + optional description + badge. */
@@ -101,11 +101,12 @@ function renderSubOptionsStage(
   actions: HTMLElement,
   opt: UserInputOption,
   all: readonly UserInputOption[],
+  send: HTMLButtonElement,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
-  editorEl.replaceChildren();
-  actions.replaceChildren();
+  // Hidden, not emptied: what was typed is there again after Back.
+  editorEl.hidden = true;
 
   optionsEl.appendChild(
     el("div", { className: "user-input-sub-label" }, opt.sub_options_label ?? opt.title),
@@ -143,19 +144,18 @@ function renderSubOptionsStage(
     "Back",
   ) as HTMLButtonElement;
   back.addEventListener("click", () => {
-    renderOptionsStage(optionsEl, editorEl, actions, all, submit);
+    renderOptionsStage(optionsEl, editorEl, actions, all, send, submit);
   });
-  actions.append(confirm, back, dismissButton(submit));
+  actions.replaceChildren(confirm, back, dismissButton(submit));
 }
 
 /** The typed-answer editor: primary for a free-form question, compact under option cards. The box
- *  goes in `editorEl` and Send in `actions`, the shared ask card's one wrapping button row. */
-function renderEditor(
+ *  goes in `editorEl`; the Send it returns goes in the shared ask card's one wrapping button row. */
+function answerEditor(
   editorEl: HTMLElement,
-  actions: HTMLElement,
   hasOptions: boolean,
   submit: SubmitFn,
-): void {
+): HTMLButtonElement {
   const input = askEditor({
     rows: hasOptions ? "1" : "3",
     placeholder: hasOptions ? "Or type your own answer\u2026" : "Type your answer\u2026",
@@ -181,7 +181,7 @@ function renderEditor(
     }
   });
   editorEl.appendChild(input);
-  actions.appendChild(send);
+  return send;
 }
 
 function dismissButton(submit: SubmitFn): HTMLButtonElement {

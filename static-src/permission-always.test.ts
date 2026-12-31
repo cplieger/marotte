@@ -144,7 +144,8 @@ describe("an always option opens a chooser instead of answering", () => {
     button(card, "Always allow").click();
     expect(card.querySelector(".always-choice-hint")?.textContent).toBe(
       "Saves the rule to your user permissions, which every kiro-cli session on this account reads, " +
-        "not only these chats. Each chat keeps its security profile.",
+        "not only these chats. Each chat keeps its security profile. Settings lists the rule under " +
+        "Permissions, where you can take it back.",
     );
   });
 

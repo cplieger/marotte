@@ -156,7 +156,7 @@ func creditsLeft(u *marotte.AccountUsage, overage bool) bool {
 		}
 	}
 	for i := range u.Extras {
-		if u.Extras[i].Used < u.Extras[i].Total {
+		if !u.Extras[i].Ended && u.Extras[i].Used < u.Extras[i].Total {
 			return true
 		}
 	}

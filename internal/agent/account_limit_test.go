@@ -60,6 +60,7 @@ func TestAccountLimit_EndsAtTheFirstOf(t *testing.T) {
 		"the overages' own limit":          {func(u *marotte.AccountUsage) { u.OveragesEnabled = true }, true, untilReset},
 		"a bought pack":                    {func(u *marotte.AccountUsage) { u.Extras = []marotte.AccountExtra{{Used: 1, Total: 500}} }, true, time.Hour + time.Minute},
 		"a pack that is used up":           {func(u *marotte.AccountUsage) { u.Extras = []marotte.AccountExtra{{Used: 500, Total: 500}} }, false, untilReset},
+		"a pack whose day is over":         {func(u *marotte.AccountUsage) { u.Extras = []marotte.AccountExtra{{Used: 1, Total: 500, Ended: true}} }, false, untilReset},
 		"a reset day that has begun":       {func(u *marotte.AccountUsage) { u.BillingCycleReset = "2026-12-29" }, false, 12 * time.Hour},
 		"a day, with no reset day to read": {func(u *marotte.AccountUsage) { u.BillingCycleReset = "" }, false, 24 * time.Hour},
 	} {

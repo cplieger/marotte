@@ -274,6 +274,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.SubagentTranscript](),
 	wiregen.TypeRef[marotte.SubagentPromptRequest](),
 	wiregen.TypeRef[marotte.BackgroundJobsView](),
+	wiregen.TypeRef[marotte.BackgroundJobStop](),
 	wiregen.TypeRef[marotte.BackgroundJobOutput](),
 	wiregen.TypeRef[marotte.SafetyPropertiesPayload](),
 	wiregen.TypeRef[marotte.GovernanceFeatures](),

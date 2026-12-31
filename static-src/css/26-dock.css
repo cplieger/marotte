@@ -718,7 +718,7 @@
    an empty region on a card that does NOT expect one is a bug the reader should see
    as a gap rather than one this rule hides. */
 .user-input-options:empty,
-.dock-ask-editor:empty {
+.dock-ask-editor:is(:empty, [hidden]) {
   display: none;
 }
 

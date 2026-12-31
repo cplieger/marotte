@@ -335,6 +335,8 @@ export interface AccountExtra {
   ends?: string;
   used: number;
   total: number;
+  /** Ended: Kiro still lists it, and none of it can be used. */
+  ended?: boolean;
 }
 
 /**
@@ -371,6 +373,8 @@ export interface AccountUsage {
    * emits a required field.
    */
   overages_enabled: boolean;
+  /** NoOverages: the plan cannot have any. */
+  no_overages?: boolean;
   /**
    * Stale is true when this snapshot was served from the last-known
    * cache because a fresh fetch failed (the engine not running, rate limit).
@@ -561,6 +565,14 @@ export interface BackgroundJobPayload {
   status: BackgroundJobState;
   started_at?: string;
   ended_at?: string;
+}
+
+/**
+ * BackgroundJobStop is the answer of POST /api/chats/{id}/jobs/{job}/cancel. Unconfirmed: nobody knows yet whether the
+ * job has ended, so part of it may still be running; its end arrives as job_update when it comes.
+ */
+export interface BackgroundJobStop {
+  unconfirmed: boolean;
 }
 
 /** BackgroundJobsView is GET /api/jobs: every chat's running jobs, by chat then oldest first. */
