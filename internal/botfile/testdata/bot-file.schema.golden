@@ -1,4 +1,4 @@
-version 1.2
+version 1.3
 member format string omitempty=false
 member version string omitempty=false
 member name string omitempty=false
@@ -54,10 +54,12 @@ member rules[].spec.triggers[].git.repo string omitempty=true
 member rules[].spec.triggers[].git.owner string omitempty=true
 member rules[].spec.triggers[].git.workflow string omitempty=true
 member rules[].spec.triggers[].git.branch string omitempty=true
+member rules[].spec.triggers[].git.label string omitempty=true
 member rules[].spec.triggers[].git.authors []string omitempty=true
 member rules[].spec.triggers[].git.results []rule.RunResult omitempty=true
 member rules[].spec.triggers[].git.minutes int omitempty=true
 member rules[].spec.triggers[].git.outsiders bool omitempty=true
+member rules[].spec.triggers[].git.prereleases bool omitempty=true
 member rules[].spec.triggers[].id string omitempty=false
 member rules[].spec.triggers[].kind rule.TriggerKind omitempty=false
 member rules[].spec.enabled bool omitempty=false
@@ -83,6 +85,29 @@ kind pr_opened param repo choices= range=0..0 named=
 kind pr_opened param owner choices= range=0..0 named=
 kind pr_opened param authors choices= range=0..50 named=
 kind pr_opened param minutes choices= range=2..60 named=
+kind pr_labeled time=false fields=forge,connection,repo,url,pr_number,title,author,author_kind,label,source_branch,target_branch,draft,labels lists=labels numbers=pr_number
+kind pr_labeled param connection choices= range=0..0 named=
+kind pr_labeled param repo choices= range=0..0 named=
+kind pr_labeled param owner choices= range=0..0 named=
+kind pr_labeled param label choices= range=0..0 named=
+kind pr_labeled param minutes choices= range=2..60 named=
+kind issue_opened time=false fields=forge,connection,repo,url,issue_number,title,author,author_kind,labels lists=labels numbers=issue_number
+kind issue_opened param connection choices= range=0..0 named=
+kind issue_opened param repo choices= range=0..0 named=
+kind issue_opened param owner choices= range=0..0 named=
+kind issue_opened param authors choices= range=0..50 named=
+kind issue_opened param minutes choices= range=2..60 named=
+kind issue_labeled time=false fields=forge,connection,repo,url,issue_number,title,author,author_kind,label,labels lists=labels numbers=issue_number
+kind issue_labeled param connection choices= range=0..0 named=
+kind issue_labeled param repo choices= range=0..0 named=
+kind issue_labeled param owner choices= range=0..0 named=
+kind issue_labeled param label choices= range=0..0 named=
+kind issue_labeled param minutes choices= range=2..60 named=
+kind release_published time=false fields=forge,connection,repo,url,tag,name,prerelease lists= numbers=
+kind release_published param connection choices= range=0..0 named=
+kind release_published param repo choices= range=0..0 named=
+kind release_published param prereleases choices= range=0..0 named=
+kind release_published param minutes choices= range=2..60 named=
 kind forge_reconnect time=false fields=forge,connection,account lists= numbers=
 kind forge_reconnect param connection choices= range=0..0 named=
 leaf bot_busy

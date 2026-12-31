@@ -224,6 +224,19 @@ func (e *Engine) lookProblemsLocked(chatID marotte.ChatID) []LookProblem {
 	return out
 }
 
+func (e *Engine) looksFailing() (n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, looks := range e.looks {
+		for _, s := range looks {
+			if s.failing() {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // take answers what the look s brought to the trigger in state st, and moves st to its note. moved is false when it
 // brought nothing new, or when the trigger was armed again or written since the look began.
 func (s *siteLook) take(st *rule.TriggerState) (evs []rule.QueuedEvent, anew string, moved bool) {

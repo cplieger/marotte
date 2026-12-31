@@ -47,6 +47,7 @@ var shippedAlerts = map[string]string{
 	"MarotteRuleDeliveryFailing":         "",
 	"MarotteBotTurnNeedsApproval":        "",
 	"MarotteBotTurnSelfApproved":         "",
+	"MarotteBotGitSiteUnreadable":        "",
 	"MarotteRunRetentionFailing":         "",
 	"MarotteRetentionStalled":            "",
 	"MarotteStepIndexSignalMissing":      "",

@@ -63,6 +63,8 @@ describe("a git trigger that is not filled in yet", () => {
     });
     expect(triggerPhrase(half("run_concluded"), CATALOG)).toBe("a workflow … in …");
     expect(triggerPhrase(half("pr_opened"), CATALOG)).toBe("a pull request opens in …");
+    expect(triggerPhrase(half("pr_labeled"), CATALOG)).toBe("a pull request gets the label … in …");
+    expect(triggerPhrase(half("release_published"), CATALOG)).toBe("a release comes out in …");
   });
 });
 

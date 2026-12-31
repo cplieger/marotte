@@ -86,7 +86,11 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 	for _, k := range c.Kinds {
 		kinds = append(kinds, k.Kind)
 	}
-	if want := []TriggerKind{KindEvery, KindAt, KindRunConcluded, KindPROpened, KindForgeReconnect}; !slices.Equal(kinds, want) {
+	want := []TriggerKind{
+		KindEvery, KindAt, KindRunConcluded, KindPROpened, KindPRLabeled, KindIssueOpened, KindIssueLabeled, KindReleasePublished,
+		KindForgeReconnect,
+	}
+	if !slices.Equal(kinds, want) {
 		t.Fatalf("kinds %v, want %v", kinds, want)
 	}
 	every, atKind := c.Kinds[0], c.Kinds[1]
@@ -129,7 +133,7 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 		checkParams(t, atKind.Params, wantParams)
 	})
 	t.Run("a git account has to sign in again", func(t *testing.T) {
-		k := c.Kinds[4]
+		k := c.Kinds[8]
 		if k.Group != "Git" || k.Label != "An account has to sign in again" || k.Time {
 			t.Errorf("group %q label %q time %v", k.Group, k.Label, k.Time)
 		}
@@ -262,10 +266,15 @@ func TestCatalog_NamesTheNumberFields(t *testing.T) {
 	wantJSON(t, "common_numbers", c["common_numbers"], `["late_by"]`)
 	for _, k := range c["kinds"].([]any) {
 		entry := k.(map[string]any)
-		if entry["kind"] == "pr_opened" {
-			wantJSON(t, "pr_opened numbers", entry["numbers"], `["pr_number"]`)
-		} else if n, has := entry["numbers"]; has {
-			t.Errorf("kind %v names numbers %v, want none", entry["kind"], n)
+		switch kind := entry["kind"]; kind {
+		case "pr_opened", "pr_labeled":
+			wantJSON(t, "a pull request's numbers", entry["numbers"], `["pr_number"]`)
+		case "issue_opened", "issue_labeled":
+			wantJSON(t, "an issue's numbers", entry["numbers"], `["issue_number"]`)
+		default:
+			if n, has := entry["numbers"]; has {
+				t.Errorf("kind %v names numbers %v, want none", kind, n)
+			}
 		}
 	}
 }

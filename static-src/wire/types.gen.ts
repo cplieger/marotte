@@ -200,7 +200,7 @@ export type ToolStatus = "pending" | "in_progress" | "completed" | "failed" | "a
 
 export type Transport = "stdio" | "http" | "sse" | "registry";
 
-export type TriggerKind = "every" | "at" | "pr_opened" | "run_concluded" | "forge_reconnect";
+export type TriggerKind = "every" | "at" | "pr_opened" | "pr_labeled" | "issue_opened" | "issue_labeled" | "run_concluded" | "release_published" | "forge_reconnect";
 
 export type TurnOpenSourceName = "prompt" | "wire_turn_start" | "empty_retry" | "event" | "revert" | "workflow_step";
 
@@ -317,7 +317,7 @@ export const ENUM_VALUES = {
   ToolKind: ["execute", "shell", "read", "search", "fetch", "edit", "think", "hook", "steering", "write", "delete", "move", "command", "browser", "switch_mode", "mcp", "other"],
   ToolStatus: ["pending", "in_progress", "completed", "failed", "aborted"],
   Transport: ["stdio", "http", "sse", "registry"],
-  TriggerKind: ["every", "at", "pr_opened", "run_concluded", "forge_reconnect"],
+  TriggerKind: ["every", "at", "pr_opened", "pr_labeled", "issue_opened", "issue_labeled", "run_concluded", "release_published", "forge_reconnect"],
   TurnOpenSourceName: ["prompt", "wire_turn_start", "empty_retry", "event", "revert", "workflow_step"],
   TurnOutcome: ["running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty"],
   TurnRevertCause: ["rewind"],
@@ -2710,15 +2710,17 @@ export interface GitTrigger {
    */
   connection?: string;
   /**
-   * Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request takes either, a run
-   * takes a Repo.
+   * Repo is one repository ("owner/name"), Owner every repository of one owner. A pull request and an issue take
+   * either, a run and a release take a Repo.
    */
   repo?: string;
   owner?: string;
   /** Workflow and Branch narrow the runs, "" for all. Workflow is the file's name or its path in the repository. */
   workflow?: string;
   branch?: string;
-  /** Authors are the logins whose pull request counts, a GitHub App's with its "[bot]". */
+  /** Label is the label whose arrival counts. */
+  label?: string;
+  /** Authors are the logins whose pull request or issue counts when it opens, a GitHub App's with its "[bot]". */
   authors?: string[];
   /** Results are the ends of a run that count. */
   results?: RunResult[];
@@ -2729,6 +2731,8 @@ export interface GitTrigger {
    * one whose origin the site does not name.
    */
   outsiders?: boolean;
+  /** Prereleases counts early versions too. */
+  prereleases?: boolean;
 }
 
 /**
@@ -4688,7 +4692,7 @@ export interface RuleDayCount {
 export interface RuleKindEntry {
   /**
    * Phrases are the kind's summary templates by variant: an every trigger's anchor, an at trigger's days, an
-   * account's "any" or "one", a pull request's "repo" or "owner", a run's "any" or "branch".
+   * account's "any" or "one", a pull request's or issue's "repo" or "owner", a run's "any" or "branch", a release's "repo".
    */
   phrases: { [key: string]: string };
   kind: TriggerKind;

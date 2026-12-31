@@ -21,6 +21,8 @@ var t0 = time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 // fakeSite answers what it holds in pages of size rows, the pull requests newest change first and the runs newest first.
 type fakeSite struct {
 	prs     []forgeapi.PullRequest
+	issues  []forgeapi.Issue
+	rels    []forgeapi.Release
 	runs    []forgeapi.Run
 	pools   []forgeapi.PoolState
 	partial *forgeapi.Partial
@@ -50,7 +52,7 @@ func (f *fakeSite) BudgetState() forgeapi.BudgetState { return forgeapi.BudgetSt
 func (*fakeSite) PoolOf(string) (string, bool) { return "core", true }
 
 func page[T any](f *fakeSite, rows func() []T, opts []forgeapi.ListOption) (forgeapi.Page[T], error) {
-	if len(opts) == f.options || f.underWay {
+	if len(opts) <= f.options || f.underWay {
 		f.next = 0
 	} else if f.between != nil {
 		f.between()
@@ -85,6 +87,21 @@ func (f *fakeSite) ListPRs(_ context.Context, _ forgeapi.RepoRef, opts ...forgea
 
 func (f *fakeSite) ListMyPRs(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
 	return f.ListPRs(ctx, forgeapi.RepoRef{}, opts...)
+}
+
+func (f *fakeSite) ListIssues(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Issue], error) {
+	return page(f, func() []forgeapi.Issue { return f.issues }, opts)
+}
+
+func (f *fakeSite) ListMyIssues(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Issue], error) {
+	return f.ListIssues(ctx, forgeapi.RepoRef{}, opts...)
+}
+
+func (f *fakeSite) ListReleases(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error) {
+	return page(f, func() []forgeapi.Release {
+		slices.SortStableFunc(f.rels, func(a, b forgeapi.Release) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		return f.rels
+	}, opts)
 }
 
 func (f *fakeSite) ListRuns(_ context.Context, _ forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
@@ -154,11 +171,16 @@ func watch(t *testing.T, f *fakeSite, kind rule.TriggerKind, g rule.GitTrigger) 
 	if g.Repo == "" && g.Owner == "" {
 		g.Repo = "octocat/hello"
 	}
-	if kind == rule.KindPROpened {
+	switch kind {
+	case rule.KindPROpened, rule.KindPRLabeled:
 		f.options = 4
-		if g.Owner != "" {
-			f.options++
-		}
+	case rule.KindIssueOpened, rule.KindIssueLabeled:
+		f.options = 2
+	default:
+		f.options = 0
+	}
+	if g.Owner != "" {
+		f.options++
 	}
 	return &watcher{
 		t: t, site: f, now: t0, trigger: rule.Trigger{ID: "t1", Kind: kind, Git: &g},
@@ -205,10 +227,13 @@ func (w *watcher) wants(what string, want ...string) []rule.Event {
 			w.t.Fatal(err)
 		}
 		events[i] = ev
-		if n, ok := ev.Fields["pr_number"].(float64); ok {
-			got[i] = strconv.Itoa(int(n))
-		} else {
-			got[i], _ = ev.Fields["run_id"].(string)
+		for _, name := range []string{"pr_number", "issue_number", "run_id", "tag"} {
+			switch v := ev.Fields[name].(type) {
+			case float64:
+				got[i] = strconv.Itoa(int(v))
+			case string:
+				got[i] = v
+			}
 		}
 	}
 	if !slices.Equal(got, want) {
@@ -224,8 +249,23 @@ func pr(n int, made time.Time) forgeapi.PullRequest {
 	return forgeapi.PullRequest{
 		Ref: forgeapi.PRRef{Number: n}, Repo: forgeapi.RepoRef{Selector: "octocat/hello"}, RepoForgeID: 1, Title: "T" + strconv.Itoa(n),
 		Author: "octocat", AuthorKind: forgeapi.AccountKindUser, SourceBranch: "topic", TargetBranch: "main",
-		CreatedAt: made, UpdatedAt: made,
+		CreatedAt: made, UpdatedAt: made, State: forgeapi.PRStateOpen,
 	}
+}
+
+func issue(n int, made time.Time, labels ...string) forgeapi.Issue {
+	i := forgeapi.Issue{
+		Ref: forgeapi.IssueRef{Number: n}, Repo: forgeapi.RepoRef{Selector: "octocat/hello"}, RepoForgeID: 1, Title: "I" + strconv.Itoa(n),
+		Author: "octocat", AuthorKind: forgeapi.AccountKindUser, CreatedAt: made, UpdatedAt: made, State: forgeapi.IssueStateOpen,
+	}
+	for _, l := range labels {
+		i.Labels = append(i.Labels, forgeapi.Label{Name: l})
+	}
+	return i
+}
+
+func release(tag string, made time.Time) forgeapi.Release {
+	return forgeapi.Release{TagName: tag, Name: "Version " + tag, CreatedAt: made, PublishedAt: made}
 }
 
 func run(id int64, made time.Time, end forgeapi.CheckState) forgeapi.Run {

@@ -34,10 +34,18 @@ marotte_rule_evaluations_total{outcome="fired",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_opened"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_labeled"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="release_published"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="release_published"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -89,6 +97,9 @@ marotte_rule_queue_events 0
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 0
+# HELP marotte_rule_looks_failing Triggers of the Bots' rules whose git site could not be read at the last two looks or more.
+# TYPE marotte_rule_looks_failing gauge
+marotte_rule_looks_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 0
@@ -156,10 +167,18 @@ marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_opened"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_labeled"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="release_published"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="release_published"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -217,6 +236,9 @@ marotte_rule_queue_events 3
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 1
+# HELP marotte_rule_looks_failing Triggers of the Bots' rules whose git site could not be read at the last two looks or more.
+# TYPE marotte_rule_looks_failing gauge
+marotte_rule_looks_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 1794189600
@@ -284,10 +306,18 @@ marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_opened"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_labeled"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="release_published"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="release_published"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -342,6 +372,9 @@ marotte_rule_queue_events 3
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 1
+# HELP marotte_rule_looks_failing Triggers of the Bots' rules whose git site could not be read at the last two looks or more.
+# TYPE marotte_rule_looks_failing gauge
+marotte_rule_looks_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 1794189600
@@ -409,10 +442,18 @@ marotte_rule_evaluations_total{outcome="fired",trigger="every"} 1
 marotte_rule_evaluations_total{outcome="skipped",trigger="every"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_labeled"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="issue_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="issue_opened"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_labeled"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_labeled"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="release_published"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="release_published"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
@@ -464,6 +505,9 @@ marotte_rule_queue_events 0
 # HELP marotte_rule_engine_write_failing 1 while the rule engine cannot write a Bot's record and has stopped, else 0.
 # TYPE marotte_rule_engine_write_failing gauge
 marotte_rule_engine_write_failing 0
+# HELP marotte_rule_looks_failing Triggers of the Bots' rules whose git site could not be read at the last two looks or more.
+# TYPE marotte_rule_looks_failing gauge
+marotte_rule_looks_failing 0
 # HELP marotte_rule_engine_deadline_timestamp_seconds When the next look through the Bots' rules must have ended, in Unix seconds; 0 before the first.
 # TYPE marotte_rule_engine_deadline_timestamp_seconds gauge
 marotte_rule_engine_deadline_timestamp_seconds 0
