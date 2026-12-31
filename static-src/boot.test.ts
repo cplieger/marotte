@@ -67,6 +67,7 @@ const m = vi.hoisted(() => {
     renderIdentity: vi.fn(),
     restoreAll: vi.fn(),
     restoreShell: vi.fn(),
+    keepShellOutput: vi.fn(),
     shellPanel: document.createElement("div"),
     adoptThemeFromSettings: vi.fn(),
     initPostAuthUI: vi.fn(),
@@ -264,7 +265,10 @@ vi.mock("./dom.js", async (importOriginal) => ({
   $: { promptInput: { blur: m.blur }, shellPanel: m.shellPanel },
 }));
 vi.mock("./page-line.js", () => ({ initPageLine: vi.fn(), noteStream: m.noteStream }));
-vi.mock("./shell.js", () => ({ restoreShell: m.restoreShell }));
+vi.mock("./shell.js", () => ({
+  restoreShell: m.restoreShell,
+  keepShellOutput: m.keepShellOutput,
+}));
 vi.mock("./reload-guard.js", () => ({
   bootMode: m.bootMode,
   reloadCount: m.reloadCount,
@@ -880,6 +884,17 @@ describe("the local snapshot", () => {
     expect(m.resetFoldState).toHaveBeenCalledTimes(1);
   });
 
+  it("forgets them too when another window of this browser signed out", async () => {
+    const { startBoot } = await freshBoot();
+    await startBoot({ applyRoute: m.applyRoute });
+
+    window.dispatchEvent(new StorageEvent("storage", { key: "marotte.ui-state", newValue: "{}" }));
+    expect(m.clearDeviceKeys).not.toHaveBeenCalled();
+    window.dispatchEvent(new StorageEvent("storage", { key: "marotte.ui-state", newValue: null }));
+    expect(m.clearDeviceKeys).toHaveBeenCalled();
+    expect(m.clearBootSnapshot).toHaveBeenCalled();
+  });
+
   it("forgets every per-device record on a signed_out boot too", async () => {
     m.resolveIdentity.mockResolvedValue({ state: "signed_out" });
 
@@ -889,6 +904,7 @@ describe("the local snapshot", () => {
     expect(m.clearBootSnapshot).toHaveBeenCalledTimes(1);
     expect(m.clearDeviceKeys).toHaveBeenCalledTimes(1);
     expect(m.resetFoldState).toHaveBeenCalledTimes(1);
+    expect(m.keepShellOutput).toHaveBeenLastCalledWith(false);
   });
 
   it("restarts the capture on a login in the same page, after a logout stopped it", async () => {
@@ -901,9 +917,12 @@ describe("the local snapshot", () => {
     const listener = m.subscribeByName.mock.calls.find(([name]) => name === "settings.logout")?.[1];
     listener?.({ status: "success" });
 
+    expect(m.keepShellOutput).toHaveBeenLastCalledWith(false);
+
     // The login door, which is the same door the boot came through.
     initPostAuth();
     expect(m.startBootSnapshot).toHaveBeenCalledTimes(2);
+    expect(m.keepShellOutput).toHaveBeenLastCalledWith(true);
     // And nothing behind the latch runs twice.
     expect(m.initPostAuthUI).toHaveBeenCalledTimes(1);
   });
