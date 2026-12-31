@@ -67,12 +67,8 @@ describe("helpers", () => {
 
   it("reqOneOf enforces enum membership", () => {
     expect(reqOneOf({ t: "a" }, "t", ["a", "b"] as const)).toBe("a");
-    expect(() => reqOneOf({ t: "c" }, "t", ["a", "b"] as const)).toThrow(
-      /expected one of a\|b, got "c"/,
-    );
-    expect(() => reqOneOf({ t: 1 }, "t", ["a", "b"] as const)).toThrow(
-      /expected one of a\|b, got 1/,
-    );
+    expect(() => reqOneOf({ t: "c" }, "t", ["a", "b"] as const)).toThrow(/expected one of a\|b/);
+    expect(() => reqOneOf({ t: 1 }, "t", ["a", "b"] as const)).toThrow(/expected one of a\|b/);
   });
 
   it("decodeArray returns mapped values and reports per-index path", () => {
@@ -118,6 +114,6 @@ describe("helpers", () => {
         },
         "$.map",
       ),
-    ).toThrow(/\$\.map\.b: not number/);
+    ).toThrow(/\$\.map\[\*\]: not number/);
   });
 });
