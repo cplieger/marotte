@@ -43,7 +43,7 @@ require (
 	github.com/cplieger/go/yamlenv v1.2.0-dev.3
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.245
 	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148
-	github.com/creack/pty v1.1.24
+	github.com/creack/pty v1.1.25
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/klauspost/compress v1.21.0
