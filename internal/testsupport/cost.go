@@ -22,6 +22,13 @@ type Cost struct {
 // same diff.
 const CostSlack = 0.05
 
+// What a cost may stray in any case. In a call of a few KiB one allocation of the database's pool more or less is over
+// CostSlack, while a call that begins to read the chat costs many times this.
+const (
+	costSlackAllocs = 4
+	costSlackBytes  = 512
+)
+
 // RequireCostBuild skips t outside the -race build. A budget holds that build's costs because it is the one CI tests;
 // the race instrumentation moves every count by about half again, so one table cannot hold both builds within
 // CostSlack, and a table CI never checked would go stale unseen.
@@ -122,15 +129,15 @@ func FixedLengthUnder(base string) (string, error) {
 func HoldCost(t testing.TB, op string, want, got Cost) {
 	t.Helper()
 	t.Logf("%q: {Allocs: %d, Bytes: %d},", op, got.Allocs, got.Bytes)
-	if !within(got.Allocs, want.Allocs) || !within(got.Bytes, want.Bytes) {
+	if !within(got.Allocs, want.Allocs, costSlackAllocs) || !within(got.Bytes, want.Bytes, costSlackBytes) {
 		t.Errorf("%s costs %d allocs and %d B per call; its budget is %d allocs and %d B, within %.0f%%: "+
 			"a cost that moved by design rewrites its entry", op, got.Allocs, got.Bytes, want.Allocs, want.Bytes,
 			CostSlack*100)
 	}
 }
 
-func within(got, want uint64) bool {
-	slack := float64(want) * CostSlack
+func within(got, want, least uint64) bool {
+	slack := max(float64(want)*CostSlack, float64(least))
 	return float64(got) >= float64(want)-slack && float64(got) <= float64(want)+slack
 }
 

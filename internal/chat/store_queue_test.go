@@ -44,6 +44,47 @@ func TestQueue_OpenPrunesSentAndHoldsRest(t *testing.T) {
 	}
 }
 
+// Rows that went out as one prompt are pruned together when marotte stopped before the list could forget them, and all are
+// held when it stopped before their turn opened.
+func TestQueue_OpenSettlesEveryRowOfAJoinedPrompt(t *testing.T) {
+	for name, opened := range map[string]bool{"its turn opened": true, "its turn never opened": false} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			first, err := openStore(t, dir)
+			if err != nil {
+				t.Fatalf("NewStore: %v", err)
+			}
+			openPromptTurn(t, first, "c1", "m-before")
+			if opened {
+				if _, err := first.OpenTurn(t.Context(), "c1", &TurnSpec{
+					Source: marotte.TurnOpenNamePrompt,
+					Prompt: &marotte.EntryPrompt{ID: "m-both", Text: "one, two", Parts: []marotte.PromptPart{{ID: "m-1", Text: "one"}, {ID: "m-2", Text: "two"}}},
+				}, nil); err != nil {
+					t.Fatalf("OpenTurn: %v", err)
+				}
+			}
+			if _, err := first.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+				c.Run = []marotte.RunEntry{rowEntry("m-1", marotte.RunStarting), rowEntry("m-2", marotte.RunPending)}
+				return true
+			}); err != nil {
+				t.Fatalf("seed queue: %v", err)
+			}
+
+			second, err := openStore(t, dir)
+			if err != nil {
+				t.Fatalf("NewStore (restart): %v", err)
+			}
+			if _, err := second.All(t.Context(), "c1"); err != nil {
+				t.Fatalf("All: %v", err)
+			}
+			c, _, _ := second.Lookup(t.Context(), "c1")
+			if want := map[bool]int{true: 0, false: 2}[opened]; len(c.Run) != want {
+				t.Errorf("queue after a restart = %+v, want %d rows", c.Run, want)
+			}
+		})
+	}
+}
+
 // A revert a previous process listed and its Compact call's running mark have no process to run them, so the first
 // open drops both, and the writing process keeps its own.
 func TestQueue_OpenDropsAPreviousProcesssRevertAndCompactCall(t *testing.T) {

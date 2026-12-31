@@ -133,6 +133,8 @@ type RunEntry struct {
 	// BotHeld marks a row an outside sender sent a paused Bot: held, only the Bot's Resume releases it; pending or
 	// paused, Resume released it and its turn has not opened, so it still goes in every life.
 	BotHeld bool `json:"bot_held,omitempty"`
+	// Joined marks a row that goes out in the prompt of the entry before it, whose turn is not open yet: no turn of its own.
+	Joined bool `json:"joined,omitempty"`
 }
 
 func (e *RunEntry) kiroCLI() bool {
@@ -385,9 +387,20 @@ func waitIfInserted(entries []RunEntry, at int, e *RunEntry) RunWait {
 	return waitAt(with, at, ridesOf(with))
 }
 
-// RunViewOf is the header's run order for a chat's list and its version. Its Send is what a plain send naming steer
+// RunViewOf is the header's run order for a chat's list and its version. A joined row counts for nothing and waits as the
+// entry it goes with. Its Send is what a plain send naming steer
 // does, so steer means both halves are open to the composer.
 func RunViewOf(entries []RunEntry, version uint64) RunView {
+	v := viewOfTurns(slices.DeleteFunc(slices.Clone(entries), func(e RunEntry) bool { return e.Joined }), version)
+	for i, e := range entries {
+		if e.Joined && i > 0 {
+			v.Entries = slices.Insert(v.Entries, i, RunEntryView{RunEntry: e, Wait: v.Entries[i-1].Wait})
+		}
+	}
+	return v
+}
+
+func viewOfTurns(entries []RunEntry, version uint64) RunView {
 	v := RunView{
 		Entries: make([]RunEntryView, len(entries)),
 		Version: version,
@@ -436,7 +449,7 @@ func SanitizeRun(entries []RunEntry, firstLifeInProcess bool) []RunEntry {
 		if !keptAcrossLife(&e, firstLifeInProcess) {
 			continue
 		}
-		e.Next, e.State = false, sanitizedState(&e, firstLifeInProcess)
+		e.Next, e.Joined, e.State = false, false, sanitizedState(&e, firstLifeInProcess)
 		e.StopPaused = e.StopPaused && e.State == RunPaused
 		e.FailedLaunch = e.FailedLaunch && e.State == RunPaused
 		out = append(out, e)

@@ -91,13 +91,16 @@ func (s *Store) holdQueuedLocked(ctx context.Context, chatID marotte.ChatID, l *
 	return edited[0].saved, edited[0].saved != nil, nil
 }
 
-// recordedSends is the message ids the log holds a prompt for, and the steer keys it holds a steer entry for. A
+// recordedSends is the message ids the log holds a prompt for, each part of a joined one included, and the steer keys it holds a steer entry for. A
 // batch read entry sits under its probe's id and names its rows' keys in Resends, so those keys count too.
 func recordedSends(entries []marotte.Entry) (sent, steered map[string]bool) {
 	sent, steered = make(map[string]bool), make(map[string]bool)
 	for i := range entries {
 		if open, ok := promptOf(&entries[i]); ok {
 			sent[open.Prompt.ID] = true
+			for _, p := range open.Prompt.Parts {
+				sent[p.ID] = true
+			}
 		}
 		if entries[i].Kind != marotte.EntryKindSteer {
 			continue

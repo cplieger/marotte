@@ -5849,6 +5849,10 @@ export const decodeRunEntry: Decoder<RunEntry> = (v) => {
     const $v = own(o, "bot_held");
     if ($v !== undefined && $v !== null) out.bot_held = reqBool(o, "bot_held", "$.run_entry");
   }
+  {
+    const $v = own(o, "joined");
+    if ($v !== undefined && $v !== null) out.joined = reqBool(o, "joined", "$.run_entry");
+  }
   return out;
 };
 
@@ -5912,6 +5916,10 @@ export const decodeRunEntryView: Decoder<RunEntryView> = (v) => {
   {
     const $v = own(o, "bot_held");
     if ($v !== undefined && $v !== null) out.bot_held = reqBool(o, "bot_held", "$.run_entry_view");
+  }
+  {
+    const $v = own(o, "joined");
+    if ($v !== undefined && $v !== null) out.joined = reqBool(o, "joined", "$.run_entry_view");
   }
   {
     const $v = own(o, "carries_unread");
