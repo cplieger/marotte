@@ -414,7 +414,8 @@ func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 		var unread error
 		err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 			next = newState()
-			if unread = next.load(ctx, tx); unread != nil {
+			unread = next.load(ctx, tx)
+			if unread != nil {
 				return unread
 			}
 			return do(ctx, tx, next)

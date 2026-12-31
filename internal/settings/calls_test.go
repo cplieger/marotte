@@ -252,8 +252,17 @@ func TestShortens_IsWhereMoreGoesByAgeThanBefore(t *testing.T) {
 		was, now int
 		want     bool
 	}{
-		{-1, 0, true}, {-1, 7, true}, {0, 7, true}, {30, 7, true}, {7, 0, true},
-		{7, 30, false}, {7, 7, false}, {0, 0, false}, {-1, -1, false}, {0, -1, false}, {7, -1, false},
+		{-1, 0, true},
+		{-1, 7, true},
+		{0, 7, true},
+		{30, 7, true},
+		{7, 0, true},
+		{7, 30, false},
+		{7, 7, false},
+		{0, 0, false},
+		{-1, -1, false},
+		{0, -1, false},
+		{7, -1, false},
 	} {
 		if got := len(shortens(marotte.ChatSettings{ChatRetentionDays: tc.was}, marotte.ChatSettings{ChatRetentionDays: tc.now})) > 0; got != tc.want {
 			t.Errorf("%d to %d days = %v, want %v", tc.was, tc.now, got, tc.want)
