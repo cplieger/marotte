@@ -68,6 +68,7 @@ const EXPECTED_KEYS = [
   "cloudformation_safety_check",
   "output_style",
   "terminal_command_timeout_ms",
+  "time_zone",
   // Data sharing: marotte's content-collection switch and kiro-cli's telemetry
   "content_collection_enabled",
   "telemetry.enabled",
