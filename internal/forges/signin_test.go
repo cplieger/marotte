@@ -40,28 +40,28 @@ type siteCase struct {
 func everySite() []siteCase {
 	return []siteCase{
 		{
-			name: "GitHub", kind: KindGitHub, id: ghID, origin: githubOrigin,
+			name: "GitHub", kind: kindGitHub, id: ghID, origin: githubOrigin,
 			open: func(t *testing.T, n *internet) { n.github(t) },
 			refuse: func(t *testing.T, n *internet) {
 				n.github(t).Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"Bad credentials"}`)
 			},
 		},
 		{
-			name: "GitLab", kind: KindGitLab, id: "gitlab:gitlab.com", origin: "https://gitlab.com",
+			name: "GitLab", kind: kindGitLab, id: "gitlab:gitlab.com", origin: "https://gitlab.com",
 			open: func(t *testing.T, n *internet) { n.gitlab(t, "gitlab.com") },
 			refuse: func(t *testing.T, n *internet) {
 				n.gitlab(t, "gitlab.com").Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"401 Unauthorized"}`)
 			},
 		},
 		{
-			name: "Gitea on a port", kind: KindGitea, host: "git.test:3000", id: "gitea:git.test:3000", origin: "https://git.test:3000",
+			name: "Gitea on a port", kind: kindGitea, host: "git.test:3000", id: "gitea:git.test:3000", origin: "https://git.test:3000",
 			open: func(t *testing.T, n *internet) { n.gitea(t, "git.test:3000", forgeapi.ProductGitea) },
 			refuse: func(t *testing.T, n *internet) {
 				n.gitea(t, "git.test:3000", forgeapi.ProductGitea).Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"token is required"}`)
 			},
 		},
 		{
-			name: "Codeberg", kind: KindCodeberg, id: "codeberg:codeberg.org", origin: "https://codeberg.org",
+			name: "Codeberg", kind: kindCodeberg, id: "codeberg:codeberg.org", origin: "https://codeberg.org",
 			open: func(t *testing.T, n *internet) { n.gitea(t, "codeberg.org", forgeapi.ProductForgejo) },
 			refuse: func(t *testing.T, n *internet) {
 				n.gitea(t, "codeberg.org", forgeapi.ProductForgejo).Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"token is required"}`)
@@ -122,7 +122,7 @@ func TestPATSignIn_ScrubsTheHostsCleartextCredential(t *testing.T) {
 	file := filepath.Join(h.home, ".git-credentials")
 	writeFixture(t, file, "https://alice:old@github.com\nhttps://bob:tok@other.example/\n")
 
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	if got := fileBytes(t, file); got != "https://bob:tok@other.example/\n" {
 		t.Errorf("~/.git-credentials after the sign-in = %q, want the github.com line gone and the other kept", got)
 	}
@@ -147,11 +147,11 @@ func TestPATSignIn_ARefusedTokenLeavesNothing(t *testing.T) {
 func TestPATSignIn_AnotherAccountAtTheSameHostTakesItsPlace(t *testing.T) {
 	h := newHarness(t)
 	f := h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-alice", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-alice", "")
 	first := viewFor(t, h.m, ghID)
 	f.SetUser(&githubtest.User{Login: "carol", ID: 8, Scopes: aliceScopes})
 
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-carol", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-carol", "")
 	got := viewFor(t, h.m, ghID)
 	if got.Username != "carol" || got.Status != forgeConnected || got.Account == first.Account {
 		t.Errorf("row = %+v after %+v, want carol connected under a sign-in of her own", got, first)
@@ -210,11 +210,11 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			f := h.net.github(t)
-			h.signedIn(t, KindGitHub, "", "ghp_made-up-alice", "")
+			h.signedIn(t, kindGitHub, "", "ghp_made-up-alice", "")
 			was := viewFor(t, h.m, ghID)
 			tc.prepare(t, h, f)
 
-			if rec := h.login(t, KindGitHub, "", "ghp_made-up-new", ""); rec.Code < 400 {
+			if rec := h.login(t, kindGitHub, "", "ghp_made-up-new", ""); rec.Code < 400 {
 				t.Fatalf("sign-in = %d %s, want it refused", rec.Code, rec.Body)
 			}
 			h.disk.onSave.Store(nil)
@@ -237,7 +237,7 @@ func TestPATSignIn_RowsThatCannotBeReadAre503AndSendNothing(t *testing.T) {
 	h.net.github(t)
 	defer breakStore(t, h.m)()
 
-	rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+	rec := h.login(t, kindGitHub, "", "ghp_made-up", "")
 	if body := decodeBody(t, rec); rec.Code != http.StatusServiceUnavailable || body["code"] != codeConnectionUnusable {
 		t.Errorf("sign-in over rows that cannot be read = %d %v, want 503 %s", rec.Code, body, codeConnectionUnusable)
 	}
@@ -263,7 +263,7 @@ func TestPATSignIn_TheSitesFaultsAreNamed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			tc.open(t, h.net)
-			rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+			rec := h.login(t, kindGitHub, "", "ghp_made-up", "")
 			if body := decodeBody(t, rec); rec.Code != tc.status || body["kind"] != tc.kind || body["code"] != tc.code {
 				t.Errorf("sign-in = %d %v, want %d %s with code %q", rec.Code, body, tc.status, tc.kind, tc.code)
 			}
@@ -325,7 +325,7 @@ func TestPATSignIn_TheLongestHostStillHasARow(t *testing.T) {
 	host := dnsName253[:maxHostBytes-6] + ":65535"
 	h.net.put(host, nil)
 	h.net.gitea(t, host, forgeapi.ProductGitea)
-	id := h.signedIn(t, KindGitea, host, "made-up", "")
+	id := h.signedIn(t, kindGitea, host, "made-up", "")
 	if rec := h.do(t, http.MethodGet, rowPath(id, ""), ""); rec.Code != http.StatusOK {
 		t.Errorf("GET %s = %d %s, want its row", id, rec.Code, rec.Body)
 	}
@@ -341,7 +341,7 @@ func TestRoutes_AnAddressWithAPortPassesThePathGate(t *testing.T) {
 		t.Run(host, func(t *testing.T) {
 			h := newHarness(t)
 			h.net.gitea(t, host, forgeapi.ProductGitea)
-			id := h.signedIn(t, KindGitea, host, "made-up", `,"private_addresses":true`)
+			id := h.signedIn(t, kindGitea, host, "made-up", `,"private_addresses":true`)
 			gate := httpreply.CanonicalPaths(h.mux)
 			for _, tc := range []struct{ method, tail string }{
 				{http.MethodGet, ""}, {http.MethodPost, "/probe"}, {http.MethodGet, "/repos"}, {http.MethodGet, "/capabilities"}, {http.MethodDelete, ""},
@@ -360,7 +360,7 @@ func TestRoutes_AnAddressWithAPortPassesThePathGate(t *testing.T) {
 func TestPATSignIn_TheHostsOwnOriginIsStoredPlain(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", `,"web_base_url":"https://GitHub.com/"`)
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", `,"web_base_url":"https://GitHub.com/"`)
 	if got := storedRow(t, h.m, ghID).record.WebBaseURL; got != githubOrigin {
 		t.Errorf("web base = %q, want it as scheme://host", got)
 	}
@@ -400,7 +400,7 @@ func TestPATSignIn_ASiteAtHomeNeedsItsSwitches(t *testing.T) {
 		{`,"plaintext_http":true`, forgeapi.CodePrivateAddressRefused},
 		{`,"private_addresses":true`, forgeapi.CodePlaintextRefused},
 	} {
-		rec := h.login(t, KindGitea, host, "made-up", extra(tc.switches))
+		rec := h.login(t, kindGitea, host, "made-up", extra(tc.switches))
 		if got := decodeBody(t, rec); rec.Code != http.StatusBadRequest || got["code"] != tc.code {
 			t.Errorf("sign-in with only %s = %d %v, want 400 coded %q", tc.switches, rec.Code, got, tc.code)
 		}
@@ -410,7 +410,7 @@ func TestPATSignIn_ASiteAtHomeNeedsItsSwitches(t *testing.T) {
 		t.Errorf("the refused sign-ins sent %v, want nothing", seen)
 	}
 
-	id := h.signedIn(t, KindGitea, host, "made-up", extra(`,"plaintext_http":true,"private_addresses":true`))
+	id := h.signedIn(t, kindGitea, host, "made-up", extra(`,"plaintext_http":true,"private_addresses":true`))
 	if got := storedRow(t, h.m, id).record; got.WebBaseURL != origin || !got.PlaintextHTTP || !got.PrivateAddresses {
 		t.Errorf("row = %+v; want the address with both switches", got)
 	}
@@ -432,7 +432,7 @@ func TestAccountHealth_EachRefusalAndItsRemedy(t *testing.T) {
 		needs    string
 	}{
 		{
-			name: "GitHub refuses the token", id: ghID, kind: KindGitHub, status: forgeReconnect,
+			name: "GitHub refuses the token", id: ghID, kind: kindGitHub, status: forgeReconnect,
 			open: func(t *testing.T, n *internet) func() {
 				f := n.github(t)
 				return func() {
@@ -441,7 +441,7 @@ func TestAccountHealth_EachRefusalAndItsRemedy(t *testing.T) {
 			},
 		},
 		{
-			name: "a right is missing at GitHub", id: ghID, kind: KindGitHub, status: forgeRefused, needs: "contents=read",
+			name: "a right is missing at GitHub", id: ghID, kind: kindGitHub, status: forgeRefused, needs: "contents=read",
 			open: func(t *testing.T, n *internet) func() {
 				f := n.github(t)
 				return func() {
@@ -451,7 +451,7 @@ func TestAccountHealth_EachRefusalAndItsRemedy(t *testing.T) {
 			},
 		},
 		{
-			name: "a scope is missing at GitLab", id: "gitlab:gitlab.com", kind: KindGitLab, status: forgeRefused,
+			name: "a scope is missing at GitLab", id: "gitlab:gitlab.com", kind: kindGitLab, status: forgeRefused,
 			open: func(t *testing.T, n *internet) func() {
 				f := n.gitlab(t, "gitlab.com")
 				return func() {
@@ -517,7 +517,7 @@ func TestAccountHealth_ANetworkFaultGoesByItself(t *testing.T) {
 		h.signedIn(t, s.kind, s.host, "made-up-token", "")
 		host := strings.TrimPrefix(s.origin, "https://")
 		away := host
-		if s.kind == KindGitHub {
+		if s.kind == kindGitHub {
 			away = "api.github.com"
 		}
 		h.net.put(away, nil)
@@ -543,7 +543,7 @@ func TestGitLabRepos_ANestedProjectIsListed(t *testing.T) {
 	f := h.net.gitlab(t, "gitlab.com")
 	f.Add(gitlabtest.Namespace{ID: 9, Path: "group/sub", Name: "sub", Kind: forgeapi.OwnerOrg})
 	f.AddProject(&gitlabtest.Project{ID: 42, Path: "group/sub/project", Name: "project", DefaultBranch: "main", Visibility: "private", AccessLevel: 40, MergeMethod: "merge", SquashOption: "default_off", CreatedAt: fillBase, LastActivityAt: fillBase})
-	id := h.signedIn(t, KindGitLab, "", "glpat-made-up", "")
+	id := h.signedIn(t, kindGitLab, "", "glpat-made-up", "")
 
 	var got RepoList
 	decodeJSON(t, h.do(t, http.MethodGet, rowPath(id, "/repos"), ""), &got)
@@ -584,10 +584,10 @@ func TestSite_WithItsOwnAuthority(t *testing.T) {
 	site = besides{o: o, rest: h.net, prefix: "/login/"}
 	ca := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
 
-	if rec := h.login(t, KindGitHub, host, "ghp_made-up", `,"private_addresses":true`); rec.Code < 400 {
+	if rec := h.login(t, kindGitHub, host, "ghp_made-up", `,"private_addresses":true`); rec.Code < 400 {
 		t.Errorf("a sign-in without the authority = %d %s, want it refused", rec.Code, rec.Body)
 	}
-	id := h.signedIn(t, KindGitHub, host, "ghp_made-up", `,"private_addresses":true,"ca_pem":`+asJSON(t, ca))
+	id := h.signedIn(t, kindGitHub, host, "ghp_made-up", `,"private_addresses":true,"ca_pem":`+asJSON(t, ca))
 	NewKeeper(h.m).pass(t.Context())
 	if got := viewFor(t, h.m, id); got.Status != forgeConnected {
 		t.Errorf("row after a check = %+v (%+v), want connected", got, got.Error)
@@ -607,8 +607,8 @@ func TestLoad_OneAccountsSettingsAreRefused(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
 	h.net.gitea(t, "git.test", forgeapi.ProductGitea)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
-	bad := h.signedIn(t, KindGitea, "git.test", "made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
+	bad := h.signedIn(t, kindGitea, "git.test", "made-up", "")
 	row := storedRow(t, h.m, bad)
 	row.record.Proxy = "ftp://proxy.test"
 	if err := h.m.table.put(t.Context(), &row.record, row.binding); err != nil {

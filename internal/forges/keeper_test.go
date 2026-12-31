@@ -45,7 +45,7 @@ func TestKeeper_ATokenThatNeverEndsIsNotRenewed(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
 	o := h.net.githubOAuth()
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	NewKeeper(h.m).pass(t.Context())
 	if n := len(o.requests(githubTokenPath)); n != 0 {
 		t.Errorf("%d renewals of a token without one, want none", n)
@@ -106,7 +106,7 @@ func TestKeeper_ARefusedRenewalIsReconnect(t *testing.T) {
 func TestKeeper_SavesAMovedRotationCursor(t *testing.T) {
 	isolateGit(t)
 	core := &whoSite{}
-	s := specFor(KindGitea, "git.example.com")
+	s := specFor(kindGitea, "git.example.com")
 	s.RotationCursor, s.OwnerScopes = "repo-1:4", []string{"acme"}
 	core.setCursor("repo-1:4")
 	r := managerWith(t, always(core), s)

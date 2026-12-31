@@ -3,6 +3,8 @@
 
 package auth
 
+import "strings"
+
 func (WhoamiState) Values() []string {
-	return []string{"signed_in", "signed_out", "unavailable"}
+	return strings.Split("signed_in,signed_out,unavailable", ",")
 }

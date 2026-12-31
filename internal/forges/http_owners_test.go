@@ -162,17 +162,17 @@ func TestOwnersRoute_PersistsThroughTheSingleWriter(t *testing.T) {
 func TestOwnersRoute_ASignInKeepsTheOwners(t *testing.T) {
 	h := newHarness(t)
 	f := h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	answeredOwners(t, h.do(t, http.MethodPut, ownersPath("github:github.com"), ownersBodyOf("acme")))
 
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-2", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-2", "")
 
 	if got := storedRecord(t, h.m, "github:github.com").OwnerScopes; !slices.Equal(got, []string{"acme"}) {
 		t.Errorf("owner scopes after a reconnect = %q, want [acme] kept", got)
 	}
 
 	f.SetUser(&githubtest.User{Login: "carol", ID: 8, Scopes: aliceScopes})
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-carol", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-carol", "")
 	if got := storedRecord(t, h.m, "github:github.com"); got.Login != "carol" || !slices.Equal(got.OwnerScopes, []string{"acme"}) {
 		t.Errorf("after %s signed in the owners are %q, want carol and [acme] kept", got.Login, got.OwnerScopes)
 	}

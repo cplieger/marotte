@@ -60,11 +60,11 @@ type NoticeCode string
 
 // The notices an import answers.
 const (
-	NoticeImportedOff NoticeCode = "imported_off"
+	noticeImportedOff NoticeCode = "imported_off"
 	NoticeModel       NoticeCode = "model_not_offered"
 	NoticeEffort      NoticeCode = "effort_not_offered"
 	NoticeSupervised  NoticeCode = "supervised_kept"
-	NoticeAccount     NoticeCode = "account_not_here"
+	noticeAccount     NoticeCode = "account_not_here"
 )
 
 // Notice is one value an import changed, or an account it kept that is not here, at its field's path, with the sentence the page shows beside it.
@@ -107,7 +107,7 @@ func TurnOffWidening(f *File) []Notice {
 			}
 			if line := widens(&spec.Triggers[j]); line != "" {
 				spec.Enabled = false
-				notices = append(notices, Notice{Field: fmt.Sprintf("rules[%d].enabled", i), Code: NoticeImportedOff, Text: line})
+				notices = append(notices, Notice{Field: fmt.Sprintf("rules[%d].enabled", i), Code: noticeImportedOff, Text: line})
 				break
 			}
 		}
@@ -127,7 +127,7 @@ func MissingAccounts(f *File, accounts []rule.Account) []Notice {
 			}
 			_, site, _ := strings.Cut(t.Git.Connection, ":")
 			notices = append(notices, Notice{
-				Field: fmt.Sprintf("rules[%d].triggers[%d].git.connection", i, j), Code: NoticeAccount,
+				Field: fmt.Sprintf("rules[%d].triggers[%d].git.connection", i, j), Code: noticeAccount,
 				Text: fmt.Sprintf("This rule watches the account at %s, which this marotte does not have. Connect it under Integrations in Settings, or pick another account.", site),
 			})
 		}

@@ -3,10 +3,12 @@
 
 package mcp
 
+import "strings"
+
 func (RegistryFailureReason) Values() []string {
-	return []string{"rate_limited", "rejected", "unavailable"}
+	return strings.Split("rate_limited,rejected,unavailable", ",")
 }
 
 func (Transport) Values() []string {
-	return []string{"stdio", "http", "sse", "registry"}
+	return strings.Split("stdio,http,sse,registry", ",")
 }

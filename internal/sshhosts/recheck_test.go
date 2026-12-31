@@ -102,7 +102,7 @@ func TestSnapshotChangedDuringCheck(t *testing.T) {
 				if !errors.Is(err, errChangedDuringCheck) {
 					t.Fatalf("err = %v, want %v", err, errChangedDuringCheck)
 				}
-				if got := refusalBody(errChangedDuringCheck, ReasonConfigChangedDuringCheck, err).File; got != tc.file {
+				if got := refusalBody(errChangedDuringCheck, reasonConfigChangedDuringCheck, err).File; got != tc.file {
 					t.Errorf("file = %q, want %q", got, tc.file)
 				}
 				if got := readFile(t, managed); got != before {
@@ -185,7 +185,7 @@ func TestRecheckBeforeIncludeWrite(t *testing.T) {
 	if !errors.Is(err, errChangedDuringCheck) {
 		t.Fatalf("err = %v, want %v", err, errChangedDuringCheck)
 	}
-	body := refusalBody(errChangedDuringCheck, ReasonConfigChangedDuringCheck, err)
+	body := refusalBody(errChangedDuringCheck, reasonConfigChangedDuringCheck, err)
 	if body.File != "config.d/10-a.conf" || body.Step != stepPublished {
 		t.Errorf("file, step = %q, %q, want config.d/10-a.conf, %q", body.File, body.Step, stepPublished)
 	}

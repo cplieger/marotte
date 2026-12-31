@@ -3,6 +3,8 @@
 
 package git
 
+import "strings"
+
 func (ShowRefusalCode) Values() []string {
-	return []string{"too_large", "binary", "not_utf8"}
+	return strings.Split("too_large,binary,not_utf8", ",")
 }

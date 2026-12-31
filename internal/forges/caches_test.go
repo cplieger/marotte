@@ -61,10 +61,10 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 	x, y := githubRecord(), gitlabRecord()
 	name := "a"
 	h.m.openSite = func(_ context.Context, conn forgeapi.Connection, _ ...forgeapi.Option) (site, error) {
-		return newNamedSite(map[forgeapi.Family]Kind{forgeapi.FamilyGitHub: KindGitHub, forgeapi.FamilyGitLab: KindGitLab}[conn.Family], name), nil
+		return newNamedSite(map[forgeapi.Family]Kind{forgeapi.FamilyGitHub: kindGitHub, forgeapi.FamilyGitLab: kindGitLab}[conn.Family], name), nil
 	}
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
-	h.signedIn(t, KindGitLab, "", "glpat-made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-a", "")
+	h.signedIn(t, kindGitLab, "", "glpat-made-up", "")
 	p := NewPRStatusPoller(NewManagerPRSource(h.m, fixedOrigins()), &fakeNotifier{}, (&fakeGate{present: true}).Open)
 	if dropOnNotify {
 		h.m.notify = func(_ context.Context, c Change) {
@@ -107,7 +107,7 @@ func cachesDropped(t *testing.T, dropOnNotify bool) {
 		t.Fatal(err)
 	}
 	name = "b"
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-b", "")
 	// A reader holding A's handle across the sign-in completes one read through A's client after the drop; B never reads it.
 	if _, err := h.m.repoPage(t.Context(), &stale, &listRequest{}, false); err != nil {
 		t.Fatal(err)

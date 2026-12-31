@@ -31,8 +31,8 @@ func TestConn_SignInAndSignOutCloseTheClientOnce(t *testing.T) {
 	h.net.github(t)
 	b := &builtSites{}
 	h.m.openSite = b.open
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-a", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-b", "")
 
 	if len(b.built) != 2 {
 		t.Fatalf("two sign-ins opened %d clients, want one each", len(b.built))

@@ -356,7 +356,7 @@ func TestReconcileGit_AQueuedReconcileReadsTheRowsItWaitedFor(t *testing.T) {
 	m := checkManager(t, &whoSite{}).m
 	release := queuedReconcile(t, t.Context(), m)
 
-	added := specFor(KindGitea, "gitea.test")
+	added := specFor(kindGitea, "gitea.test")
 	m.mu.Lock()
 	c := *m.conns[ghID]
 	c.spec, c.site = added, nil
@@ -425,7 +425,7 @@ func TestRunGitConfig_AFailureCarriesNoGitOutput(t *testing.T) {
 func TestGitHelper_AnswersTheAccountOfTheAddress(t *testing.T) {
 	isolateGit(t)
 	r := newRig(t, t.TempDir(), always(&fakeSite{}))
-	for host, kind := range map[string]Kind{"github.test": KindGitHub, "gitlab.test": KindGitLab, "gitea.test": KindGitea} {
+	for host, kind := range map[string]Kind{"github.test": kindGitHub, "gitlab.test": kindGitLab, "gitea.test": kindGitea} {
 		s := specFor(kind, host)
 		saveRow(t, r.m, s, staticCredential("carol", "made-up-"+host))
 	}
@@ -468,13 +468,13 @@ func TestGitHelper_StoreAndEraseChangeNothing(t *testing.T) {
 func TestGitHelper_ANewAccountAtTheAddressAnswersFromThenOn(t *testing.T) {
 	h := newHarness(t)
 	f := h.net.gitea(t, "git.test", forgeapi.ProductGitea)
-	h.signedIn(t, KindGitea, "git.test", "made-up-alice", "")
+	h.signedIn(t, kindGitea, "git.test", "made-up-alice", "")
 	answerGit(t, h.m)
 	if _, out, _ := askHelper(t, h.dir, "get", question("git.test", "")); out != "username=alice\npassword=made-up-alice\n" {
 		t.Fatalf("get as alice = %q", out)
 	}
 	f.SetUser(&giteaUser)
-	h.signedIn(t, KindGitea, "git.test", "made-up-carol", "")
+	h.signedIn(t, kindGitea, "git.test", "made-up-carol", "")
 	if _, out, _ := askHelper(t, h.dir, "get", question("git.test", "")); out != "username=carol\npassword=made-up-carol\n" {
 		t.Errorf("get after carol signed in at the same address = %q, want hers", out)
 	}
@@ -485,7 +485,7 @@ func TestGitHelper_ANewAccountAtTheAddressAnswersFromThenOn(t *testing.T) {
 func TestGitHelper_ASiteBelowAPath(t *testing.T) {
 	isolateGit(t)
 	r := newRig(t, t.TempDir(), always(&fakeSite{}))
-	wide, below := specFor(KindGitea, "git.test"), specFor(KindGitLab, "git.test")
+	wide, below := specFor(kindGitea, "git.test"), specFor(kindGitLab, "git.test")
 	below.WebBaseURL = "https://git.test/lab"
 	saveRow(t, r.m, wide, staticCredential("carol", "made-up-wide"))
 	saveRow(t, r.m, below, staticCredential("dave", "made-up-below"))
