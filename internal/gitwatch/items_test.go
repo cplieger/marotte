@@ -149,6 +149,59 @@ func TestLook_ADraftThatKeepsItsTime(t *testing.T) {
 	w.wants("once")
 }
 
+func TestLook_AReleaseUnderTheSameTag(t *testing.T) {
+	f := &fakeSite{rels: []forgeapi.Release{release("nightly", at(-24*time.Hour))}}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	f.rels[0] = release("nightly", at(time.Minute))
+	one := w.wants("it was removed and published again", "nightly")
+	f.rels[0] = release("nightly", at(7*time.Minute))
+	two := w.wants("and again", "nightly")
+	if one[0].Fields["event_id"] == two[0].Fields["event_id"] {
+		t.Error("both have one name, so the rule would tell the second one not")
+	}
+	w.wants("told once")
+}
+
+// Forgejo dates a release by its tag, which can be older than the last look.
+func TestLook_AReleaseFromAnOldTag(t *testing.T) {
+	f := &fakeSite{rels: []forgeapi.Release{release("v1.0.0", at(-24*time.Hour))}}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	f.rels = append(f.rels, release("v0.9.0", at(-400*24*time.Hour)))
+	w.wants("one made from a tag of long ago", "v0.9.0")
+	kept := f.rels
+	f.rels = nil
+	w.wants("an empty list")
+	f.rels = kept
+	w.wants("nothing is new because the list was empty")
+}
+
+// GitHub lets a draft share the tag of one that is out.
+func TestLook_ADraftWithTheTagOfAnother(t *testing.T) {
+	draft := release("v1.0.0", at(2*time.Minute))
+	draft.Draft = true
+	f := &fakeSite{rels: []forgeapi.Release{draft}}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	f.rels = append(f.rels, release("v1.0.0", at(time.Minute)))
+	w.wants("the other one comes out below the draft", "v1.0.0")
+}
+
+func TestLook_MoreReleasesThanItReads(t *testing.T) {
+	f := &fakeSite{size: 50}
+	for n := range releaseRows + 20 {
+		f.rels = append(f.rels, release(fmt.Sprintf("v1.%d.0", n), at(time.Duration(n-1000)*time.Hour)))
+	}
+	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{})
+	w.wants("the first look")
+	f.rels = slices.DeleteFunc(f.rels, func(r forgeapi.Release) bool { return r.TagName == "v1.119.0" })
+	w.wants("the newest is removed, so an old one comes into sight")
+	f.rels = append(f.rels, release("v1.50.1", at(-949*time.Hour-time.Minute)))
+	w.wants("one from an old tag in between", "v1.50.1")
+	w.wants("told once")
+}
+
 func TestLook_EarlyVersionsToo(t *testing.T) {
 	f := &fakeSite{}
 	w := watch(t, f, rule.KindReleasePublished, rule.GitTrigger{Prereleases: true})

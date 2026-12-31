@@ -32,6 +32,10 @@ func (l *look) items(ctx context.Context, spec *rule.Spec, t *rule.Trigger) erro
 	if l.first && l.git.Label != "" {
 		// Which open ones have the label already, however long ago they changed.
 		opts = []forgeapi.ListOption{forgeapi.WithState(forgeapi.ListStateOpen)}
+		if t.Kind == rule.KindIssueLabeled && l.git.Repo != "" {
+			// Only a repository's issues can be asked for by their label.
+			opts = append(opts, forgeapi.WithLabels(l.git.Label))
+		}
 	}
 	repo, err := l.place(ctx)
 	if err != nil {

@@ -41,7 +41,7 @@ var (
 	errNoTime      = errors.New("this site does not say when a run began. Gitea does from version 28 on")
 	errTooManyOpen = fmt.Errorf("more than %d runs there have not ended, which is more than marotte can follow. Name a workflow file or a branch", maxOpen)
 	// errTooMuch is a list that ends before it reaches the last look, or a note over maxNoteBytes.
-	errTooMuch = errors.New("there is more than marotte can go through at once. Watch less there, such as one repository or one branch")
+	errTooMuch = errors.New("there is more than marotte can go through at once. Watch less there, such as one repository, one branch or a label that fewer have")
 )
 
 // Site is what a look asks of a git site.
@@ -73,10 +73,12 @@ type note struct {
 	Person string `json:"person"`
 	// Seen are the ones made at or after From that a look has met, with when each was made.
 	Seen map[string]int64 `json:"seen,omitempty"`
-	// Has are the open pull requests or issues that had the label, or the releases that had not come out.
+	// Has are the open pull requests or issues that had the label, or the releases that were out.
 	Has []string `json:"has,omitempty"`
 	// Open are the runs that had not ended.
 	Open []int64 `json:"open,omitempty"`
+	// Whole says that Has are all releases there were, not only the newest.
+	Whole bool `json:"whole,omitempty"`
 	// At is where the next look's list begins.
 	At int64 `json:"at"`
 	// From is At of the look before: one that a look missed, as when it changed and moved to a page already read, is

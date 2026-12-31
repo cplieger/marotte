@@ -890,6 +890,19 @@ describe("an event a look at a git site finds", () => {
       );
     });
 
+    it("asks for no early versions at GitLab, which marks none", () => {
+      mount(
+        checkIn({ triggers: [watching("release_published", { ...RELEASE, prereleases: true })] }),
+        [HUB, LAB],
+      );
+      pick(list("Account"), LAB.id);
+      expect(git()).toEqual({ ...RELEASE, connection: LAB.id });
+      expect(named()).not.toContain(EARLY);
+      expect(document.body.textContent).toContain("GitLab does not mark early versions");
+      pick(list("Account"), HUB.id);
+      expect(box(EARLY).checked).toBe(false);
+    });
+
     it("writes the early versions only while ticked", () => {
       mount(checkIn({ triggers: [watching("release_published", RELEASE)] }), [HUB]);
       box(EARLY).click();

@@ -3,51 +3,68 @@ package gitwatch
 import (
 	"context"
 	"slices"
+	"strconv"
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/marotte/internal/rule"
 )
 
-// releaseRows is how many of the newest releases each look reads: one can wait as a draft for long before it comes out,
-// and keeps its place on the list.
+// releaseRows is how many of the newest releases each look reads.
 const releaseRows = 100
 
-// releases looks for releases that came out. The note's Has are those that had not: drafts, and early versions while the
-// rule leaves these out, since one can become the version itself.
+// releases looks for releases that came out. It compares the list with the one of the last look and not their times: a
+// draft and an old tag can come out with a time long past. The note's Has are those that were out.
 func (l *look) releases(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error {
 	repo, err := forgeapi.RepoAt(l.account.Family, l.git.Repo)
 	if err != nil {
 		return err
 	}
-	rows := 0
-	return walk(ctx, l, "ListReleases", func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error) {
+	rows, above := 0, 0
+	err = walk(ctx, l, "ListReleases", func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error) {
 		return l.site.ListReleases(ctx, repo, opts...)
 	}, func(r *forgeapi.Release) (bool, error) {
 		rows++
-		at := r.PublishedAt
-		if r.CreatedAt.After(at) {
-			// GitLab lets a person date a release back.
-			at = r.CreatedAt
+		if l.release(spec, t, r) {
+			above = len(l.found)
 		}
-		if !l.again(r.TagName) {
-			l.release(spec, t, r, at.Unix())
-		}
-		return rows >= releaseRows && at.Unix() < l.last.From, nil
+		return rows >= releaseRows, nil
 	})
+	if err != nil {
+		return err
+	}
+	switch {
+	case l.first:
+		l.found = nil
+	case !l.last.Whole:
+		// One below all that were known has come into sight because a newer one was removed.
+		l.found = l.found[:above]
+	}
+	l.next.Whole = rows < releaseRows
+	for _, key := range l.last.Has {
+		// A list can leave one out for a while.
+		if !l.met[key] && len(l.next.Has) < 2*releaseRows {
+			l.next.Has = append(l.next.Has, key)
+		}
+	}
+	return nil
 }
 
-func (l *look) release(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Release, at int64) {
-	if r.Draft || at > l.now.Unix() || (r.Prerelease && !l.git.Prereleases) {
-		l.next.Has = append(l.next.Has, r.TagName)
-		return
+// release takes in one row, and reports whether it was out at the last look.
+func (l *look) release(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Release) (known bool) {
+	// A nightly build comes out again and again under one tag.
+	key := r.TagName + ":" + strconv.FormatInt(r.PublishedAt.Unix(), 10)
+	if r.Draft || r.PublishedAt.After(l.now) || (r.Prerelease && !l.git.Prereleases) || l.again(key) {
+		return false
 	}
-	l.newest = max(l.newest, at)
-	fresh := l.fresh(r.TagName, at)
-	if !fresh && !slices.Contains(l.last.Has, r.TagName) {
-		return
+	l.next.Has = append(l.next.Has, key)
+	if slices.Contains(l.last.Has, key) {
+		return true
 	}
-	ev := rule.ReleasePublished{Repo: l.git.Repo, URL: r.WebURL, Tag: r.TagName, Name: r.Name, Prerelease: r.Prerelease}
-	l.found = append(l.found, happening{at: at, event: func() rule.QueuedEvent {
+	ev := rule.ReleasePublished{
+		Published: r.PublishedAt, Repo: l.git.Repo, URL: r.WebURL, Tag: r.TagName, Name: r.Name, Prerelease: r.Prerelease,
+	}
+	l.found = append(l.found, happening{at: r.PublishedAt.Unix(), event: func() rule.QueuedEvent {
 		return rule.ReleaseEvent(*spec, *t, l.account.Forge, &ev, l.now)
 	}})
+	return false
 }

@@ -65,7 +65,7 @@ func places(t *testing.T) []place {
 			})
 		},
 		addRelease: func(tag string, made time.Time) {
-			gh.Releases.Add(placeRepo, &githubtest.Release{TagName: tag, Name: "One", ID: 4, Author: "octocat", CreatedAt: made, PublishedAt: made})
+			gh.Releases.Add(placeRepo, &githubtest.Release{TagName: tag, Name: "One", ID: 4, Author: "octocat", CreatedAt: made.Add(-time.Hour), PublishedAt: made})
 		},
 	}, {
 		name: "GitLab", forge: "gitlab", family: forgeapi.FamilyGitLab, site: gl.Client(t, "made-up"),
@@ -88,7 +88,7 @@ func places(t *testing.T) []place {
 			})
 		},
 		addRelease: func(tag string, made time.Time) {
-			gl.Releases.Add(1, &gitlabtest.Release{TagName: tag, Name: "One", Author: "octocat", Commit: headSHA, CreatedAt: made, ReleasedAt: made})
+			gl.Releases.Add(1, &gitlabtest.Release{TagName: tag, Name: "One", Author: "octocat", Commit: headSHA, CreatedAt: made, ReleasedAt: made.Add(-time.Hour)})
 		},
 	}}
 	for name, p := range map[string]forgeapi.Product{"Gitea": forgeapi.ProductGitea, "Forgejo": forgeapi.ProductForgejo} {
@@ -246,5 +246,18 @@ func TestLook_AtEachKindOfSite(t *testing.T) {
 				wantOne(t, got, want)
 			})
 		})
+	}
+}
+
+func TestLook_ALabelInARepositoryWithManyOpenIssues(t *testing.T) {
+	p := places(t)[0]
+	now := time.Now().UTC().Truncate(time.Second)
+	for n := range 100*maxPages + 1 {
+		p.addIssue(n+1, now.Add(-time.Hour))
+	}
+	trigger := rule.Trigger{ID: "t1", Kind: rule.KindIssueLabeled, Git: &rule.GitTrigger{Repo: placeRepo, Label: "other"}}
+	a := Account{Site: p.site, Forge: p.forge, Person: "ada", Family: p.family}
+	if _, err := Look(t.Context(), &a, &rule.Spec{Name: "R"}, &trigger, nil, now); err != nil {
+		t.Errorf("the first look: %v, want it to read only those with the label", err)
 	}
 }

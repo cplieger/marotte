@@ -761,7 +761,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       ...t,
       git: withGit(git, {
         connection: id,
-        ...(atGitLab(id) ? { workflow: "" } : {}),
+        ...(atGitLab(id) ? { workflow: "", prereleases: false } : {}),
         ...(takes(t.kind, "authors") && own ? { authors: loginOf(id) } : {}),
       }),
     };
@@ -1076,12 +1076,18 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         ),
       ]),
       ...where("prereleases", () => [
-        gitTick(
-          n,
-          "prereleases",
-          "Also early versions",
-          "A release marked as a prerelease. Without this, one counts on the day it becomes the version itself.",
-        ),
+        atGitLab(git.connection ?? "")
+          ? el(
+              "p",
+              { className: "section-hint" },
+              "GitLab does not mark early versions, so every release counts.",
+            )
+          : gitTick(
+              n,
+              "prereleases",
+              "Also early versions",
+              "A release marked as a prerelease. Without this, one counts on the day it becomes the version itself.",
+            ),
       ]),
       ...where("minutes", () => lookMinutes(n, git)),
     ];

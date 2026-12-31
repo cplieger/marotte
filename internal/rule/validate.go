@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -140,6 +141,21 @@ func checkTrigger(t *Trigger, path string, add addFunc) {
 	checkLimits(t.Limits, def.time, path+".limits", add)
 	if def.check != nil {
 		def.check(t, path+"."+def.payload, add)
+	}
+	if t.Git != nil && def.payload == payloadGit {
+		checkGitMembers(t.Git, &def, path+"."+payloadGit, add)
+	}
+}
+
+// checkGitMembers refuses what this kind would not look at, so no rule carries a filter that does nothing.
+func checkGitMembers(g *GitTrigger, def *kindDef, path string, add addFunc) {
+	raw, _ := json.Marshal(g) // strings, numbers and switches always marshal
+	var set map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &set)
+	for _, name := range slices.Sorted(maps.Keys(set)) {
+		if !slices.ContainsFunc(def.params, func(p Param) bool { return p.Name == name }) {
+			add(path+"."+name, "“"+def.label+"” has no such setting")
+		}
 	}
 }
 

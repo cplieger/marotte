@@ -89,6 +89,7 @@ type RunConcluded struct {
 
 // ReleasePublished is a release that came out, as its event names it.
 type ReleasePublished struct {
+	Published            time.Time
 	Repo, URL, Tag, Name string
 	Prerelease           bool
 }
@@ -115,7 +116,8 @@ func ItemEvent(spec Spec, t Trigger, forge string, p *GitItem, now time.Time) Qu
 
 // ReleaseEvent is t's event for r, seen by a look at now at a site of the kind forge.
 func ReleaseEvent(spec Spec, t Trigger, forge string, r *ReleasePublished, now time.Time) QueuedEvent {
-	return gitEvent(spec, t, forge, r.Tag, map[string]any{
+	// A nightly build comes out again and again under one tag.
+	return gitEvent(spec, t, forge, r.Tag+":"+strconv.FormatInt(r.Published.Unix(), 10), map[string]any{
 		fieldRepo: r.Repo, fieldURL: r.URL, fieldTag: r.Tag, fieldName: r.Name, fieldPrerelease: r.Prerelease,
 	}, now)
 }
