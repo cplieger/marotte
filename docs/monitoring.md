@@ -91,7 +91,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteBotTurnSelfApproved` | marotte approved a tool request in a Bot turn nobody watched in the last 24 hours | warning |
 | `MarotteRuleEngineWriteFailing` | marotte could not write a Bot's record for 5 minutes, so every Bot's rules are stopped until a write works | critical |
 | `MarotteRulesStalled` | marotte has not looked through its Bots' rules for several minutes, or it cannot read a chat that is a Bot or may be one. Such a Bot does not wake by itself, and the log names the chat | critical |
-| `MarotteBotGitSiteUnreadable` | For 30 minutes marotte could not read a git site for a Bot's rule, so nothing there wakes the Bot. The rule's card says why | warning |
+| `MarotteBotGitSiteUnreadable` | For 30 minutes there was always a Bot's rule whose git site marotte could not read, so nothing there wakes the Bot. The rule's card says why | warning |
 | `MarotteRunRetentionFailing` | marotte failed to remove a finished workflow run or its step logs in the last hour | warning |
 | `MarotteRetentionStalled` | The retention scheduler's next pass has been more than 2 hours overdue, or never scheduled, for 10 minutes | warning |
 | `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
