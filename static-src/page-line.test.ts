@@ -98,6 +98,31 @@ describe("the line for the whole page", () => {
     expect(reconnectStream).toHaveBeenCalledTimes(1);
   });
 
+  it("asks what stands with its buttons, but tells a loss first", () => {
+    const [open, yes] = [vi.fn(), vi.fn()];
+    const button = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
+    page.noteStream("connected");
+    page.setStanding("Is it right?", [
+      { label: "Look", onClick: open },
+      { label: "Yes", onClick: yes },
+    ]);
+    expect(told()).toBe("Is it right?");
+    button("page-line-btn").click();
+    button("page-line-second").click();
+    expect([open.mock.calls.length, yes.mock.calls.length]).toEqual([1, 1]);
+
+    page.noteStream("disconnected");
+    vi.advanceTimersByTime(10_000);
+    page.setStanding("Is it right now?", [{ label: "Yes", onClick: yes }]);
+    expect(told()).toMatch(/^Offline since/);
+    expect(button("page-line-second").hidden).toBe(true);
+
+    page.noteStream("connected");
+    expect(told()).toBe("Is it right now?");
+    page.setStanding(null);
+    expect(told()).toBeNull();
+  });
+
   it("gives way for good to the word that the page has to load anew", () => {
     const reload = vi.fn();
     page.noteStream("connected");

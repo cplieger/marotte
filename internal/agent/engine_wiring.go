@@ -19,9 +19,10 @@ import (
 // engineHooks binds the engine owner to the runtime.
 func (rt *Runtime) engineHooks() engineHooks {
 	return engineHooks{
-		resolve: rt.resolveEngine,
-		spawned: rt.signin.engineSpawned,
-		trust:   rt.trustHook,
+		confirmed: rt.lifecycle.settings.WhenConfirmed(),
+		resolve:   rt.resolveEngine,
+		spawned:   rt.signin.engineSpawned,
+		trust:     rt.trustHook,
 		options: func(gen uint64) []bridge.Option {
 			return []bridge.Option{
 				bridge.WithGeneration(gen),

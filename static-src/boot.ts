@@ -74,6 +74,7 @@ import { initBackupWarning } from "./backup-warning.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initKiroNotices } from "./kiro-notices.js";
 import { initEngineStatus } from "./engine-status.js";
+import { initSettingsConfirm } from "./settings-confirm.js";
 import { initWorkspaceTrust } from "./workspace-trust.js";
 import { initPageLine, noteStream } from "./page-line.js";
 import { initStatusVersions, setStatus } from "./status.js";
@@ -393,6 +394,7 @@ export function initPostAuth(): void {
   initKiroNotices();
   // The engine banner and the Settings restart controls; the event keeps it current from here.
   initEngineStatus();
+  initSettingsConfirm();
   // Its Settings row shows the running engine's trust beside the stored one.
   initWorkspaceTrust();
   // The FETCH-ONLY fan-outs a reduced boot withholds, each with a usable empty state; the three

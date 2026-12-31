@@ -81,7 +81,7 @@ func engineReasonLabel(r marotte.EngineReason) string {
 func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 	stored := rt.lifecycle.settings
 	// Before the values: a repair in between must not start the engine on the trust that was only the default.
-	trustUnknown := !stored.Known() || stored.Invalid(settings.KeyWorkspaceTrust)
+	trustUnknown := !stored.Confirmed() || stored.Invalid(settings.KeyWorkspaceTrust)
 	v := stored.Now()
 	features, untrusted, commandMemory := engineFeatures(v), v.WorkspaceTrust == settings.WorkspaceTrustUntrusted, v.CommandMemoryMiB()
 	telemetryOff := rt.lifecycle.telemetryDisabled(rt.config.GovernanceLocks)

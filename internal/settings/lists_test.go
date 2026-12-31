@@ -1,12 +1,15 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/go/sqlitestore"
 )
 
 // Each refused entry is one that KAS's `Bvt` skips, and each other one it takes. Its trim is JavaScript's, which takes
@@ -159,7 +162,7 @@ func (f saveless) Save(context.Context, func(context.Context, *sqlitestore.Tx) e
 
 func TestPatch_LooksAtTheFoldersBeforeTheSave(t *testing.T) {
 	f := newFile(t)
-	s := Open(t.Context(), f, AgentDirs{})
+	s := Open(t.Context(), f, AgentDirs{}, false)
 	s.file = saveless{f, t}
 	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"additional_directories": ["/no/such/folder"]}`)); err == nil {
 		t.Error("Patch = nil for a folder that is not there")

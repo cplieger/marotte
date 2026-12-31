@@ -233,6 +233,9 @@ type EffectiveSettings struct {
 	AdditionalDirectoriesRefused map[string]string `json:"additional_directories_refused"`
 	// RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself.
 	RejectedValues map[string]string `json:"rejected_values"`
+	// Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
+	// marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
+	Confirmed bool `json:"confirmed"`
 	// ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them.
 	ModelPicker *ModelPicker `json:"model_picker"`
 	// Theme is "", "dark", "light" or "system". The empty string is a REAL value

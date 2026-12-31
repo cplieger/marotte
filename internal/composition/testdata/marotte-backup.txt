@@ -5,6 +5,7 @@ push_key: one, private = NULL
 remembered: name, value
 retention_clock: one, last_look, wait_until
 settings_changes: id, at, who, section, fields
+settings_confirmed: no rows
 settings_secrets: section, name, binding, text = NULL, at
 settings_sections: name, body, tag, was, mark, who, at, offered never filled
 settings_unsaved: one, tag

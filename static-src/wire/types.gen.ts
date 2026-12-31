@@ -1400,6 +1400,11 @@ export interface EffectiveSettings {
   additional_directories_refused: { [key: string]: string };
   /** RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself. */
   rejected_values: { [key: string]: string };
+  /**
+   * Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
+   * marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
+   */
+  confirmed: boolean;
   /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
   model_picker: ModelPicker | null;
   /**

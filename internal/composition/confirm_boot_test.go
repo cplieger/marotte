@@ -1,0 +1,199 @@
+package composition
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
+)
+
+const old20, old40 = marotte.ChatID("c-20"), marotte.ChatID("c-40")
+
+// oldInstallation is what a version before the settings were in marotte.db left: its tables, two closed chats of 20 and
+// 40 days, and a look at the clock a minute ago.
+func oldInstallation(t *testing.T) *Config {
+	t.Helper()
+	cfg := stampConfig(t)
+	names := map[string]bool{}
+	for _, p := range settings.Parts {
+		names[p.Name] = true
+	}
+	oldParts := slices.DeleteFunc(slices.Clone(setupParts), func(p sqlitestore.Part) bool { return names[p.Name] })
+	db, err := store.Open(t.Context(), cfg.ConfigDir, "old", oldParts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chats, err := chat.NewStore(db, chatsDir(cfg.ConfigDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(t, chats, old20, "quokka")
+	say(t, chats, old40, "wombat")
+	if err := db.Setup().Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into retention_clock values(1, ?, 0)`, time.Now().Add(-time.Minute).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	for id, days := range map[marotte.ChatID]int{old20: 20, old40: 40} {
+		testsupport.ChatSQL(t, cfg.ConfigDir, `update chats set used_at = ?1, updated_at = ?1 where id = ?2`, time.Now().AddDate(0, 0, -days).UnixMilli(), string(id))
+	}
+	return cfg
+}
+
+// runningApp is the app as main runs it, on a port of its own, until the test ends or stop is called.
+type runningApp struct {
+	*App
+	logs *seamLogs
+	url  string
+	stop func()
+}
+
+func runApp(t *testing.T, cfg *Config) *runningApp {
+	t.Helper()
+	cfg.ListenAddr = "127.0.0.1:0"
+	app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &runningApp{App: app, logs: captureSeamLogs(t)}
+	ended := make(chan error, 1)
+	go func() { ended <- app.Run() }()
+	r.stop = sync.OnceFunc(func() {
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM) // what Run waits for
+		if err := <-ended; err != nil {
+			t.Errorf("Run = %v", err)
+		}
+		app.Shutdown()
+		app.roots.release() // as at the end of the process
+	})
+	waitFor(t, "the server to listen", func() bool {
+		r.logs.mu.Lock()
+		defer r.logs.mu.Unlock()
+		for _, line := range r.logs.lines {
+			if _, addr, found := strings.Cut(line, "addr=127.0.0.1:"); found {
+				port, _, _ := strings.Cut(addr, " ")
+				r.url = "http://127.0.0.1:" + port
+			}
+		}
+		return r.url != ""
+	})
+	t.Cleanup(r.stop)
+	return r
+}
+
+// ask sends a call from marotte's page or from a program, and answers confirmed of the settings.
+func (r *runningApp) ask(t *testing.T, method, path, body string, page bool) (status int, confirmed bool) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, r.url+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if page {
+		req.Header.Set("Origin", r.url)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	var got struct{ Confirmed bool }
+	if res.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return res.StatusCode, got.Confirmed
+}
+
+// passes has the purge look twice, so that one look began after whatever was done before.
+func (r *runningApp) passes(t *testing.T) {
+	t.Helper()
+	for range 2 {
+		n := r.logs.count(seamPassLine)
+		r.purgeScheduler.Trigger()
+		waitFor(t, "a purge pass", func() bool { return r.logs.count(seamPassLine) > n })
+	}
+}
+
+func chatIDs(t *testing.T, cfg *Config) []string {
+	t.Helper()
+	return testsupport.ChatText(t, cfg.ConfigDir, `select id from chats order by id`)
+}
+
+func TestBuild_DeletesNothingUntilSomebodyConfirmed(t *testing.T) {
+	cfg := oldInstallation(t)
+	app := runApp(t, cfg)
+
+	app.passes(t)
+	if got, want := chatIDs(t, cfg), []string{string(old20), string(old40)}; !slices.Equal(got, want) {
+		t.Fatalf("chats before the confirmation = %v, want %v", got, want)
+	}
+	if _, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); confirmed {
+		t.Error("an update counts as confirmed")
+	}
+	if status, _ := app.ask(t, http.MethodPost, "/api/settings/confirm", "", false); status != http.StatusForbidden {
+		t.Errorf("a program's confirmation = %d, want 403", status)
+	}
+	if status, confirmed := app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 30}`, true); status != http.StatusOK || confirmed {
+		t.Errorf("PATCH = %d, confirmed %v; a change alone confirms nothing", status, confirmed)
+	}
+	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Fatalf("chats after a program's try and a change = %v, want both", got)
+	}
+
+	for range 2 {
+		if status, confirmed := app.ask(t, http.MethodPost, "/api/settings/confirm", "", true); status != http.StatusOK || !confirmed {
+			t.Fatalf("a person's confirmation = %d, confirmed %v", status, confirmed)
+		}
+	}
+	app.passes(t)
+	testsupport.Eventually(t, "the chat of 40 days to go", func() bool { return slices.Equal(chatIDs(t, cfg), []string{string(old20)}) })
+}
+
+func TestBuild_WhoHasToConfirm(t *testing.T) {
+	cfg := stampConfig(t)
+	confirmed := func(cfg *Config) bool {
+		app := runApp(t, cfg)
+		defer app.stop()
+		_, yes := app.ask(t, http.MethodGet, "/api/settings", "", true)
+		return yes
+	}
+	if !confirmed(cfg) || !confirmed(cfg) {
+		t.Error("a new installation is asked")
+	}
+
+	storeCommand(t, cfg.ConfigDir, "backup")
+	list := storeCommand(t, cfg.ConfigDir, "backups")
+	names := slices.DeleteFunc(strings.Fields(list), func(word string) bool { return !strings.HasSuffix(word, ".db") })[:2] // the newest of each file
+	storeCommand(t, cfg.ConfigDir, append([]string{"restore"}, names...)...)
+	if confirmed(cfg) {
+		t.Errorf("a start on what %q restored is not asked; the list was %s", names, list)
+	}
+
+	left := stampConfig(t)
+	writeFixture(t, filepath.Join(chatsDir(left.ConfigDir), "c-old", "bot.json"), "{}")
+	if confirmed(left) {
+		t.Error("a start beside a Bot's folder is not asked")
+	}
+}

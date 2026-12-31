@@ -385,6 +385,7 @@ func (s *Server) routes() *http.ServeMux {
 	s.git.RegisterRoutes(mux)
 	s.files.RegisterRoutes(mux)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("POST /api/settings/confirm", s.handleSettingsConfirm)
 	mux.HandleFunc("/api/tabs", s.handleTabs)
 	mux.HandleFunc("/api/workspace/kiro-docs", s.handleKiroDocs)
 	mux.HandleFunc("/api/workspace/kiro-docs/new", s.handleKiroDocNew)

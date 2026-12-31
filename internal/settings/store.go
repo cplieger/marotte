@@ -17,7 +17,7 @@ import (
 )
 
 // Parts are the tables of the settings in marotte.db. A step a released version has gone through is never edited.
-var Parts = []sqlitestore.Part{sectionsPart(), {
+var Parts = []sqlitestore.Part{sectionsPart(), confirmedPart, {
 	Name: "remembered",
 	Steps: []sqlitestore.Step{{SQL: `
 create table remembered (
@@ -52,7 +52,8 @@ type state struct {
 	// invalid are the settings whose stored value no longer passes, sorted, by section.
 	invalid map[string][]string
 	Values
-	revision uint64
+	revision  uint64
+	confirmed bool
 }
 
 func newState() *state {
@@ -70,18 +71,24 @@ type Store struct {
 	why     error
 	publish func(context.Context, marotte.ServerEvent)
 	now     atomic.Pointer[state]
-	dirs    AgentDirs
-	epoch   uint64
+	// whenConfirmed is closed under mu.
+	whenConfirmed chan struct{}
+	dirs          AgentDirs
+	epoch         uint64
 	// mu is held over a save, the swap after it and its event, so versions leave in their order.
 	mu sync.Mutex
 }
 
 // Open reads the settings in f, which has Parts. When it cannot, they are the defaults, Known is false and nothing can
-// be saved until a restart. dirs is what a new additional directory is held against.
-func Open(ctx context.Context, f file, dirs AgentDirs) *Store {
-	s := &Store{file: f, dirs: dirs, epoch: uint64(max(time.Now().UnixMilli(), 0))}
+// be saved until a restart. dirs is what a new additional directory is held against, hasData what Begin takes.
+func Open(ctx context.Context, f file, dirs AgentDirs, hasData bool) *Store {
+	s := &Store{file: f, dirs: dirs, epoch: uint64(max(time.Now().UnixMilli(), 0)), whenConfirmed: make(chan struct{})}
+	begun := f.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error { return Begin(ctx, tx, hasData) })
 	next := newState()
-	s.why = f.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	s.why = f.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		if next.confirmed, err = Confirmed(ctx, tx); err != nil {
+			return err
+		}
 		for _, sec := range sections {
 			if err := sec.load(ctx, tx, next); err != nil {
 				return err
@@ -100,6 +107,12 @@ func Open(ctx context.Context, f file, dirs AgentDirs) *Store {
 	if s.why != nil {
 		slog.Error("the settings could not be read: marotte runs on the defaults, the agent engine waits and nothing is deleted by age", "error", s.why)
 		next = newState()
+	} else if !next.confirmed {
+		slog.Warn("nobody has confirmed the settings yet: until somebody does on marotte's page, nothing is deleted by age or number, no content is shared and no agent starts",
+			"begin_error", begun)
+	}
+	if s.why != nil || next.confirmed {
+		close(s.whenConfirmed)
 	}
 	if bad := next.rejected(); len(bad) > 0 {
 		slog.Warn("settings: stored values that are no longer accepted, so their defaults apply; choose them again", "keys", bad)
@@ -111,8 +124,11 @@ func Open(ctx context.Context, f file, dirs AgentDirs) *Store {
 // InMemory begins with the defaults and keeps a change until the process ends: what a test runs on, and what the agent and
 // the server hold until they are given the settings.
 func InMemory(dirs AgentDirs) *Store {
-	s := &Store{dirs: dirs}
-	s.now.Store(newState())
+	s := &Store{dirs: dirs, whenConfirmed: make(chan struct{})}
+	close(s.whenConfirmed)
+	st := newState()
+	st.confirmed = true
+	s.now.Store(st)
 	return s
 }
 
@@ -137,17 +153,20 @@ func (st *state) rejected() []string {
 }
 
 // DaysKept is Days kept for a deletion. ok is false, and nothing may be deleted, while nobody knows what the person chose:
-// marotte.db is not open, or the stored value does not pass.
+// marotte.db is not open, the settings are not confirmed, or the stored value does not pass.
 func (s *Store) DaysKept() (days int, ok bool) {
 	st := s.now.Load()
-	ok = s.Known() && (s.file == nil || s.file.Err() == nil) && !slices.Contains(st.rejected(), KeyChatRetentionDays)
-	return st.ChatRetentionDays, ok
+	return st.ChatRetentionDays, s.mayDelete(st, KeyChatRetentionDays)
 }
 
-// PrunesStepLogs reports whether the step logs may be pruned. In doubt they may not.
+// PrunesStepLogs reports whether the step logs may be pruned.
 func (s *Store) PrunesStepLogs() bool {
 	st := s.now.Load()
-	return s.Known() && st.PruneStepLogs && !slices.Contains(st.rejected(), KeyPruneStepLogs)
+	return st.PruneStepLogs && s.mayDelete(st, KeyPruneStepLogs)
+}
+
+func (s *Store) mayDelete(st *state, key string) bool {
+	return s.Known() && st.confirmed && (s.file == nil || s.file.Err() == nil) && !slices.Contains(st.rejected(), key)
 }
 
 // KeepsClosed reports whether a closed chat stays; in doubt it does.
@@ -267,7 +286,10 @@ func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 	if err != nil {
 		return err
 	}
-	s.now.Store(&next)
+	was := s.now.Swap(&next)
+	if next.confirmed && !was.confirmed {
+		close(s.whenConfirmed)
+	}
 	s.announce(ctx)
 	return nil
 }
@@ -308,6 +330,7 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		SettingsRevision:             st.revision,
 		RejectedKeys:                 append([]string{}, st.rejected()...),
 		RejectedValues:               map[string]string{},
+		Confirmed:                    s.Known() && st.confirmed,
 		// Never nil, which would be null on the wire.
 		AdditionalDirectoriesRefused: map[string]string{},
 		EffortDefaults:               map[string]string{},

@@ -102,6 +102,18 @@ export const restartEngine = apiAction<void, true>({
   success: false,
 });
 
+/** Say that the settings are right as they are (EffectiveSettings.confirmed); answers them. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
+export const confirmSettings = apiAction<void, EffectiveSettings>({
+  name: "settings.confirm",
+  effect: "write",
+  scope: "settings",
+  request: () => ({ method: "POST", path: "/api/settings/confirm" }),
+  decode: (data) => decodeEffectiveSettings(data),
+  error: (_args, err) => serverSentence(err, "Could not confirm the settings"),
+  success: false,
+});
+
 /** Write the engine heap limit on its own, so the server's refusal, which names the bounds this container allows,
  *  reaches the reader; answers the settings the write committed. */
 export const setEngineHeap = apiAction<{ mib: number }, EffectiveSettings>({

@@ -70,6 +70,8 @@ type DB struct {
 	keys         Keys
 	// wake asks the sweep for a pass, changed says that lines were saved (Changed).
 	wake, changed chan struct{}
+	// created says that the first open made the store.
+	created bool
 	// mu is held shared by every call and alone by a reopening.
 	mu sync.RWMutex
 }
@@ -91,6 +93,9 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 	return d, nil
 }
 
+// Created reports whether this start made the store, so that nothing in it is older. A store that does not open is none.
+func (d *DB) Created() bool { return d.created }
+
 // Setup is marotte.db.
 func (d *DB) Setup() *File { return &d.setup }
 
@@ -108,6 +113,7 @@ func (d *DB) open(ctx context.Context) error {
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 		if set, err = nil, errGone; !d.made() {
 			set, err = sqlitestore.Create(ctx, d.cfg)
+			d.created = err == nil
 		}
 	}
 	if err == nil && !d.made() {

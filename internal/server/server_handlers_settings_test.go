@@ -78,14 +78,17 @@ func TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, st := range map[string]*settings.Store{
-		"a new file":         settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}),
+		"a new file":         settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, false),
 		"a file that is out": testsupport.UnreadSettings(t),
 	} {
 		e, got := readSettings(t, &Server{settings: st})
 		if e.SettingsEpoch == 0 || e.AgentCommandMemoryMiB < 1024 || e.AgentCommandMemoryMiB != e.AgentCommandMemoryDefaultMiB {
 			t.Errorf("%s: version %d, limit of a command %d, of this machine %d", name, e.SettingsEpoch, e.AgentCommandMemoryMiB, e.AgentCommandMemoryDefaultMiB)
 		}
-		for _, key := range []string{"settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
+		if got["confirmed"] != (name == "a new file") {
+			t.Errorf("%s: confirmed = %v", name, got["confirmed"])
+		}
+		for _, key := range []string{"confirmed", "settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
 			delete(got, key)
 			delete(want, key)
 		}
@@ -171,6 +174,37 @@ func TestSettingsWrite_AProgramMaySetTheRest(t *testing.T) {
 	s, _ := settingsServer(t, `{}`)
 	if rec := sendSettings(t.Context(), s, false, `{"theme":"dark","debug_logs":true}`); rec.Code != http.StatusOK || !s.settings.Now().DebugLogs {
 		t.Errorf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSettingsConfirm(t *testing.T) {
+	eng := &fakeEngine{}
+	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, true)
+	s := &Server{agent: eng, settings: set}
+	ask := func(r *http.Request) (int, marotte.EffectiveSettings) {
+		rec := httptest.NewRecorder()
+		s.handleSettingsConfirm(rec, r)
+		var got marotte.EffectiveSettings
+		_ = json.Unmarshal(rec.Body.Bytes(), &got)
+		return rec.Code, got
+	}
+	confirm := func() *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/api/settings/confirm", http.NoBody)
+	}
+	if code, _ := ask(confirm()); code != http.StatusForbidden || set.Confirmed() {
+		t.Errorf("a program's yes = %d, confirmed %v; want 403 and nothing done", code, set.Confirmed())
+	}
+	for range 2 {
+		if code, got := ask(fromPage(confirm())); code != http.StatusOK || !got.Confirmed {
+			t.Errorf("a person's yes = %d, confirmed %v; want 200 and true", code, got.Confirmed)
+		}
+	}
+	if eng.reconciles != 2 {
+		t.Errorf("the engine was told %d times, want after each", eng.reconciles)
+	}
+	s.settings = testsupport.UnreadSettings(t)
+	if code, _ := ask(fromPage(confirm())); code != http.StatusInternalServerError {
+		t.Errorf("a yes that cannot be saved = %d, want 500", code)
 	}
 }
 

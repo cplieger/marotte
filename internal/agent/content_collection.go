@@ -18,7 +18,11 @@ func resolveContentCollection(stored bool, locks map[string]marotte.GovernanceLo
 // contentCollection is EngineOpts.ContentCollection, called at each initialize and live sync so a mid-spawn change is
 // not lost.
 func (rt *Runtime) contentCollection(context.Context) marotte.ContentCollection {
-	return resolveContentCollection(rt.lifecycle.settings.Now().ContentCollection, currentLocks(rt.config.GovernanceLocks))
+	stored := rt.lifecycle.settings
+	if !stored.Confirmed() {
+		return marotte.ContentCollection{}
+	}
+	return resolveContentCollection(stored.Now().ContentCollection, currentLocks(rt.config.GovernanceLocks))
 }
 
 func (rt *Runtime) onGovernanceLocksChanged(ctx context.Context) {

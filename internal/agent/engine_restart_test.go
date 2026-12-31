@@ -754,6 +754,28 @@ func TestResolveEngine_MarksAnUnknownTrust(t *testing.T) {
 	}
 }
 
+func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
+	t.Parallel()
+	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, true)
+	h := reopenFixtureIn(t, set, nil)
+	testsupport.Set(t, set, `{"workspace_trust":"untrusted"}`)
+	h.SettingsWritten(t.Context(), []string{settings.KeyWorkspaceTrust})
+	settleInflight(h.lifecycle)
+	if n := fakeSourceOf(t, h).generations(); n != 0 || h.contentCollection(t.Context()).Enabled {
+		t.Fatalf("before the confirmation: %d engines, content collection %v; want none and off", n, h.contentCollection(t.Context()).Enabled)
+	}
+	if err := set.Confirm(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waitReady(t, h.engine, 1)
+	h.engine.mu.Lock()
+	untrusted := h.engine.untrusted
+	h.engine.mu.Unlock()
+	if !untrusted || !h.contentCollection(t.Context()).Enabled {
+		t.Errorf("after it: untrusted %v, content collection %v; want what is set", untrusted, h.contentCollection(t.Context()).Enabled)
+	}
+}
+
 // openFile is a marotte.db that is open.
 type openFile struct{ *sqlitestore.DB }
 
@@ -769,5 +791,5 @@ func storedSecurity(t *testing.T, values map[string]any) *settings.Store {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return settings.Open(t.Context(), openFile{db}, settings.AgentDirs{})
+	return settings.Open(t.Context(), openFile{db}, settings.AgentDirs{}, false)
 }

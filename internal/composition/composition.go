@@ -172,7 +172,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
-	set := settings.Open(ctx, db.Setup(), agentDirs)
+	set := settings.Open(ctx, db.Setup(), agentDirs,
+		!db.Created() || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)))
 	logctl.SetDebug(set.Now().DebugLogs)
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
 		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
@@ -266,7 +267,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
 	h.SetGitLook(forgesManager.Look)
-	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
+	stopRuleEngine := startRuleEngine(appCtx, chatStore, h, set.WhenConfirmed())
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.
 	h.SyncPowers(ctx)
@@ -322,7 +323,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, func(context.Context) bool { return set.Now().NightlyBackup }, db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, func(context.Context) bool { return set.Confirmed() && set.Now().NightlyBackup }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -488,6 +489,12 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
+}
+
+// holdsAnything reports whether dir has an entry; in doubt it does.
+func holdsAnything(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return len(entries) > 0 || err != nil && !errors.Is(err, fs.ErrNotExist)
 }
 
 // browseSensitive is the deny list the file browser, its search and exports, the preview, the docs scanner, prompt
@@ -1064,10 +1071,15 @@ func openRunLeaseStore(ctx context.Context, db *store.DB) *runlease.Store {
 
 // startRuleEngine builds the Bots' rule engine over the chat store and the runtime, wires it into the runtime, and
 // runs it until ctx ends.
-func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runtime) (stop func()) {
+func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runtime, confirmed <-chan struct{}) (stop func()) {
 	eng := ruleengine.New(h.RuleDeps(chats))
 	h.SetRuleEngine(eng)
 	return runBackground(ctx, "rule engine", func(bctx context.Context) {
+		select { // no Bot acts before
+		case <-confirmed:
+		case <-bctx.Done():
+			return
+		}
 		if err := eng.Run(bctx); err != nil {
 			slog.Error("the rule engine stopped", "error", err)
 		}

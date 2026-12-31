@@ -119,6 +119,7 @@ const m = vi.hoisted(() => {
     initGovernance: vi.fn(),
     initRuntimeHealth: vi.fn(),
     initEngineStatus: vi.fn(),
+    initSettingsConfirm: vi.fn(),
     initWorkspaceTrust: vi.fn(),
     initStatusVersions: vi.fn(),
     loadVersions: vi.fn(),
@@ -226,6 +227,7 @@ vi.mock("./chat.js", () => ({
 vi.mock("./governance.js", () => ({ initGovernance: m.initGovernance }));
 vi.mock("./runtime-health.js", () => ({ initRuntimeHealth: m.initRuntimeHealth }));
 vi.mock("./engine-status.js", () => ({ initEngineStatus: m.initEngineStatus }));
+vi.mock("./settings-confirm.js", () => ({ initSettingsConfirm: m.initSettingsConfirm }));
 vi.mock("./workspace-trust.js", () => ({ initWorkspaceTrust: m.initWorkspaceTrust }));
 vi.mock("./status.js", () => ({
   initStatusVersions: m.initStatusVersions,
@@ -1240,6 +1242,7 @@ describe("a boot inside a reload loop", () => {
     expect(m.initGovernance).toHaveBeenCalledTimes(1);
     expect(m.initRuntimeHealth).toHaveBeenCalledTimes(1);
     expect(m.initEngineStatus).toHaveBeenCalledTimes(1);
+    expect(m.initSettingsConfirm).toHaveBeenCalledTimes(1);
     expect(m.initWorkspaceTrust).toHaveBeenCalledTimes(1);
     // The live-runs inventory is not fetched: the `connected` handshake states it.
     expect(m.refetchLiveRuns).not.toHaveBeenCalled();

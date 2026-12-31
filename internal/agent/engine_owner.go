@@ -71,6 +71,8 @@ type restartCause struct {
 
 // engineHooks are the runtime's parts of the engine's life, each wired once at construction.
 type engineHooks struct {
+	// confirmed is what the first start waits for, nil for nothing.
+	confirmed <-chan struct{}
 	// resolve reads the current engine options and fingerprint; spawned runs before it, so the vault's promotion is
 	// in the fingerprint.
 	resolve func(ctx context.Context, path string) engineSpec
@@ -238,6 +240,15 @@ func (o *engineOwner) supervise() {
 		o.lt.settleObs().parked(inst, ctx.Done())
 		select {
 		case <-inst:
+		case <-ctx.Done():
+			return
+		}
+		o.lt.settleObs().running()
+	}
+	if c := o.hooks.confirmed; c != nil {
+		o.lt.settleObs().parked(c, ctx.Done())
+		select {
+		case <-c:
 		case <-ctx.Done():
 			return
 		}
