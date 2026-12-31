@@ -390,7 +390,8 @@ func WithConfigDir(dir string) Option {
 	return func(h *Runtime) { h.lifecycle.configDir = dir }
 }
 
-// WithStore gives the database that holds the chats, for the logs of workflow runs; without it none is kept.
+// WithStore gives the database that holds the chats and what was set up, for the logs of workflow runs and the tool
+// servers' sign-ins; without it none is kept.
 func WithStore(db *store.DB) Option {
 	return func(h *Runtime) { h.db = db }
 }
@@ -705,7 +706,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	h.specs = coalesce.New(specChangedWindow, func(dir string) {
 		sseP.Broadcast(context.Background(), marotte.NewEvent(marotte.EventSpecChanged, "", marotte.SpecChangedPayload{Dir: dir}))
 	})
-	secrets, secretsErr := openSecretStore(lc.configDir)
+	secrets, secretsErr := openSecretStore(lc.shutdownCtx, h.db)
 	h.inbound = &inbound{
 		lifetime: lc, coord: h.coord,
 		bus: sseP, specs: h.specs,

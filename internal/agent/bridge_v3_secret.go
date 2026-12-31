@@ -17,16 +17,17 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/store"
 )
 
-// openSecretStore opens the one store every engine generation's sessions share, nil without a config dir or when
+// openSecretStore opens the one store every engine generation's sessions share, nil without a database or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-// The error is the failed open's, nil without a config dir.
-func openSecretStore(configDir string) (*secretstore.Store, error) {
-	if configDir == "" {
+// The error is the failed open's, nil without a database.
+func openSecretStore(ctx context.Context, db *store.DB) (*secretstore.Store, error) {
+	if db == nil {
 		return nil, nil
 	}
-	s, err := secretstore.New(configDir)
+	s, err := secretstore.New(ctx, db.Setup(), db.Keys())
 	if err != nil {
 		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
 		return nil, err
@@ -34,8 +35,8 @@ func openSecretStore(configDir string) (*secretstore.Store, error) {
 	return s, nil
 }
 
-// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a config
-// dir. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a
+// database. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
 // open it refuses every change, a first set-up included: the file may still hold the previous provider's grant, which the next start that
 // opens it would serve beside the new provider.
 func (rt *Runtime) IdentityProviderChange() func(hadProvider bool) (mcp.GrantChange, error) {

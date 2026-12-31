@@ -8,8 +8,7 @@
 // BeginGeneration, the lifetime KAS gives it with no client storage, so a spent verifier or a
 // stale authorization server never outlives its engine. Every request names the engine generation
 // it came from, and one from a generation that was replaced or exited reads and writes nothing.
-// The grant lives in <configDir>/mcp-secrets.json, mode 0600, written atomically as one keyed map
-// of base64 values (`file`), so a key can never traverse a path.
+// The grants live in marotte.db (Part), one row for each key, the value sealed.
 //
 // A server's saved sign-in (its tokens key) is reported at Info, naming the key and never a value,
 // when the engine finds, misses, saves or clears it, once per change and again each generation.
@@ -17,23 +16,46 @@ package secretstore
 
 import (
 	"context"
-	"encoding/base64"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
-	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/sqlitestore"
 )
+
+// Part is the table of the grants in marotte.db. A step a released version has gone through is never edited. key is the
+// one KAS derives and no secret; value is sealed for it, and null after a restore, which the store reads as absent.
+var Part = sqlitestore.Part{
+	Name: "tool_secrets",
+	Steps: []sqlitestore.Step{{SQL: `
+create table tool_secrets (
+  key   text primary key,
+  value text
+) strict;
+`}},
+	Secret: []string{"tool_secrets.value"},
+}
+
+// file is marotte.db as the store has it.
+type file interface {
+	Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
+	Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
+}
+
+// keys has the key the values are sealed with.
+type keys interface {
+	Sealer(ctx context.Context) (*sealed.Sealer, error)
+}
 
 // Bounds far above anything KAS produces, so a buggy or hostile flow cannot grow the file
 // or the memory half without limit.
@@ -47,12 +69,6 @@ const (
 	maxEntries = 1024
 	// maxSignInEntries caps the memory half: two per server configuration and credential owner in one engine.
 	maxSignInEntries = 512
-	// maxFileBytes bounds the whole file on both read and write.
-	maxFileBytes = 8 << 20
-
-	fileMode = 0o600
-	dirMode  = 0o700
-	fileName = "mcp-secrets.json"
 )
 
 // The sign-in report lines (reportLocked).
@@ -82,23 +98,18 @@ var durableKey = regexp.MustCompile(`^(?:kiro\.mcp\.owner\.[0-9a-f]{64}\.)?kiro\
 	`(?:client|first-party-document-refused|tokens|kiro-path-client|kiro-path-tokens)$` +
 	`|^kiro\.mcp\.(?:idp\.[0-9a-f]{64}\.session|client-secret(?:-issuer)?\.[0-9a-f]{64})$`)
 
-// file is the on-disk shape: key → base64(value). A named field so an addition needs no
-// format migration.
-type file struct {
-	Secrets map[string]string `json:"secrets"`
-}
-
 // Store is a process-global keyed credential store shared by every engine generation: KAS's
 // key namespace is global, so a restarted engine reuses the first one's registration.
 type Store struct {
 	// Field order is govet fieldalignment's.
+	file file
+	keys keys
 	// secrets is the persisted grant, mirrored in the file.
 	secrets map[string]string
 	// signIn holds every other key, never written.
 	signIn map[string]string
 	// reported is each tokens key's last reported state, true for present.
 	reported map[string]bool
-	path     string
 	// idpFloor is the first generation that may store an organization key: a provider change that deleted its
 	// sessions raises it past every generation begun before the change ended (IdentityProviderChange.End).
 	idpFloor uint64
@@ -110,120 +121,52 @@ type Store struct {
 	ended     bool
 }
 
-// New opens (or creates) the store under configDir. A missing file is the first-run state;
-// an unparseable one is deleted and treated as empty (the credentials are re-derivable), and a failed delete fails New.
-func New(configDir string) (*Store, error) {
+// New reads what f holds. The error is a store or a key that cannot be read, and then nothing is saved either.
+func New(ctx context.Context, f file, k keys) (*Store, error) {
 	s := &Store{
-		path:     filepath.Join(configDir, fileName),
+		file: f, keys: k,
 		secrets:  map[string]string{},
 		signIn:   map[string]string{},
 		reported: map[string]bool{},
 	}
-	if err := s.load(); err != nil {
+	if err := s.load(ctx); err != nil {
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) load() error {
-	if err := s.removeCorruptCopies(); err != nil {
+func (s *Store) load(ctx context.Context) error {
+	sealedValues := map[string]string{}
+	err := s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (struct{}, error) {
+			var key, value string
+			err := rs.Scan(&key, &value)
+			sealedValues[key] = value
+			return struct{}{}, err
+		}, `select key, value from tool_secrets where value is not null`)
+		return err
+	})
+	if err != nil || len(sealedValues) == 0 {
 		return err
 	}
-	// The verdict on the NAME comes before any read: reading first would parse a planted
-	// symlink's target and block forever in open(2) on a FIFO, on the boot path.
-	if chErr := filemode.EnforceKeyFile(s.path); chErr != nil {
-		if errors.Is(chErr, os.ErrNotExist) {
-			return nil // first run
-		}
-		// A file others can change FAILS the load. The caller degrades to a nil store (per-spawn
-		// DCR), so boot is not aborted. The file is not deleted: on a mode-widening filesystem that
-		// would destroy credentials every boot.
-		return fmt.Errorf("refusing to use %s: its mode could not be set to %#o, and other users on this host may be able to change the credentials in it: %w",
-			fileName, fileMode, chErr)
-	}
-	// EnforceKeyFile reads a FIFO's bits as compliant; OpenRegularNoFollow refuses non-regular files and
-	// returns the descriptor the bytes are read from, so the object judged is the object read.
-	fh, _, err := filesafe.OpenRegularNoFollow(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	seal, err := s.keys.Sealer(ctx)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", fileName, err)
+		return err
 	}
-	defer func() { _ = fh.Close() }()
-	// ReadBoundedFile checks the size BEFORE allocating, so the bound holds against a file the
-	// agent's shell can grow.
-	data, err := filesafe.ReadBoundedFile(context.Background(), fh, maxFileBytes)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", fileName, err)
-	}
-	var stored file
-	if uErr := json.Unmarshal(data, &stored); uErr != nil {
-		return s.discardCorrupt(len(data), uErr)
-	}
-	for k, encoded := range stored.Secrets {
-		if !durableKey.MatchString(k) {
-			// The file holds only what Set persists; the next persist rewrites it without k.
-			slog.Debug("secretstore: non-durable entry dropped", "key", k)
+	for key, value := range sealedValues {
+		opened, _, err := seal.OpenAtRest(purpose(key), value)
+		if err != nil {
+			// The row stays until the engine saves this key again.
+			slog.Warn("secretstore: a saved value does not open; its server has to sign in again", "key", key, "error", err)
 			continue
 		}
-		raw, dErr := base64.StdEncoding.DecodeString(encoded)
-		if dErr != nil {
-			// Drop the one unreadable entry, not the whole store: KAS re-derives what is missing.
-			slog.Warn("secretstore: undecodable entry dropped; it will be re-derived",
-				"key", k, "error", dErr)
-			continue
-		}
-		s.secrets[k] = string(raw)
+		s.secrets[key] = string(opened)
 	}
 	return nil
 }
 
-// removeFile is os.Remove and readDir os.ReadDir; a test makes them fail.
-var (
-	removeFile = os.Remove
-	readDir    = os.ReadDir
-)
-
-// discardCorrupt removes an unparseable store: a truncated file still holds the complete grants before its damage,
-// and a copy no delete reaches would keep them. A failed removal fails the open, so no store serves beside grants it
-// cannot delete. The log keeps only the size and the parse error.
-func (s *Store) discardCorrupt(size int, cause error) error {
-	if rErr := removeFile(s.path); rErr != nil && !errors.Is(rErr, os.ErrNotExist) {
-		return fmt.Errorf("remove the unparseable %s: %w", fileName, rErr)
-	}
-	slog.Warn("secretstore: store unparseable, removed; MCP credentials will be re-derived",
-		"path", s.path, "bytes", size, "parse_error", cause)
-	return nil
-}
-
-// legacyCopy matches the names earlier builds moved an unparseable store aside to: <store>.corrupt and
-// <store>.corrupt.<UTC yyyymmdd-hhmmss>.<pid>.
-var legacyCopy = regexp.MustCompile(`^\.corrupt(?:\.\d{8}-\d{6}\.\d+)?$`)
-
-// removeCorruptCopies deletes the regular-file copies earlier builds moved aside, for the same reason, and fails
-// the open when the folder cannot be listed or a copy cannot be deleted. A missing folder is the first run.
-func (s *Store) removeCorruptCopies() error {
-	dir := filepath.Dir(s.path)
-	entries, err := readDir(dir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("list the folder of %s: %w", fileName, err)
-	}
-	for _, e := range entries {
-		suffix, ok := strings.CutPrefix(e.Name(), fileName)
-		if !ok || !legacyCopy.MatchString(suffix) || !e.Type().IsRegular() {
-			continue
-		}
-		c := filepath.Join(dir, e.Name())
-		if err := removeFile(c); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("remove the moved-aside copy %s: %w", e.Name(), err)
-		}
-		slog.Info("secretstore: moved-aside copy removed", "path", c)
-	}
-	return nil
+func purpose(key string) sealed.Purpose {
+	return sealed.Purpose(keyenc.Join("tool_secrets", "value", key))
 }
 
 // Get returns the value for key and whether it was present, a miss for an ended generation. A miss
@@ -250,7 +193,7 @@ func (s *Store) Get(gen uint64, key string) (string, bool) {
 	return v, ok
 }
 
-// Set stores value under key. A grant key persists the whole store, and a persist error is
+// Set stores value under key. A grant key is saved, and a save's error is
 // RETURNED: KAS rethrows it, where a swallowed one would read back empty on the next spawn.
 // Any other key is held in memory only. An ended generation's write is ErrEndedGeneration.
 func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
@@ -278,17 +221,10 @@ func (s *Store) Set(ctx context.Context, gen uint64, key, value string) error {
 	if _, exists := s.secrets[key]; !exists && len(s.secrets) >= maxEntries {
 		return fmt.Errorf("%w: store holds %d entries, limit %d", errTooLarge, len(s.secrets), maxEntries)
 	}
-	prev, had := s.secrets[key]
-	s.secrets[key] = value
-	if err := s.persistLocked(ctx); err != nil {
-		// Roll the in-memory map back so it never claims a durability the disk lacks.
-		if had {
-			s.secrets[key] = prev
-		} else {
-			delete(s.secrets, key)
-		}
+	if err := s.put(ctx, key, value); err != nil {
 		return err
 	}
+	s.secrets[key] = value
 	if !s.reportLocked(key, true, msgSignInSaved) {
 		slog.Debug("secretstore: persisted", "key", key)
 	}
@@ -308,15 +244,13 @@ func (s *Store) Delete(ctx context.Context, gen uint64, key string) error {
 		delete(s.signIn, key)
 		return nil
 	}
-	prev, had := s.secrets[key]
-	if !had {
+	if _, had := s.secrets[key]; !had {
 		return nil
 	}
-	delete(s.secrets, key)
-	if err := s.persistLocked(ctx); err != nil {
-		s.secrets[key] = prev
+	if err := s.remove(ctx, key); err != nil {
 		return err
 	}
+	delete(s.secrets, key)
 	s.reportLocked(key, false, msgSignInCleared)
 	return nil
 }
@@ -471,20 +405,16 @@ func (c *IdentityProviderChange) DeleteSessions(ctx context.Context) error {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	removed := map[string]string{}
-	for k, v := range s.secrets {
-		if strings.HasPrefix(k, identityProviderKeyPrefix) {
-			removed[k] = v
-			delete(s.secrets, k)
-		}
+	organization := func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) }
+	if err := s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `delete from tool_secrets where substr(key, 1, ?) = ?`,
+			len(identityProviderKeyPrefix), identityProviderKeyPrefix)
+		return err
+	}); err != nil {
+		return err
 	}
-	if len(removed) > 0 {
-		if err := s.persistLocked(ctx); err != nil {
-			maps.Copy(s.secrets, removed)
-			return err
-		}
-	}
-	maps.DeleteFunc(s.signIn, func(k, _ string) bool { return strings.HasPrefix(k, identityProviderKeyPrefix) })
+	maps.DeleteFunc(s.secrets, organization)
+	maps.DeleteFunc(s.signIn, organization)
 	c.deleted = true
 	return nil
 }
@@ -502,22 +432,28 @@ func (c *IdentityProviderChange) End() {
 	}
 }
 
-// Caller holds s.mu.
-func (s *Store) persistLocked(ctx context.Context) error {
-	encoded := make(map[string]string, len(s.secrets))
-	for k, v := range s.secrets {
-		encoded[k] = base64.StdEncoding.EncodeToString([]byte(v))
-	}
-	data, err := json.MarshalIndent(&file{Secrets: encoded}, "", "  ")
+// put saves value under key.
+func (s *Store) put(ctx context.Context, key, value string) error {
+	seal, err := s.keys.Sealer(ctx)
 	if err != nil {
-		return fmt.Errorf("marshal %s: %w", fileName, err)
+		return err
 	}
-	if _, err := filesafe.WriteFile(ctx, s.path, data,
-		filesafe.WithMode(fileMode), filesafe.WithMkdirMode(dirMode),
-		filesafe.WithMaxBytes(maxFileBytes)); err != nil {
-		return fmt.Errorf("write %s: %w", fileName, err)
+	text, err := seal.SealAtRest(purpose(key), []byte(value))
+	if err != nil {
+		return err
 	}
-	return nil
+	return s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+insert into tool_secrets(key, value) values(?, ?) on conflict(key) do update set value = excluded.value`, key, text)
+		return err
+	})
+}
+
+func (s *Store) remove(ctx context.Context, key string) error {
+	return s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `delete from tool_secrets where key = ?`, key)
+		return err
+	})
 }
 
 // validateKey rejects an empty, over-long, or non-UTF-8 key. A non-UTF-8 key would be

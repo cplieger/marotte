@@ -50,6 +50,12 @@ func ChatDB(t testing.TB, dir string) *store.DB {
 // SetupFile is a marotte.db of the test's own with parts, closed when the test ends.
 func SetupFile(t testing.TB, parts ...sqlitestore.Part) *store.File {
 	t.Helper()
+	return SetupDB(t, parts...).Setup()
+}
+
+// SetupDB is a store of the test's own whose marotte.db has parts, closed when the test ends.
+func SetupDB(t testing.TB, parts ...sqlitestore.Part) *store.DB {
+	t.Helper()
 	db, err := store.Open(context.WithoutCancel(t.Context()), t.TempDir(), "test", parts...)
 	if err == nil {
 		err = db.Setup().Err()
@@ -62,7 +68,7 @@ func SetupFile(t testing.TB, parts ...sqlitestore.Part) *store.File {
 			t.Errorf("close what was set up: %v", err)
 		}
 	})
-	return db.Setup()
+	return db
 }
 
 // emptyChats are the files of a store nothing was saved to. Copying them takes a third of the time of making one, and
