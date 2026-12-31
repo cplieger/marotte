@@ -42,7 +42,7 @@ func TestAffordancesRoute_CarriesStrategiesAndCanPush(t *testing.T) {
 		Owner: forgeapi.Owner{Login: "o", Kind: forgeapi.OwnerUser, ForgeID: 3}, Name: "r", ID: 42, DefaultBranch: "main",
 		HasIssues: true, MergeCommit: true, SquashMerge: true,
 	})
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 
 	got := decodeAffordances(t, getRoute(t, h.mux, affordancesPath))
 	if want := []string{"merge", "squash"}; !slices.Equal(got.MergeStrategies, want) || got.DefaultBranch != "main" ||

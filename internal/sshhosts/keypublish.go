@@ -269,10 +269,10 @@ func (t *keyTx) publish(keys *os.File, name string) error {
 	case err == nil:
 	case errors.Is(err, unix.EEXIST):
 		t.close()
-		return &keyPublishError{Code: ReasonKeyExists, Err: ErrKeyExists}
+		return &keyPublishError{Code: reasonKeyExists, Err: ErrKeyExists}
 	case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EINVAL), errors.Is(err, unix.EXDEV):
 		t.close()
-		return &keyPublishError{Code: ReasonKeyStorageUnsupported, Err: err}
+		return &keyPublishError{Code: reasonKeyStorageUnsupported, Err: err}
 	default:
 		return t.indeterminate(keys, name, err)
 	}
@@ -282,7 +282,7 @@ func (t *keyTx) publish(keys *os.File, name string) error {
 	if serr := t.fs.Fsync(int(keys.Fd())); serr != nil {
 		// The entry may not survive a power loss, and the person cannot be told it is saved.
 		t.keep()
-		return &keyPublishError{Code: ReasonKeyWriteUncertain, Visible: visiblePublished, Err: fmt.Errorf("sync %s: %w", keysDirName, serr)}
+		return &keyPublishError{Code: reasonKeyWriteUncertain, Visible: visiblePublished, Err: fmt.Errorf("sync %s: %w", keysDirName, serr)}
 	}
 	t.close()
 	return nil
@@ -295,7 +295,7 @@ func (t *keyTx) indeterminate(keys *os.File, name string, cause error) error {
 	published := unix.Fstatat(int(keys.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil
 	if staged && !published {
 		t.close()
-		return &keyPublishError{Code: ReasonKeyWriteFailed, Err: cause}
+		return &keyPublishError{Code: reasonKeyWriteFailed, Err: cause}
 	}
 	t.keep()
 	visible := visibleNeither
@@ -307,7 +307,7 @@ func (t *keyTx) indeterminate(keys *os.File, name string, cause error) error {
 	case t.stagingPresent():
 		visible = visibleStaging
 	}
-	return &keyPublishError{Code: ReasonKeyWriteUncertain, Visible: visible, Err: cause}
+	return &keyPublishError{Code: reasonKeyWriteUncertain, Visible: visible, Err: cause}
 }
 
 // stagingPresent reports whether tx/<id>/k still exists.

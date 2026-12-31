@@ -143,7 +143,7 @@ func (h *HTTPHandler) handleForgesList(w http.ResponseWriter, r *http.Request) {
 		"forges": forges,
 		"kinds":  allKinds(),
 		// Device sign-in with Marotte's own application, per public instance.
-		"oauth": map[string]bool{string(KindGitHub): github, string(KindGitLab): gitlab},
+		"oauth": map[string]bool{string(kindGitHub): github, string(kindGitLab): gitlab},
 	})
 }
 
@@ -436,7 +436,7 @@ var (
 )
 
 // maxHostBytes bounds a host so that the longest kind and it fit in the 256 bytes forgewire takes for a connection's key.
-const maxHostBytes = 256 - len(KindCodeberg+":")
+const maxHostBytes = 256 - len(kindCodeberg+":")
 
 // validHost is the one host rule of the sign-in boundary and parseID: a bare ASCII host[:port], bounded. An international host is written
 // in its punycode form.

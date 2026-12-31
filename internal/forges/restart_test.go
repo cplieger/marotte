@@ -22,10 +22,10 @@ func TestRestart_EveryAccountIsThereWithItsState(t *testing.T) {
 	gl := h.net.gitlab(t, "gitlab.com")
 	h.net.gitea(t, "git.test:3000", forgeapi.ProductGitea)
 	h.net.gitea(t, "codeberg.org", forgeapi.ProductForgejo)
-	h.signedIn(t, KindGitHub, "", "made-up-1", "")
-	h.signedIn(t, KindGitLab, "", "made-up-2", "")
-	h.signedIn(t, KindGitea, "git.test:3000", "made-up-3", "")
-	h.signedIn(t, KindCodeberg, "", "made-up-4", "")
+	h.signedIn(t, kindGitHub, "", "made-up-1", "")
+	h.signedIn(t, kindGitLab, "", "made-up-2", "")
+	h.signedIn(t, kindGitea, "git.test:3000", "made-up-3", "")
+	h.signedIn(t, kindCodeberg, "", "made-up-4", "")
 	setOwnersNow(t, h.m, "gitea:git.test:3000", "acme", "beta")
 	gh.Answer("GET /user", http.StatusUnauthorized, nil, `{"message":"Bad credentials"}`)
 	gl.Answer("GET /user", http.StatusForbidden, nil, `{"message":"403 Forbidden - Your IP address is not allowed"}`)
@@ -64,7 +64,7 @@ func TestRestart_EveryAccountIsThereWithItsState(t *testing.T) {
 
 func TestList_SortsByKindThenHost(t *testing.T) {
 	isolateGit(t)
-	m := managerWith(t, always(&fakeSite{}), specFor(KindGitHub, "ccc.example"), specFor(KindGitHub, "bbb.example"), specFor(KindGitLab, "aaa.example")).m
+	m := managerWith(t, always(&fakeSite{}), specFor(kindGitHub, "ccc.example"), specFor(kindGitHub, "bbb.example"), specFor(kindGitLab, "aaa.example")).m
 	got := []string{}
 	for _, row := range m.List() {
 		got = append(got, row.ID)
@@ -134,7 +134,7 @@ func TestRenewal_IsSavedOnceTheDiskTakesIt(t *testing.T) {
 func TestRestore_ShowsReconnectWithTheSettingsKept(t *testing.T) {
 	h := newHarness(t)
 	h.net.gitea(t, "git.test", forgeapi.ProductGitea)
-	id := h.signedIn(t, KindGitea, "git.test", "made-up-1", `,"private_addresses":true`)
+	id := h.signedIn(t, kindGitea, "git.test", "made-up-1", `,"private_addresses":true`)
 	setOwnersNow(t, h.m, id, "acme")
 	dropCredential(t, h.m, id)
 	h.restart(t)
@@ -148,7 +148,7 @@ func TestRestore_ShowsReconnectWithTheSettingsKept(t *testing.T) {
 	if !storedRow(t, h.m, id).record.PrivateAddresses {
 		t.Error("the row lost what was set for the address")
 	}
-	h.signedIn(t, KindGitea, "git.test", "made-up-2", `,"private_addresses":true`)
+	h.signedIn(t, kindGitea, "git.test", "made-up-2", `,"private_addresses":true`)
 	if got := viewFor(t, h.m, id); got.Status != forgeConnected || !slices.Equal(got.OwnerScopes, []string{"acme"}) {
 		t.Errorf("row after signing in again = %+v, want connected with the owners kept", got)
 	}
@@ -157,11 +157,11 @@ func TestRestore_ShowsReconnectWithTheSettingsKept(t *testing.T) {
 func TestRestore_AnotherPersonMaySignIn(t *testing.T) {
 	h := newHarness(t)
 	f := h.net.gitea(t, "git.test", forgeapi.ProductGitea)
-	id := h.signedIn(t, KindGitea, "git.test", "made-up-1", "")
+	id := h.signedIn(t, kindGitea, "git.test", "made-up-1", "")
 	setOwnersNow(t, h.m, id, "acme")
 	dropCredential(t, h.m, id)
 	f.SetUser(&giteaUser)
-	h.signedIn(t, KindGitea, "git.test", "made-up-2", "")
+	h.signedIn(t, kindGitea, "git.test", "made-up-2", "")
 	if got := viewFor(t, h.m, id); got.Status != forgeConnected || got.Username != "carol" || !slices.Equal(got.OwnerScopes, []string{"acme"}) {
 		t.Errorf("row = %+v, want carol connected with the owners that were chosen for the address", got)
 	}

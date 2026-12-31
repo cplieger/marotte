@@ -42,8 +42,8 @@ describe("GET /api/tabs", () => {
 describe("a tabs_changed frame", () => {
   it("leaves recent absent when the mutation did not change the list", () => {
     const frame = decodeEventFrame("tabs_changed", { order: ["t1"], version: 3 });
-    expect(frame.event).toBe("tabs_changed");
-    expect(frame.data).not.toHaveProperty("recent");
+    expect(frame?.event).toBe("tabs_changed");
+    expect(frame?.data).not.toHaveProperty("recent");
   });
 
   it("keeps the whole list when the mutation changed it", () => {
@@ -52,7 +52,7 @@ describe("a tabs_changed frame", () => {
       recent: { items: [ALPHA, UNTITLED] },
       version: 5,
     });
-    expect(frame.data).toEqual({
+    expect(frame?.data).toEqual({
       removed_ids: ["t1"],
       recent: { items: [ALPHA, UNTITLED] },
       version: 5,

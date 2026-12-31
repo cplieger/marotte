@@ -141,20 +141,20 @@ func ownerScopes(kind Kind, login string, owners []string) ([]string, error) {
 // Kind identifies a kind of git site.
 type Kind string
 
-// KindGitHub and the following constants define the valid Kind values.
+// kindGitHub and the following constants define the valid Kind values.
 const (
-	KindGitHub   Kind = "github"
-	KindGitLab   Kind = "gitlab"
-	KindGitea    Kind = "gitea"    // Forgejo too
-	KindCodeberg Kind = "codeberg" // a Gitea of its own host
+	kindGitHub   Kind = "github"
+	kindGitLab   Kind = "gitlab"
+	kindGitea    Kind = "gitea"    // Forgejo too
+	kindCodeberg Kind = "codeberg" // a Gitea of its own host
 )
 
 // kindHost is each kind's own host, "" for one that has none. A kind is valid exactly when it stands here.
 var kindHost = map[Kind]string{
-	KindGitHub:   "github.com",
-	KindGitLab:   "gitlab.com",
-	KindCodeberg: "codeberg.org",
-	KindGitea:    "",
+	kindGitHub:   "github.com",
+	kindGitLab:   "gitlab.com",
+	kindCodeberg: "codeberg.org",
+	kindGitea:    "",
 }
 
 func (k Kind) valid() bool {
@@ -166,16 +166,16 @@ func (k Kind) defaultHost() string { return kindHost[k] }
 
 // allKinds returns every supported kind in the order the page shows them.
 func allKinds() []Kind {
-	return []Kind{KindGitHub, KindGitLab, KindCodeberg, KindGitea}
+	return []Kind{kindGitHub, kindGitLab, kindCodeberg, kindGitea}
 }
 
 func (k Kind) family() forgeapi.Family {
 	switch k {
-	case KindGitHub:
+	case kindGitHub:
 		return forgeapi.FamilyGitHub
-	case KindGitLab:
+	case kindGitLab:
 		return forgeapi.FamilyGitLab
-	case KindGitea, KindCodeberg:
+	case kindGitea, kindCodeberg:
 		return forgeapi.FamilyGitea
 	}
 	return forgeapi.FamilyUnknown

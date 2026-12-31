@@ -60,7 +60,7 @@ func newGitSite(t *testing.T) *gitSite {
 
 	r := newRig(t, t.TempDir(), always(&fakeSite{}))
 	r.m.executable = resolvedExecutable // the test's own binary, which TestMain makes the helper
-	s := specFor(KindGitea, strings.TrimPrefix(srv.URL, "http://"))
+	s := specFor(kindGitea, strings.TrimPrefix(srv.URL, "http://"))
 	s.WebBaseURL, s.PlaintextHTTP, s.PrivateAddresses = srv.URL, true, true
 	saveRow(t, r.m, s, staticCredential("carol", gitPassword))
 	loadConnected(t, r.m)

@@ -26,12 +26,12 @@ func TestDetect_AnswersTheKindAndStoresNothing(t *testing.T) {
 		host string
 		want Kind
 	}{
-		{func(t *testing.T, n *internet) { n.gitea(t, "forge.test", forgeapi.ProductGitea) }, "forge.test", KindGitea},
-		{func(t *testing.T, n *internet) { n.gitea(t, "forge.test", forgeapi.ProductForgejo) }, "forge.test", KindGitea},
-		{func(t *testing.T, n *internet) { n.gitlab(t, "forge.test") }, "forge.test", KindGitLab},
-		{func(t *testing.T, n *internet) { n.ghes(t, "forge.test") }, "forge.test", KindGitHub},
+		{func(t *testing.T, n *internet) { n.gitea(t, "forge.test", forgeapi.ProductGitea) }, "forge.test", kindGitea},
+		{func(t *testing.T, n *internet) { n.gitea(t, "forge.test", forgeapi.ProductForgejo) }, "forge.test", kindGitea},
+		{func(t *testing.T, n *internet) { n.gitlab(t, "forge.test") }, "forge.test", kindGitLab},
+		{func(t *testing.T, n *internet) { n.ghes(t, "forge.test") }, "forge.test", kindGitHub},
 		// Codeberg is a Forgejo under a kind of its own, so detection there answers the one its own button connects under.
-		{func(t *testing.T, n *internet) { n.gitea(t, "codeberg.org", forgeapi.ProductForgejo) }, "codeberg.org", KindCodeberg},
+		{func(t *testing.T, n *internet) { n.gitea(t, "codeberg.org", forgeapi.ProductForgejo) }, "codeberg.org", kindCodeberg},
 	}
 	for _, tc := range cases {
 		h := newHarness(t)
@@ -52,7 +52,7 @@ func TestDetect_WithoutATokenAsksAsAnybody(t *testing.T) {
 	h := newHarness(t)
 	h.net.gitea(t, "forge.test", forgeapi.ProductGitea)
 	rec := h.do(t, http.MethodPost, detectPath, `{"web_base_url":"https://forge.test"}`)
-	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
+	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(kindGitea) {
 		t.Errorf("detect with no token = %d %v, want 200 with kind gitea", rec.Code, got)
 	}
 	if got := h.net.tokensAt("forge.test"); len(got) != 0 {
@@ -88,7 +88,7 @@ func TestDetect_ASiteAtHomeNeedsItsSwitches(t *testing.T) {
 		t.Errorf("the refused detections sent %v, want nothing", seen)
 	}
 	rec := h.do(t, http.MethodPost, detectPath, detectRequest(origin, `,"plaintext_http":true,"private_addresses":true`))
-	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(KindGitea) {
+	if got := decodeBody(t, rec); rec.Code != http.StatusOK || got["kind"] != string(kindGitea) {
 		t.Errorf("detect with both switches = %d %v, want 200 with kind gitea", rec.Code, got)
 	}
 }
