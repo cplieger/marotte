@@ -82,7 +82,7 @@ func cmdRenameChat(
 		reload.MarkBotReload(cmd.ChatID)
 	}
 	slog.Info("chat renamed by user", "chat_id", cmd.ChatID)
-	return responseWith(map[string]any{"name": name}), nil
+	return responseWith(map[string]any{fieldName: name}), nil
 }
 
 // giveAutomaticName takes the user's own name off a chat: the automatic one from before is back, else the words of its
@@ -99,7 +99,7 @@ func giveAutomaticName(ctx context.Context, chats chatStore, renamer SessionRena
 	case c.Bot != nil:
 		return nil, StatusError(http.StatusBadRequest, errRenameEmpty)
 	case !c.NameSetByUser:
-		return responseWith(map[string]any{"name": c.Name}), nil
+		return responseWith(map[string]any{fieldName: c.Name}), nil
 	}
 	name := c.AutoName
 	if name == "" || name == marotte.DefaultChatName {
@@ -121,7 +121,7 @@ func giveAutomaticName(ctx context.Context, chats chatStore, renamer SessionRena
 	}
 	renameSessions(ctx, renamer, id, chain, cmp.Or(name, translate.KASDefaultSessionTitle))
 	slog.Info("chat has its automatic name again", "chat_id", id)
-	return responseWith(map[string]any{"name": shown}), nil
+	return responseWith(map[string]any{fieldName: shown}), nil
 }
 
 // firstPromptName is the name the chat's first prompt with words gives it, "" for none.

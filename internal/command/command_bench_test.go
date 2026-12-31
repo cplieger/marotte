@@ -69,6 +69,7 @@ func (*benchDeps) PromptReceipt(context.Context, marotte.ChatID, string) (marott
 func (*benchDeps) PromptTexts(context.Context, marotte.ChatID) ([]string, error) {
 	return nil, nil
 }
+
 func (*benchDeps) PromptAttachmentPaths(context.Context, marotte.ChatID, string) ([]string, error) {
 	return nil, nil
 }
