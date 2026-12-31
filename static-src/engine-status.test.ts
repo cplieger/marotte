@@ -248,7 +248,7 @@ describe("engine banner", () => {
       }),
     );
     expect(mockedShow.mock.calls[0]![2]).toBe(
-      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: what you saved cannot be read, or it is neither Trusted nor Untrusted. Choose Workspace trust in Settings again. If that cannot be saved, marotte's log says why.",
+      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: what is saved is neither Trusted nor Untrusted. Choose Workspace trust in Settings again.",
     );
   });
 

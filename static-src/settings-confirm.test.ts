@@ -23,7 +23,22 @@ const press = (label: string): void => {
     ?.onClick();
 };
 
+/** Each call sent, and the default profile the server has. */
+const sent: string[] = [];
+let profile = "delegated";
+
 beforeEach(() => {
+  vi.spyOn(globalThis, "fetch").mockImplementation((path, init) => {
+    const call = `${init?.method ?? "GET"} ${new URL(String(path), location.href).pathname}`;
+    sent.push(call);
+    return Promise.resolve(
+      Response.json(
+        call === "POST /api/settings/confirm"
+          ? settingsPayload({ settings_epoch: 1, settings_revision: 9 })
+          : { profiles: [], default: profile, saved_grants: false },
+      ),
+    );
+  });
   initSettingsConfirm();
 });
 afterEach(() => {
@@ -33,32 +48,37 @@ afterEach(() => {
 it("asks with the values that will be in force, until a person says yes", async () => {
   expect(asked()[0]).toBeNull();
   const waiting = { confirmed: false, settings_epoch: 1 };
-  adoptSettings(settingsPayload({ ...waiting, settings_revision: 1 }));
-  expect(asked()[0]).toContain(
-    "Days kept (7), Workspace trust (Trusted) and Share content with AWS (on)",
-  );
+  adoptSettings(settingsPayload({ ...waiting, settings_revision: 1, settings_readable: false }));
+  expect(asked()).toEqual([expect.stringContaining("cannot read its settings")]);
+
+  adoptSettings(settingsPayload({ ...waiting, settings_revision: 2 }));
+  await vi.waitFor(() => {
+    expect(asked()[0]).toContain(
+      "Days kept (7), Prune old workflow logs (on), Workspace trust (Trusted), the security profile for new chats (Approve for me), and Share content with AWS (on)",
+    );
+  });
+  profile = "guarded";
   adoptSettings(
     settingsPayload({
       ...waiting,
-      settings_revision: 2,
+      settings_revision: 3,
       chat_retention_days: -1,
+      prune_step_logs: false,
       workspace_trust: "untrusted",
       content_collection_enabled: false,
     }),
   );
-  expect(asked()[0]).toContain(
-    "Days kept (forever), Workspace trust (Untrusted) and Share content with AWS (off)",
-  );
+  await vi.waitFor(() => {
+    expect(asked()[0]).toContain(
+      "Days kept (forever), Prune old workflow logs (off), Workspace trust (Untrusted), the security profile for new chats (Guarded), and Share content with AWS (off)",
+    );
+  });
   press("Open settings");
   expect(m.openSettingsView).toHaveBeenCalledWith("general");
 
-  const send = vi
-    .spyOn(globalThis, "fetch")
-    .mockResolvedValue(Response.json(settingsPayload({ settings_epoch: 1, settings_revision: 3 })));
   press("These are right");
   await vi.waitFor(() => {
     expect(asked()[0]).toBeNull();
   });
-  const [path, init] = send.mock.calls[0] ?? [];
-  expect([new URL(String(path)).pathname, init?.method]).toEqual(["/api/settings/confirm", "POST"]);
+  expect(sent).toContain("POST /api/settings/confirm");
 });
