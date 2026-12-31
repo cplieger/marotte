@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/storewire/settingsapi"
-	"github.com/cplieger/marotte/internal/policyfile"
 )
 
 // held is what a setting reads as while a person has yet to confirm what rests on it: the value with which marotte
@@ -18,7 +17,7 @@ var held = map[string]any{
 
 	KeyWorkspaceTrust:        WorkspaceTrustUntrusted,
 	KeyAdditionalDirectories: []string{},
-	KeySecurityProfile:       policyfile.ProfileGuarded, // a chat keeps the one it begins with
+	KeySecurityProfile:       "guarded", // policyfile.ProfileGuarded; a chat keeps the one it begins with
 	KeyBotAutoApprove:        false,
 	KeySupervisedDefault:     true, // as does this
 

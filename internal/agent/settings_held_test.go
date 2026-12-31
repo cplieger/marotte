@@ -8,6 +8,7 @@ import (
 
 	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -44,7 +45,7 @@ func TestSettings_AFileActsOnlyAfterTheYes(t *testing.T) {
 	h.SettingsWritten(t.Context(), changed)
 
 	s := h.readSessionSettings()
-	if got := h.settingsProfile(); got != "guarded" || s.Features.Workflows || s.Features.LocalSessions {
+	if got := h.settingsProfile(); got != policyfile.ProfileGuarded || s.Features.Workflows || s.Features.LocalSessions {
 		t.Errorf("before the yes a new chat gets the profile %q, workflows %v, chats of its own %v; want guarded and neither", got, s.Features.Workflows, s.Features.LocalSessions)
 	}
 	if v := set.Now(); v.RateLimitRetry || v.BotAutoApprove || !v.SupervisedDefault || h.contentCollection(t.Context()) != (marotte.ContentCollection{}) {

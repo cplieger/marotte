@@ -367,8 +367,8 @@ func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 	} else {
 		err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 			next = newState()
-			if err := next.load(ctx, tx); err != nil {
-				return err
+			if failed := next.load(ctx, tx); failed != nil {
+				return failed
 			}
 			return do(ctx, tx, next)
 		})

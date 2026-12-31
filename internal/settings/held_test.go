@@ -174,7 +174,7 @@ func TestStore_HoldsEverythingWhileASaveCannotBeReadBack(t *testing.T) {
 			t.Errorf("%s reads as %s, want %s until the settings can be read", key, got, want)
 		}
 	}
-	for _, e := range (settingsapi.Effect("")).Values() {
+	for _, e := range settingsapi.Effect("").Values() {
 		if s.Now().May(settingsapi.Effect(e)) {
 			t.Errorf("marotte %s by settings it cannot read", e)
 		}
