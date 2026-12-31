@@ -203,11 +203,8 @@ func (rt *Runtime) removeHeld(
 		}
 	}()
 	o.Keep = func(s kirosession.RunState) string {
-		if lapses, ok := rs.retries.inFlight(workflowID, s.EndedAt, time.Now()); ok {
-			until = lapses
-			return "a retry marotte sent has not shown taking effect"
-		}
-		if why := rs.leaseKeeps(workflowID); why != "" {
+		why, lapses := rs.keeps(workflowID, s.EndedAt)
+		if until = lapses; why != "" {
 			return why
 		}
 		admitted, refused := rt.admitRunPurge(ctx, workflowID, s.ParentSessionID)
@@ -219,6 +216,32 @@ func (rt *Runtime) removeHeld(
 	}
 	rem, err = remove(ctx, workflowID, o)
 	return rem, until, err
+}
+
+// keeps answers why marotte itself keeps a finished run whatever its age, "" when it does not; until is when that lapses
+// by itself.
+func (rs *Runs) keeps(workflowID string, ended time.Time) (why string, until time.Time) {
+	if lapses, ok := rs.retries.inFlight(workflowID, ended, time.Now()); ok {
+		return "a retry marotte sent has not shown taking effect", lapses
+	}
+	return rs.leaseKeeps(workflowID), time.Time{}
+}
+
+// RunsThatGo are the ends of the finished runs that PurgeFinishedRuns removes once cutoff is its own, by what keeps a
+// run now.
+func (rt *Runtime) RunsThatGo(cutoff time.Time) (ends []time.Time, err error) {
+	runs, err := rt.runs.store.FinishedRuns()
+	for i := range runs {
+		s := &runs[i]
+		if !s.EndedAt.Before(cutoff) {
+			break // oldest end first
+		}
+		why, _ := rt.runs.keeps(s.WorkflowID, s.EndedAt)
+		if why == "" && (rt.membership == nil || rt.membership.RunPurgeKept(s.WorkflowID, s.ParentSessionID) == nil) {
+			ends = append(ends, s.EndedAt)
+		}
+	}
+	return ends, err
 }
 
 // removeRun removes the run on disk between its other verbs, and tears a run removed or already gone down.
