@@ -16,7 +16,9 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/secretstore"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // quietWindow is how long a test watches for a restart that must not happen.
@@ -25,7 +27,7 @@ const quietWindow = 50 * time.Millisecond
 // restartFixture is a runtime over a config directory whose engine is ready and whose boot work drained.
 func restartFixture(t *testing.T) (*Runtime, string, *fakeEngineSource) {
 	t.Helper()
-	h, dir := reopenFixture(t)
+	h, dir := reopenFixture(t, WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	awaitBoot(h)
 	return h, dir, fakeSourceOf(t, h)
 }

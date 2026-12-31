@@ -134,19 +134,6 @@ groups:
             account cannot use and a refused request. The prompt failed log
             lines carry each failure's class.
 
-      - alert: MarotteSignInStagedCopyLeft
-        expr: increase(marotte_signin_save_failures_total{reason="staged_copy_left"}[15m]) >= 1
-        for: 0m
-        labels:
-          severity: warning
-        annotations:
-          summary: "marotte refused to save a sign-in"
-          description: >
-            A file an earlier sign-in save left is still on disk, so every
-            sign-in change fails until it goes. marotte retries the cleanup.
-            The log line names the file, which you can delete inside the
-            container.
-
       # The state reads failing only after 2 minutes of failed renewals, so a
       # normal renewal blip never fires it.
       - alert: MarotteSignInFailing

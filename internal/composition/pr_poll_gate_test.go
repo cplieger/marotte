@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/push"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // countingSource answers no pull requests and counts how often it was asked, which
@@ -52,9 +53,10 @@ func listingsInOneDiscoveryInterval(t *testing.T, f gateFixture) (listed, presen
 			t.Fatalf("Setup: write config.json: %v", err)
 		}
 	}
+	db := testsupport.SetupDB(t, push.Part)
 	synctest.Test(t, func(t *testing.T) {
 		presence := push.NewPresence()
-		svc := push.New(t.Context(), dir, "mailto:test@example.com", push.WithPresence(presence))
+		svc := push.New(t.Context(), dir, db.Setup(), db.Keys(), "mailto:test@example.com", push.WithPresence(presence))
 		defer svc.Close()
 		if f.subscribed {
 			svc.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/gate"})

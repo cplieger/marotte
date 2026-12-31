@@ -317,15 +317,14 @@ docker compose start marotte
 
 | Path | Contents |
 | --- | --- |
-| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has the forge accounts, their sign-ins encrypted. Nothing but marotte may open the files in it while it runs |
-| `/config/keys/marotte.key` | The key those sign-ins are encrypted with. Keep it when you move marotte: without it each account shows that it has to sign in again |
+| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has the forge accounts, the Kiro sign-in, the sign-ins and secrets of MCP servers, the browsers that get notifications, and the spec phases you approved. Every credential in it is encrypted. Nothing but marotte may open the files in it while it runs |
+| `/config/keys/marotte.key` | The key those credentials are encrypted with. Keep it when you move marotte: without it you sign in to Kiro, each forge account and each MCP server again, and turn notifications on again in each browser |
 | `/config/admin/` | The socket git asks at. It is there while marotte runs |
 | `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
 | `/config/backups/` | The [backups of the chats](#backups-of-the-chats). Leave files whose name begins with `.partial-` out of your own backup program |
 | `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |
 | `/config/chats/<id>/bot.json` | A copy of a Bot's setup as a [Bot file](bot-file.md), written each time the setup changes and at start. marotte never reads it: import it to bring the Bot back on this or another marotte |
-| `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |

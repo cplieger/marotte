@@ -6,8 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +14,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // probeKey is the key shape KAS derives (sha256("http://127.0.0.1:46877/mcp" + "|")).
@@ -23,7 +22,8 @@ const probeKey = "kiro.mcp.2a0a3d1d4672ffaff77fcbe95f21be210e2e444f1b152fb537773
 
 func newSecretStore(t *testing.T) *secretstore.Store {
 	t.Helper()
-	s, err := secretstore.New(t.TempDir())
+	db := testsupport.SetupDB(t, secretstore.Part)
+	s, err := secretstore.New(t.Context(), db.Setup(), db.Keys())
 	if err != nil {
 		t.Fatalf("secretstore.New() error = %v", err)
 	}
@@ -42,15 +42,7 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 // A store that failed to open still answers a provider change, with a refusal: the grant an earlier start wrote stays
 // in the file, and the next start that opens it would serve that grant beside the new provider.
 func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(t.TempDir(), "elsewhere.json")
-	if err := os.WriteFile(target, []byte(`{"secrets":{}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, filepath.Join(dir, "mcp-secrets.json")); err != nil {
-		t.Fatal(err)
-	}
-	secrets, openErr := openSecretStore(dir)
+	secrets, openErr := openSecretStore(t.Context(), testsupport.ChatDB(t, t.TempDir()))
 	if secrets != nil || openErr == nil {
 		t.Fatalf("openSecretStore() = %v, %v; want no store and the open's error", secrets, openErr)
 	}
@@ -65,7 +57,7 @@ func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
 		}
 	}
 	if (&Runtime{inbound: &inbound{}}).IdentityProviderChange() != nil {
-		t.Error("IdentityProviderChange() without a config dir is non-nil, want nil: no file holds a grant")
+		t.Error("IdentityProviderChange() without a database is non-nil, want nil: nothing holds a grant")
 	}
 }
 
@@ -319,7 +311,7 @@ func startedChatEngine(t *testing.T, opts ...Option) *fakeEngine {
 func TestEngineSpawn_DeclaresSecretStorageOnlyWhenThisProcessHoldsAStore(t *testing.T) {
 	t.Parallel()
 	t.Run("a runtime with a credential store declares the capability", func(t *testing.T) {
-		e := startedChatEngine(t, WithConfigDir(t.TempDir()))
+		e := startedChatEngine(t, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 		if !e.opts.SecretStorage {
 			t.Error("a runtime holding a credential store did not declare secretStorage, " +
 				"so KAS never asks it to persist one and MCP OAuth re-registers per spawn")
@@ -404,7 +396,7 @@ func TestSecretSignInStateDiesWithTheEngineGeneration(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	cs := newTestChatStore(t)
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
@@ -455,7 +447,7 @@ func TestSecretRequestFromAnEndedGenerationTouchesNothing(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	cs := newTestChatStore(t)
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
@@ -536,7 +528,7 @@ func TestSecretRequestWhileTheEngineIsDownTouchesNothing(t *testing.T) {
 			t.Parallel()
 			src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 			cs := newTestChatStore(t)
-			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+			h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
 			awaitBoot(h)
@@ -610,7 +602,7 @@ func TestSecretRequestThroughTheOwnersHandlesAnswersItsGeneration(t *testing.T) 
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	cs := newTestChatStore(t)
-	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()))
+	h := newRuntimeOn(context.Background(), t.TempDir(), src, cs, WithConfigDir(t.TempDir()), WithStore(testsupport.SetupDB(t, secretstore.Part)))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)

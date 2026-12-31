@@ -108,7 +108,7 @@ describe("registerPush", () => {
       value: { register: () => Promise.resolve(mockReg), ready: Promise.resolve(mockReg) },
       configurable: true,
     });
-    const reason = "push is off: the VAPID keys could not be read or generated; see the server log";
+    const reason = "notifications are off, because their key or the devices could not be read; the server log says why";
     vi.mocked(apiGetOrError).mockResolvedValue({
       ok: false,
       status: 503,

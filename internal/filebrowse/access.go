@@ -43,18 +43,15 @@ var sensitiveEntries = []sensitivePath{
 	{Path: "backups", IsDir: true},
 	{Path: "keys", IsDir: true},
 	{Path: "admin", IsDir: true},
-	{Path: "push-subs.json"},
-	{Path: "vapid-keys.json"},
 	// MCP server config — env / header / OAuth secrets stored cleartext.
 	{Path: "mcp.json", Family: true},
-	// The OAuth credentials KAS asks marotte to hold for it.
+	// What earlier versions kept outside the database. Nothing reads or deletes them any more, so they can lie there still.
 	{Path: "mcp-secrets.json", Family: true},
-	// The forge credential store and the connection records beside it (a
-	// client private key and a proxy URL with credentials can live there).
 	{Path: "forge-store", IsDir: true},
 	{Path: "forge-connections.json", Family: true},
-	// The agent engine's sign-in: refresh and access tokens and the client secret.
 	{Path: "signin.json", Family: true},
+	{Path: "push-subs.json"},
+	{Path: "vapid-keys.json"},
 }
 
 // Sensitive is the deny list rooted at one config directory. The file

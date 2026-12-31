@@ -271,32 +271,6 @@ tests:
         alertname: MarottePromptFailures
         exp_alerts: []
 
-  - name: MarotteSignInStagedCopyLeft fires for a refused save and not for a failed write
-    interval: 1m
-    input_series:
-      - series: 'marotte_signin_save_failures_total{job="marotte",instance="a:9847",backend="kiro",reason="staged_copy_left"}'
-        values: "0 0 1x20"
-      - series: 'marotte_signin_save_failures_total{job="marotte",instance="a:9847",backend="kiro",reason="write_failed"}'
-        values: "0 0 1x20"
-    alert_rule_test:
-      - eval_time: 2m
-        alertname: MarotteSignInStagedCopyLeft
-        exp_alerts: &staged_copy_left
-          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", backend: kiro, reason: staged_copy_left}
-            exp_annotations:
-              summary: "marotte refused to save a sign-in"
-              description: >
-                A file an earlier sign-in save left is still on disk, so every
-                sign-in change fails until it goes. marotte retries the cleanup.
-                The log line names the file, which you can delete inside the
-                container.
-      - eval_time: 15m
-        alertname: MarotteSignInStagedCopyLeft
-        exp_alerts: *staged_copy_left
-      - eval_time: 16m
-        alertname: MarotteSignInStagedCopyLeft
-        exp_alerts: []
-
   - name: MarotteSignInFailing fires while the state is failing and clears when it recovers
     interval: 1m
     input_series:

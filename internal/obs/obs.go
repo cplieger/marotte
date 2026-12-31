@@ -115,7 +115,7 @@ var (
 			"Kiro sign-in outage.", measure.UnitCount, []string{"class"},
 		measure.WithSeed(each(promptFailureClasses)...))
 	signInSaveFailures = measure.NewLabeledCounter("signin_save_failures_total",
-		"Sign-in changes the sign-in file could not take, by backend and reason.", measure.UnitCount,
+		"Sign-in changes that could not be saved, by backend and reason.", measure.UnitCount,
 		[]string{"backend", labelReason})
 	signInState = measure.NewLabeledGauge("signin_state",
 		"1 for the Kiro sign-in's current state and 0 for the others: ok, failing (renewals have failed for 2 "+
