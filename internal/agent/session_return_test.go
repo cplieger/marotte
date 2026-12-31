@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/signin"
 )
 
 // KAS lets only a run's launching session drive it, so a chat that left that session while the run was still going
