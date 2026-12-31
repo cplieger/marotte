@@ -344,19 +344,12 @@ function paintBanner(s: EngineStatus | null): void {
     clearBannerCodes(GLOBAL_BANNER, [PENDING_CODE]);
     return;
   }
-  showBanner(
-    GLOBAL_BANNER,
-    PENDING_CODE,
-    restartPendingText(s.restart.reasons),
-    "info",
-    false,
-    {
-      label: "Restart now",
-      onClick: () => {
-        void requestRestart();
-      },
+  showBanner(GLOBAL_BANNER, PENDING_CODE, restartPendingText(s.restart.reasons), "info", false, {
+    label: "Restart now",
+    onClick: () => {
+      void requestRestart();
     },
-  );
+  });
 }
 
 const HINT_CLASS = "engine-restart-hint";

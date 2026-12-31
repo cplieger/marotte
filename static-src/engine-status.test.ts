@@ -790,9 +790,7 @@ describe("engine-wide Settings rows", () => {
   });
 
   it("shows the inline Restart now only on the rows whose change is pending", () => {
-    paintEngineRows(
-      status({ restart: { pending: true, reasons: ["auto_routing"] } }),
-    );
+    paintEngineRows(status({ restart: { pending: true, reasons: ["auto_routing"] } }));
     const visible = (id: string): boolean =>
       document
         .querySelector(`#${id}-engine-hint .engine-restart-now`)
@@ -813,9 +811,7 @@ describe("engine-wide Settings rows", () => {
   });
 
   it("confirms before restarting from a row", async () => {
-    paintEngineRows(
-      status({ restart: { pending: true, reasons: ["auto_routing"] } }),
-    );
+    paintEngineRows(status({ restart: { pending: true, reasons: ["auto_routing"] } }));
     mockGet.mockResolvedValueOnce(status());
     mockConfirm.mockResolvedValueOnce(true);
     document
