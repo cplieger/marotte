@@ -1,7 +1,5 @@
 package marotte
 
-import "github.com/cplieger/go/httpwire"
-
 // KiroDefault is kiro-cli's own resolution of a setting marotte leaves unset: the value and the
 // configuration layer that set it. An empty Layer is KAS's built-in default, which no layer
 // states; LayerName is KAS's display name for Layer.
@@ -149,9 +147,9 @@ type AgentSettings struct {
 
 // EngineSettings apply when the agent engine restarts.
 type EngineSettings struct {
-	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none, null for what this
+	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none, nil for what this
 	// machine gives (EffectiveSettings.AgentCommandMemoryDefaultMiB).
-	AgentCommandMemoryMiB httpwire.Null[int] `json:"agent_command_memory_mib"`
+	AgentCommandMemoryMiB *int `json:"agent_command_memory_mib"`
 	// EngineHeapMiB is the engine's JavaScript heap limit, 0 for kiro-cli's own.
 	EngineHeapMiB int `json:"engine_heap_mib"`
 	// HighThroughput starts the engine on kiro-cli's bundled Node.js with internal/kasnode's flags.

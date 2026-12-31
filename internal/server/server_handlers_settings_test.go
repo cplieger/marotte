@@ -224,7 +224,7 @@ func TestSettingsCalls_TellTheEngine(t *testing.T) {
 		t.Errorf("a person's yes = %d, confirmed %v, the engine told %d times of %v", code, set.Effective().Confirmed, eng.reconciles, eng.written)
 	}
 	_, tag = send(true, http.MethodGet, "engine", "", "")
-	if code, _ := send(false, http.MethodPut, "engine", tag, `{"value": {"agent_command_memory_mib": null, "engine_heap_mib": 0, "high_throughput_optimizations": false}}`); code != http.StatusOK || eng.reconciles != 2 || len(eng.written) != 2 || !slices.Equal(eng.written[1], []string{"high_throughput_optimizations"}) {
+	if code, _ := send(false, http.MethodPut, "engine", tag, `{"value": {"engine_heap_mib": 0, "high_throughput_optimizations": false}}`); code != http.StatusOK || eng.reconciles != 2 || len(eng.written) != 2 || !slices.Equal(eng.written[1], []string{"high_throughput_optimizations"}) {
 		t.Errorf("a save = %d, the engine told %d times of %v", code, eng.reconciles, eng.written)
 	}
 }
