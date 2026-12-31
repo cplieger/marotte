@@ -19,6 +19,7 @@ import (
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/core/lifecycle"
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
@@ -127,6 +128,10 @@ type App struct {
 // Build constructs all services and wires them together. staticFS is the embedded
 // web UI; cfg must be treated as read-only from here on.
 func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
+	// Before anything that can refuse the start, so that its log says which version it was.
+	logctl.Install()
+	lifecycle.Begin(nil, "marotte", version.Build)
+
 	if err := validateConfig(ctx, cfg); err != nil {
 		return nil, fmt.Errorf("config validation failed:\n  %w", err)
 	}
@@ -136,8 +141,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	appCtx, stopApp := context.WithCancel(ctx)
 	built := false
 	defer cancelUnless(&built, stopApp)
-
-	logctl.Install()
 
 	// The three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
 	// session trees a sweep may delete and does not follow the config dir. After Install, or it
