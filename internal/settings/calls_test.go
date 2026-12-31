@@ -213,6 +213,45 @@ func TestCalls_AFileLeavesWhatItDoesNotName(t *testing.T) {
 	}
 }
 
+// The page shows what a file changes, and a yes is for exactly that.
+func TestCalls_AFileIsTakenInAsItWasChecked(t *testing.T) {
+	from := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, from, `{"chat_retention_days": 3, "theme": "light"}`)
+	_, _, file := call(t, from, true, http.MethodGet, "export", "", "")
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	s.CountsLosses(func(context.Context, int) (settingsapi.Loss, error) { return settingsapi.Loss{Count: 12}, nil })
+	check := func() (body, tag string) {
+		t.Helper()
+		status, a, body := call(t, s, true, http.MethodPost, "import/check", "", file)
+		if status != http.StatusOK {
+			t.Fatalf("the check = %d %s", status, body)
+		}
+		return body, a.Tag
+	}
+	before := valuesJSON(t, s)
+	body, tag := check()
+	for _, want := range []string{`"changed":{"chats":["chat_retention_days"]}`, `"chat_retention_days":3`, `"tables":[{"name":"remembered","removed":0,"added":1}]`, `"field":"chats.chat_retention_days","count":12`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the check = %s, want %s in it", body, want)
+		}
+	}
+	if valuesJSON(t, s) != before {
+		t.Error("the check changed something")
+	}
+
+	mustPatch(t, s, `{"debug_logs": true}`)
+	if status, a, _ := call(t, s, true, http.MethodPost, "import?tag="+tag, "", file); a.Code != "stale_version" || valuesJSON(t, s) == before {
+		t.Errorf("after another save = %d %s, want stale_version", status, a.Code)
+	}
+	if s.Chosen().ChatRetentionDays != 7 {
+		t.Error("the file was taken in all the same")
+	}
+	_, tag = check()
+	if status, _, body := call(t, s, true, http.MethodPost, "import?tag="+tag, "", file); status != http.StatusOK || s.Chosen().ChatRetentionDays != 3 {
+		t.Errorf("import = %d %s, %d days", status, body, s.Chosen().ChatRetentionDays)
+	}
+}
+
 // Only what a file changed waits for the next yes.
 func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
 	folder := t.TempDir()

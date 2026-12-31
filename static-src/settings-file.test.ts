@@ -27,6 +27,25 @@ const host = document.createElement("div");
 const dialog = (): HTMLDialogElement | null =>
   document.querySelector<HTMLDialogElement>("dialog.uip-ask[open]");
 
+/** What the server holds, and the tag it goes by. */
+let days = 30;
+let tag = 1;
+
+/** The answer to a file, as the server words it. */
+const answer = (over: object = {}): Response =>
+  Response.json({
+    changed: {},
+    after: {},
+    unknown: {},
+    tables: [],
+    warnings: [],
+    fields: {},
+    secrets_missing: [],
+    tag: `t${String(tag)}`,
+    ...over,
+  });
+let check: () => Response = answer;
+
 /** Each write sent, with its body. */
 const sent: [call: string, body: unknown][] = [];
 
@@ -45,10 +64,17 @@ afterAll(() => {
 
 beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation((path, init) => {
-    const { pathname } = new URL(String(path), location.href);
+    const { pathname, search } = new URL(String(path), location.href);
+    if (pathname === "/api/settings/import/check") {
+      return Promise.resolve(check());
+    }
     if (init?.method === "POST") {
-      sent.push([pathname, JSON.parse(String(init.body))]);
-      return Promise.resolve(Response.json({ sections: ["chats"] }));
+      sent.push([pathname + search, JSON.parse(String(init.body))]);
+      return Promise.resolve(
+        search === `?tag=t${String(tag)}`
+          ? Response.json({ sections: ["chats"] })
+          : Response.json({ code: "stale_version", message: "others now" }, { status: 412 }),
+      );
     }
     if (pathname === "/api/settings/changes") {
       const { searchParams } = new URL(String(path), location.href);
@@ -69,12 +95,10 @@ beforeEach(() => {
     return Promise.resolve(
       pathname === "/api/settings/chats"
         ? Response.json({
-            value: { chat_retention_days: 30, prune_step_logs: true, nightly_backup: true },
+            value: { chat_retention_days: days, prune_step_logs: true, nightly_backup: true },
             tag: "a",
           })
-        : pathname === "/api/settings/engine"
-          ? Response.json({ code: "internal_error", message: "no" }, { status: 500 })
-          : Response.json({ code: "not_found", message: "no" }, { status: 404 }),
+        : Response.json({ code: "internal_error", message: "no" }, { status: 500 }),
     );
   });
 });
@@ -92,63 +116,101 @@ function bringIn(text: string): void {
   m.pick.pop()?.(files.files);
 }
 
-const file = (chats: object, theme = "dark"): object => ({
+const other = {
   settings_file: 1,
   app: "marotte",
-  sections: { chats },
-  tables: { remembered: [{ name: "theme", value: theme }] },
-});
+  sections: { chats: { chat_retention_days: 3, later: 1 } },
+  tables: { remembered: [{ name: "theme", value: "light" }] },
+};
+const changes = (): Response =>
+  answer({
+    changed: { chats: ["chat_retention_days"], engine: [] },
+    after: { chats: { chat_retention_days: 3, prune_step_logs: true, nightly_backup: true } },
+    unknown: { chats: 1 },
+    tables: [{ name: "remembered", removed: 1, added: 1 }],
+    warnings: [{ code: "save_deletes", field: "chats.chat_retention_days", count: 12 }],
+  });
 
-it("shows what a file changes, and sends it only after a yes", async () => {
-  const other = file({ chat_retention_days: -1, prune_step_logs: true, later: 1 }, "light");
-  for (const press of ["cancel", "ok"]) {
-    bringIn(JSON.stringify(other));
-    await vi.waitFor(() => {
-      expect(dialog()?.querySelector("dl")?.innerText.split("\n")).toEqual([
-        "Theme",
-        "light, now dark",
-        "Days kept",
-        "forever, now 30 days",
-      ]);
-    });
-    expect(dialog()?.innerText).toContain("settings that this version does not know");
-    expect(sent).toEqual([]);
-    dialog()?.querySelector<HTMLButtonElement>(`.uip-ask-${press}`)?.click();
-    await vi.waitFor(() => {
-      expect(dialog()).toBeNull();
-    });
-  }
+const shown = (): string[] | undefined => dialog()?.querySelector("dl")?.innerText.split("\n");
+const press = (name: string): void => {
+  dialog()?.querySelector<HTMLButtonElement>(`.uip-ask-${name}`)?.click();
+};
+const threeDays = (now: string): unknown =>
+  expect.stringMatching(
+    new RegExp(`^3 days, now ${now}\\. This deletes 12 chats and workflows\\. Nothing is deleted`),
+  );
+
+it("shows what a file changes, and sends it only after a yes to exactly that", async () => {
+  check = changes;
+  bringIn(JSON.stringify(other));
   await vi.waitFor(() => {
-    expect(sent).toEqual([["/api/settings/import", other]]);
+    expect(shown()).toEqual(["Theme", "light, now dark", "Days kept", threeDays("30 days")]);
+  });
+  expect(dialog()?.innerText).toContain("settings that this version does not know");
+  press("cancel");
+  await vi.waitFor(() => {
+    expect(dialog()).toBeNull();
+  });
+  expect(sent).toEqual([]);
+
+  bringIn(JSON.stringify(other));
+  await vi.waitFor(() => {
+    expect(dialog()).not.toBeNull();
+  });
+  days = 60; // somewhere else, while the question is open
+  tag = 2;
+  press("ok");
+  await vi.waitFor(() => {
+    expect(dialog()?.innerText).toContain("has just changed, so look at them again");
+    expect(shown()).toContainEqual(threeDays("60 days"));
+  });
+  press("ok");
+  await vi.waitFor(() => {
+    expect(sent).toEqual([
+      ["/api/settings/import?tag=t1", other],
+      ["/api/settings/import?tag=t2", other],
+    ]);
+  });
+  await vi.waitFor(() => {
+    expect(dialog()).toBeNull();
   });
 });
 
 it.each([
-  ["no JSON", "a: 1"],
-  ["the file of another app", JSON.stringify({ ...file({}), app: "knell" })],
-  ["no sections", JSON.stringify({ app: "marotte" })],
-  ["a section that marotte does not have", JSON.stringify({ app: "marotte", sections: { x: {} } })],
-])("takes in nothing of %s", async (_name, text) => {
-  bringIn(text);
+  [
+    "a file that the server refuses",
+    (): Response =>
+      Response.json({ code: "settings_file_foreign", message: "no" }, { status: 422 }),
+    "mine.json is no file of marotte's settings that this version can read.",
+  ],
+  [
+    "a file while the settings cannot be read",
+    (): Response => Response.json({ code: "internal_error", message: "no" }, { status: 500 }),
+    "mine.json was not read: marotte cannot read its settings right now. Try again.",
+  ],
+  [
+    "a value that marotte does not take",
+    (): Response => answer({ fields: { "chats.chat_retention_days": { code: "malformed" } } }),
+    "mine.json has a value that marotte does not take: Days kept.",
+  ],
+  [
+    "a section that cannot be read now",
+    (): Response => answer({ changed: { engine: ["engine_heap_mib"] }, after: { engine: {} } }),
+    "marotte cannot read its settings right now. Try again.",
+  ],
+])("takes in nothing of %s", async (_name, said, words) => {
+  check = said;
+  bringIn("a: 1");
   await vi.waitFor(() => {
-    expect(m.error).toHaveBeenCalledWith(expect.stringContaining("mine.json is no file of"));
+    expect(m.error).toHaveBeenCalledWith(expect.stringContaining(words));
   });
   expect(sent).toEqual([]);
   expect(dialog()).toBeNull();
 });
 
-it("blames marotte and not the file when a section cannot be read", async () => {
-  bringIn(JSON.stringify({ app: "marotte", sections: { engine: {} } }));
-  await vi.waitFor(() => {
-    expect(m.error).toHaveBeenCalledWith(
-      "mine.json was not read: marotte cannot read its settings right now. Try again.",
-    );
-  });
-  expect(sent).toEqual([]);
-});
-
 it("says that a file with the settings of now changes nothing", async () => {
-  bringIn(JSON.stringify(file({ chat_retention_days: 30 })));
+  check = answer;
+  bringIn(JSON.stringify(other));
   await vi.waitFor(() => {
     expect(m.info).toHaveBeenCalledWith(expect.stringContaining("nothing changes"));
   });

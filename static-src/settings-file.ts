@@ -1,14 +1,22 @@
 // Settings > General > Settings as a file: one file out, one in, and what changed last.
 
 import { effect, el } from "@cplieger/reactive";
-import { importSettings, readSettingSection } from "./actions/settings.js";
+import { serverSentence } from "./actions/server-sentence.js";
+import { checkSettingsFile, importSettings, readSettingSection } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
 import { openFileDialog } from "./file-dialog.js";
 import { formatDateClock } from "./locale-time.js";
 import { flushWrites } from "./pending-writes.js";
 import { settingsAsShown, shownSettingsSignal } from "./persist.js";
-import { isRecord, readChanges, type Change, type Values } from "./settings-calls.js";
+import {
+  isRecord,
+  readChanges,
+  type Change,
+  type CheckedFile,
+  type Values,
+} from "./settings-calls.js";
+import { whatGoes } from "./settings-fewer-days.js";
 import { settingLabel, settingText } from "./settings-words.js";
 import * as toast from "./toast.js";
 
@@ -17,89 +25,111 @@ interface Row {
   readonly value: string;
 }
 
-/** One line for each of `next` that is another one in `now`. A name `now` does not have is counted in `unknown`. */
-function differences(now: Values, next: Values): { rows: Row[]; unknown: number } {
-  const rows: Row[] = [];
-  let unknown = 0;
-  for (const [key, value] of Object.entries(next)) {
-    if (!Object.hasOwn(now, key)) {
-      unknown++;
-    } else if (JSON.stringify(now[key]) !== JSON.stringify(value)) {
-      rows.push({
-        label: settingLabel(key),
-        value: `${settingText(key, value)}, now ${settingText(key, now[key])}`,
-      });
-    }
-  }
-  return { rows, unknown };
+/** One line for each of `fields` with its value in `next` and in `now`. */
+function rowsOf(fields: readonly string[], next: Values, now: Values): Row[] {
+  const keys = [...new Set(fields.map((path) => path.replace(/[.[].*$/, "")))];
+  return keys.map((key) => ({
+    label: settingLabel(key),
+    value: `${settingText(key, next[key])}, now ${settingText(key, now[key])}`,
+  }));
 }
 
-/** What the file remembers beside the settings, as names and values. */
-function rememberedIn(file: Values): Values {
-  const tables = file["tables"];
+/** What the file remembers beside the settings, where the check says that it is new. */
+function rememberedRows(file: unknown, c: CheckedFile): Row[] {
+  const tables = isRecord(file) ? file["tables"] : null;
   const rows = isRecord(tables) ? tables["remembered"] : null;
-  return Object.fromEntries(
-    (Array.isArray(rows) ? rows : [])
-      .filter(isRecord)
-      .map((r) => [String(r["name"]), r["value"]] as const),
+  const shown = settingsAsShown();
+  if (!Array.isArray(rows) || shown === null || !c.tables.includes("remembered")) {
+    return [];
+  }
+  const now: Values = { theme: shown.theme, last_merge_method: shown.last_merge_method };
+  const next: Values = Object.fromEntries(
+    rows.filter(isRecord).map((r) => [String(r["name"]), r["value"]] as const),
   );
+  return rowsOf(
+    Object.keys(next).filter((k) => Object.hasOwn(now, k) && next[k] !== now[k]),
+    next,
+    now,
+  );
+}
+
+/** What the server says `file` changes, with the values of now, or null when those cannot be read. */
+async function rowsIn(file: unknown, c: CheckedFile): Promise<Row[] | null> {
+  const all = rememberedRows(file, c);
+  for (const { section, fields, after } of c.changed) {
+    const now = await readSettingSection.dispatch({ section });
+    if (now === null) {
+      return null;
+    }
+    const loses = fields.flatMap((f) => {
+      const lost = c.losses.get(`${section}.${f}`);
+      return lost === undefined ? [] : [{ label: settingLabel(f), text: whatGoes(section, lost) }];
+    });
+    all.push(
+      ...rowsOf(fields, after, now.value).map((row) => {
+        const lost = loses.find((l) => l.label === row.label);
+        return lost === undefined ? row : { ...row, value: `${row.value}. ${lost.text}` };
+      }),
+    );
+  }
+  return all;
 }
 
 const FOREIGN = "is no file of marotte's settings that this version can read";
 const UNREAD = "was not read: marotte cannot read its settings right now. Try again";
 
-/** What `file` would change here, or why that cannot be said. The server checks the file itself. */
-async function preview(file: unknown): Promise<{ rows: Row[]; unknown: number } | string> {
-  const sections = isRecord(file) ? file["sections"] : null;
-  if (!isRecord(file) || file["app"] !== "marotte" || !isRecord(sections)) {
-    return FOREIGN;
-  }
-  const shown = settingsAsShown();
-  const all = [
-    differences(
-      { theme: shown?.theme, last_merge_method: shown?.last_merge_method },
-      rememberedIn(file),
-    ),
-  ];
-  for (const [name, next] of Object.entries(sections)) {
-    const now = await readSettingSection.dispatch({ section: name }).outcome;
-    if (now.status !== "success") {
-      return now.status === "error" && now.error.status === 404 ? FOREIGN : UNREAD;
-    }
-    if (!isRecord(next)) {
-      return FOREIGN;
-    }
-    all.push(differences(now.value.value, next));
-  }
-  return { rows: all.flatMap((d) => d.rows), unknown: all.reduce((n, d) => n + d.unknown, 0) };
-}
-
+/** Say what `picked` changes and bring it in for exactly that: when a setting changed meanwhile, say it anew. */
 async function bringIn(picked: File): Promise<void> {
-  flushWrites();
   let file: unknown = null;
   try {
     file = JSON.parse(await picked.text());
   } catch {
-    // told below
+    // The server says that it is none.
   }
-  const change = await preview(file);
-  if (typeof change === "string") {
-    toast.error(`${picked.name} ${change}.`);
-    return;
-  }
-  if (change.rows.length === 0) {
-    toast.info(`${picked.name} has the settings you have now, so nothing changes.`);
-    return;
-  }
-  const n = change.rows.length;
-  const yes = await confirm({
-    title: n === 1 ? "Change 1 setting?" : `Change ${String(n)} settings?`,
-    body: `This is what ${picked.name} changes. ${change.unknown > 0 ? "It also has settings that this version does not know, which stay out. " : ""}Where a setting deletes, trusts, shares or starts something, marotte asks you once more before it goes by it.`,
-    details: change.rows,
-    confirmLabel: "Import",
-  });
-  if (yes) {
-    await importSettings.dispatch({ file });
+  let note = "";
+  for (;;) {
+    flushWrites();
+    const checked = await checkSettingsFile.dispatch({ file }).outcome;
+    if (checked.status !== "success") {
+      if (checked.status === "error") {
+        const why = checked.error.status === 422 ? FOREIGN : UNREAD;
+        toast.error(`${picked.name} ${why}.`);
+      }
+      return;
+    }
+    const c = checked.value;
+    if (c.refused.length > 0) {
+      const what = [...new Set(c.refused.map((p) => settingLabel(p.replace(/^[^.]*\./, ""))))];
+      toast.error(`${picked.name} has a value that marotte does not take: ${what.join(", ")}.`);
+      return;
+    }
+    const rows = await rowsIn(file, c);
+    if (rows === null) {
+      toast.error("marotte cannot read its settings right now. Try again.");
+      return;
+    }
+    if (rows.length === 0) {
+      toast.info(`${picked.name} has the settings you have now, so nothing changes.`);
+      return;
+    }
+    const yes = await confirm({
+      title: rows.length === 1 ? "Change 1 setting?" : `Change ${String(rows.length)} settings?`,
+      body: `${note}This is what ${picked.name} changes. ${c.unknown > 0 ? "It also has settings that this version does not know, which stay out. " : ""}Where a setting deletes, trusts, shares or starts something, marotte asks you once more before it goes by it.`,
+      details: rows,
+      confirmLabel: "Import",
+    });
+    if (!yes) {
+      return;
+    }
+    const sent = await importSettings.dispatch({ file, tag: c.tag }).outcome;
+    if (sent.status !== "error") {
+      return;
+    }
+    if (sent.error.code !== "stale_version") {
+      toast.error(serverSentence(sent.error, "Could not import the settings"));
+      return;
+    }
+    note = "A setting has just changed, so look at them again. ";
   }
 }
 
