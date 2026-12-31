@@ -16,6 +16,7 @@ func TestLoad_TheLogQuotesNothingSaved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, newFake(nil, "cb", "_test/auth/token"))
 			h.close()
+			h.makeKey()
 			h.sql(`insert into kiro_sign_ins(backend, lapsed, credential) values(?, 0, ?)`, row[0], row[1])
 			logs := capture.Default(t)
 			h.open()

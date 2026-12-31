@@ -43,10 +43,7 @@ func TestLoad_AnUnusableSignInIsKeptUntilASignInReplacesIt(t *testing.T) {
 		name string
 	}{
 		{name: "sealed with another key", put: func(h *harness) {
-			// Its own key file is there: a lost one would be a key that cannot be read.
-			if _, err := h.keys.Sealer(h.t.Context()); err != nil {
-				h.t.Fatal(err)
-			}
+			h.makeKey()
 			h.v.keys = testsupport.SetupDB(h.t, Part).Keys()
 			put(h, "cb", "alice")
 		}},
@@ -578,6 +575,48 @@ func TestRefresh_TheLastSaveAtTheShutdownSavesARenewal(t *testing.T) {
 	h.reopen()
 	if a := h.mustAnswer("cb"); a.Token != "rotated" {
 		t.Errorf("after the restart answered %q, want the renewal", a.Token)
+	}
+}
+
+// TestRefresh_ARenewalThatEndsAfterTheShutdownIsSaved: the provider has rotated the refresh token by then, so the next
+// start needs the new one, whether the worker has made its last save or is still at it with the record of before.
+func TestRefresh_ARenewalThatEndsAfterTheShutdownIsSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		held bool
+	}{{name: "after the last save"}, {name: "during the last save", held: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fb := newFake(nil, "cb", "_test/auth/token")
+				h := newTimedHarness(t, time.Hour, verdictWait, fb)
+				h.signIn(fb, approval{cred: credOf(t, staleAccount(h, "alice"))})
+				release := func() {}
+				if tc.held {
+					h.file.set(failNext(1))
+					h.mustAnswer("cb")
+					synctest.Wait()
+					h.clk.advance(time.Hour)
+					_, release = h.file.hold(t)
+				}
+				provider := make(chan struct{})
+				fb.setRefresh(func(_ context.Context, c fakeCred) (fakeCred, error) {
+					<-provider
+					c.Token, c.Expiry = "last", h.clk.now().Add(time.Hour)
+					return c, nil
+				})
+				go h.v.Answer(t.Context(), h.v.Admit("cb"))
+				synctest.Wait()
+				h.cancel()
+				synctest.Wait()
+				close(provider)
+				synctest.Wait()
+				release()
+				h.v.Wait()
+				if got := h.savedToken("cb"); got != "last" {
+					t.Errorf("a restart reads the token %q, want the last renewal's", got)
+				}
+			})
+		})
 	}
 }
 

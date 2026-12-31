@@ -462,6 +462,14 @@ func (h *harness) sql(statement string, args ...any) {
 	}
 }
 
+// makeKey makes the key file, as the first save does: a sealed row without one is a lost key.
+func (h *harness) makeKey() {
+	h.t.Helper()
+	if _, err := h.keys.Sealer(h.t.Context()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 // sealedFor is the credential saved for id as it is sealed, "" for none.
 func (h *harness) sealedFor(id BackendID) (out string) {
 	h.t.Helper()
