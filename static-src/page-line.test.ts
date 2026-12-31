@@ -1,10 +1,16 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import indexHtml from "../static/index.html?raw";
+import type * as LocaleTime from "./locale-time.js";
 import * as page from "./page-line.js";
+import type * as SSEAdapter from "./sse-adapter.js";
 
 const reconnectStream = vi.hoisted(() => vi.fn());
-vi.mock("./sse-adapter.js", () => ({ reconnectStream }));
-vi.mock("./locale-time.js", () => ({
+vi.mock("./sse-adapter.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SSEAdapter>()),
+  reconnectStream,
+}));
+vi.mock("./locale-time.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof LocaleTime>()),
   formatClock: (ms: number) => `clock ${String(ms)}`,
   formatDateClock: (ms: number) => `date ${String(ms)}`,
 }));
