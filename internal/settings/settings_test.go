@@ -73,7 +73,7 @@ func plant(t *testing.T, f openFile, section, body string) {
 func valuesJSON(t *testing.T, s *Store) string {
 	t.Helper()
 	e := s.Effective()
-	e.SettingsEpoch, e.SettingsRevision, e.Confirmed = 0, 0, false
+	e.SettingsEpoch, e.SettingsRevision, e.Confirmed, e.SettingsReadable = 0, 0, false, false
 	b, err := json.Marshal([]any{s.Now(), e})
 	if err != nil {
 		t.Fatal(err)

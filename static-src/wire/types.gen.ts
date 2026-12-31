@@ -1405,6 +1405,11 @@ export interface EffectiveSettings {
    * marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
    */
   confirmed: boolean;
+  /**
+   * SettingsReadable is false when marotte could not read its settings: these are the standard ones then, and nothing
+   * can be saved or confirmed until a restart.
+   */
+  settings_readable: boolean;
   /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
   model_picker: ModelPicker | null;
   /**

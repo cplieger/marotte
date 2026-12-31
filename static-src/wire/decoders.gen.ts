@@ -1383,6 +1383,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     additional_directories_refused: own(o, "additional_directories_refused") === null ? {} : decodeRecord(own(o, "additional_directories_refused"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.additional_directories_refused"),
     rejected_values: own(o, "rejected_values") === null ? {} : decodeRecord(own(o, "rejected_values"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.rejected_values"),
     confirmed: reqBool(o, "confirmed", "$.effective_settings"),
+    settings_readable: reqBool(o, "settings_readable", "$.effective_settings"),
     model_picker: own(o, "model_picker") === null ? null : decodeModelPicker(reqRaw(o, "model_picker", "$.effective_settings")),
     theme: reqStr(o, "theme", "$.effective_settings"),
     last_merge_method: reqStr(o, "last_merge_method", "$.effective_settings"),

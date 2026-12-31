@@ -79,6 +79,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     settings_epoch: 0,
     settings_revision: 0,
     confirmed: true,
+    settings_readable: true,
     hook_status_shown: true,
     ...overrides,
   };

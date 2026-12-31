@@ -338,6 +338,7 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		RejectedKeys:                 append([]string{}, st.rejected()...),
 		RejectedValues:               map[string]string{},
 		Confirmed:                    s.Known() && st.confirmed,
+		SettingsReadable:             s.Known(),
 		// Never nil, which would be null on the wire.
 		AdditionalDirectoriesRefused: map[string]string{},
 		EffortDefaults:               map[string]string{},

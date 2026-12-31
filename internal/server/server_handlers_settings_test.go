@@ -88,7 +88,10 @@ func TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid(t *testing.T) {
 		if got["confirmed"] != (name == "a new file") {
 			t.Errorf("%s: confirmed = %v", name, got["confirmed"])
 		}
-		for _, key := range []string{"confirmed", "settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
+		if got["settings_readable"] != (name == "a new file") {
+			t.Errorf("%s: settings_readable = %v", name, got["settings_readable"])
+		}
+		for _, key := range []string{"confirmed", "settings_readable", "settings_epoch", "agent_command_memory_mib", "agent_command_memory_default_mib"} {
 			delete(got, key)
 			delete(want, key)
 		}

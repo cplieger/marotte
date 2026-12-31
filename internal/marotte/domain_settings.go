@@ -236,6 +236,9 @@ type EffectiveSettings struct {
 	// Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
 	// marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
 	Confirmed bool `json:"confirmed"`
+	// SettingsReadable is false when marotte could not read its settings: these are the standard ones then, and nothing
+	// can be saved or confirmed until a restart.
+	SettingsReadable bool `json:"settings_readable"`
 	// ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them.
 	ModelPicker *ModelPicker `json:"model_picker"`
 	// Theme is "", "dark", "light" or "system". The empty string is a REAL value
