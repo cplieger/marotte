@@ -1225,6 +1225,22 @@ label.toggle-inline:has(> .toggle) {
   border-radius: var(--r);
 }
 
+/* Above the rows a failed read left standing, or alone (read-failed.ts). */
+.read-failed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  background: color-mix(in srgb, var(--c-yellow) 8%, var(--c-bg-primary));
+  color: var(--c-yellow);
+  font-size: var(--fs-sm);
+
+  & > button {
+    flex-shrink: 0;
+  }
+}
+
 /* A list with nothing in it draws ONE boundary, not two.
 
    `.list-container` paints a solid border plus a border-COLOURED background

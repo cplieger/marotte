@@ -597,9 +597,9 @@ func TestProviderCheckVerdicts_MatchTheStatedScope(t *testing.T) {
 		kind                    Kind
 		running, failed, passed string
 	}{
-		{openedAtGitHub, "GitHub", "", "https://github.com", KindGitHub, "pending", "failure", "success"},
-		{openedAtGitLab, "GitLab", "", "https://gitlab.com", KindGitLab, "RUNNING", "FAILED", "SUCCESS"},
-		{openedAtGitea, "Gitea", "gitea.example", "https://gitea.example", KindGitea, "pending", "failure", "success"},
+		{openedAtGitHub, "GitHub", "", "https://github.com", kindGitHub, "pending", "failure", "success"},
+		{openedAtGitLab, "GitLab", "", "https://gitlab.com", kindGitLab, "RUNNING", "FAILED", "SUCCESS"},
+		{openedAtGitea, "Gitea", "gitea.example", "https://gitea.example", kindGitea, "pending", "failure", "success"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

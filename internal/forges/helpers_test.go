@@ -82,17 +82,17 @@ func specFor(kind Kind, host string) spec {
 }
 
 func githubRecord() spec {
-	s := specFor(KindGitHub, "github.com")
+	s := specFor(kindGitHub, "github.com")
 	s.WebBaseURL = githubOrigin
 	return s
 }
 
-func gitlabRecord() spec { return specFor(KindGitLab, "gitlab.com") }
+func gitlabRecord() spec { return specFor(kindGitLab, "gitlab.com") }
 
-func codebergRecord() spec { return specFor(KindCodeberg, "codeberg.org") }
+func codebergRecord() spec { return specFor(kindCodeberg, "codeberg.org") }
 
 func localGiteaRecord() spec {
-	s := specFor(KindGitea, "127.0.0.1:3000")
+	s := specFor(kindGitea, "127.0.0.1:3000")
 	s.WebBaseURL, s.PlaintextHTTP, s.PrivateAddresses = "http://127.0.0.1:3000", true, true
 	return s
 }

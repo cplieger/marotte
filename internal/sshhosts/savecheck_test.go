@@ -52,8 +52,8 @@ func TestSaveRefusesOverriddenEachField(t *testing.T) {
 			if got := readFile(t, filepath.Join(dir, "config")); got != "Include config.d/*.conf\n" {
 				t.Fatalf("config = %q", got)
 			}
-			body := refusalBody(errOverridden, ReasonOverridden, err)
-			if body.Code != ReasonOverridden || len(body.Fields) != len(ov.Fields) {
+			body := refusalBody(errOverridden, reasonOverridden, err)
+			if body.Code != reasonOverridden || len(body.Fields) != len(ov.Fields) {
 				t.Fatalf("body = %+v", body)
 			}
 		})
@@ -160,7 +160,7 @@ func TestSaveRefusesUnsupportedConfig(t *testing.T) {
 	if !errors.Is(err, errConfigUnsupported) {
 		t.Fatalf("err = %v, want config_unsupported", err)
 	}
-	body := refusalBody(errConfigUnsupported, ReasonConfigUnsupported, err)
+	body := refusalBody(errConfigUnsupported, reasonConfigUnsupported, err)
 	if body.Directive != kwMatch || body.Criterion != "exec" || body.Line != 2 || body.File != configName {
 		t.Fatalf("body = %+v", body)
 	}
@@ -186,7 +186,7 @@ func TestSaveNamesUnreadableFile(t *testing.T) {
 	if !errors.Is(err, errConfigUnreadable) {
 		t.Fatalf("err = %v, want config_unreadable", err)
 	}
-	if body := refusalBody(errConfigUnreadable, ReasonConfigUnreadable, err); body.File != "config.d/00-a.conf" {
+	if body := refusalBody(errConfigUnreadable, reasonConfigUnreadable, err); body.File != "config.d/00-a.conf" {
 		t.Fatalf("file = %q, want config.d/00-a.conf", body.File)
 	}
 	if got := fileOrAbsent(t, filepath.Join(dir, managedName)); got != "<absent>" {

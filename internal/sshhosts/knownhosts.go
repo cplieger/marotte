@@ -43,7 +43,7 @@ const forcedClient = "StrictHostKeyChecking yes\nUpdateHostKeys no\nCheckHostIP 
 	"VerifyHostKeyDNS no\nControlMaster no\nControlPath none\nControlPersist no\nIdentityAgent none\n" +
 	"AddKeysToAgent no\nForwardAgent no\nBatchMode yes\nConnectTimeout 5\n"
 
-// stateMovedError is a trust refused because a fresh scan is not ScanNew; Scan is that scan.
+// stateMovedError is a trust refused because a fresh scan is not scanNew; Scan is that scan.
 type stateMovedError struct {
 	Scan Scan
 }
@@ -528,7 +528,7 @@ func compare(keys []presentedKey, hl hostLines) ScanState {
 	matched, mismatched, personal := false, false, false
 	for _, k := range keys {
 		if slices.ContainsFunc(hl.revoked, func(r presentedKey) bool { return bytes.Equal(r.blob, k.blob) }) {
-			return ScanRevoked
+			return scanRevoked
 		}
 		sameType, match := false, false
 		for _, p := range all {
@@ -543,13 +543,13 @@ func compare(keys []presentedKey, hl hostLines) ScanState {
 	}
 	switch {
 	case len(all) == 0:
-		return ScanNew
+		return scanNew
 	case !matched || mismatched:
-		return ScanChanged
+		return scanChanged
 	case personal:
-		return ScanPinned
+		return scanPinned
 	}
-	return ScanNew
+	return scanNew
 }
 
 // scanResolved scans the host behind r, returning the keys it presented for Trust to append.
@@ -568,7 +568,7 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 		scan.Keys = append(scan.Keys, HostKey{Type: k.typ, Fingerprint: fingerprint(k.blob)})
 	}
 	if len(keys) == 0 {
-		scan.State, scan.Detail = ScanUnreachable, textsafe.SanitizeSingleLineBounded(detail, maxDetailBytes)
+		scan.State, scan.Detail = scanUnreachable, textsafe.SanitizeSingleLineBounded(detail, maxDetailBytes)
 		return scan, nil, nil
 	}
 	scan.State = compare(keys, hl)
@@ -577,13 +577,13 @@ func (s *Service) scanResolved(ctx context.Context, alias string, r *resolved) (
 		return Scan{}, nil, err
 	}
 	if revoked {
-		scan.State = ScanRevoked
+		scan.State = scanRevoked
 	}
 	return scan, keys, nil
 }
 
 // scan reads the host keys alias presents and compares them with known_hosts. A host that answers with no key is
-// ScanUnreachable with a nil error. A pinned answer, on which the client connects, first syncs known_hosts. It
+// scanUnreachable with a nil error. A pinned answer, on which the client connects, first syncs known_hosts. It
 // answers a gate refusal (requireAlias, resolveGated), errResolveFailed, errSSHUnavailable or a sync error.
 func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 	if err := s.requireAlias(ctx, alias); err != nil {
@@ -594,7 +594,7 @@ func (s *Service) scan(ctx context.Context, alias string) (Scan, error) {
 		return Scan{}, err
 	}
 	scan, _, err := s.scanResolved(ctx, alias, &r)
-	if err != nil || scan.State != ScanPinned {
+	if err != nil || scan.State != scanPinned {
 		return scan, err
 	}
 	s.mu.Lock()
@@ -649,7 +649,7 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if scan.State != ScanNew {
+	if scan.State != scanNew {
 		return Scan{}, s.stateMoved(scan)
 	}
 	// The scan ran unlocked; another trust or ssh itself may have pinned the host since.
@@ -657,7 +657,7 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 	if err != nil {
 		return Scan{}, err
 	}
-	if state := compare(keys, hl); state != ScanNew {
+	if state := compare(keys, hl); state != scanNew {
 		scan.State = state
 		return Scan{}, s.stateMoved(scan)
 	}
@@ -665,14 +665,14 @@ func (s *Service) trust(ctx context.Context, alias, pattern string, fps []string
 		return Scan{}, err
 	}
 	s.logger.Info("ssh: host key pinned", "alias", alias, "host", r.pattern)
-	scan.State = ScanPinned
+	scan.State = scanPinned
 	return scan, nil
 }
 
 // stateMoved is the refusal for scan; a pinned one first syncs known_hosts, since the pin may be the visible but
 // unsynced append of a Trust that stopped before its sync.
 func (s *Service) stateMoved(scan Scan) error {
-	if scan.State == ScanPinned {
+	if scan.State == scanPinned {
 		if err := s.syncKnownHosts(); err != nil {
 			return err
 		}
@@ -760,10 +760,10 @@ var checkMarkers = []struct {
 	code    CheckCode
 	markers []string
 }{
-	{CheckHostKeyChanged, []string{"REMOTE HOST IDENTIFICATION HAS CHANGED", "REVOKED HOST KEY"}},
-	{CheckHostKeyUnknown, []string{"Host key verification failed", "host key is known"}},
-	{CheckAuthRefused, []string{"Permission denied", "No more authentication methods"}},
-	{CheckUnreachable, []string{
+	{checkHostKeyChanged, []string{"REMOTE HOST IDENTIFICATION HAS CHANGED", "REVOKED HOST KEY"}},
+	{checkHostKeyUnknown, []string{"Host key verification failed", "host key is known"}},
+	{checkAuthRefused, []string{"Permission denied", "No more authentication methods"}},
+	{checkUnreachable, []string{
 		"timed out", "Connection refused", "No route to host", "Could not resolve hostname", "Network is unreachable",
 	}},
 }
@@ -776,7 +776,7 @@ func classify(stderr string) CheckCode {
 			}
 		}
 	}
-	return CheckFailed
+	return checkFailed
 }
 
 // check runs "true" on alias in batch mode with ~/.ssh/known_hosts the only source of positive trust: the global
@@ -825,10 +825,10 @@ func (s *Service) check(ctx context.Context, alias, pattern string) (CheckResult
 		if timedOut, ferr := runFailure(ctx, err); !timedOut {
 			return CheckResult{}, ferr
 		}
-		return CheckResult{Code: CheckUnreachable, Detail: detailTimedOut}, nil
+		return CheckResult{Code: checkUnreachable, Detail: detailTimedOut}, nil
 	}
 	if out.Exit == 0 {
-		return CheckResult{Code: CheckOK}, nil
+		return CheckResult{Code: checkOK}, nil
 	}
 	return CheckResult{Code: classify(string(out.Stderr)), Detail: lastLine(out.Stderr)}, nil
 }

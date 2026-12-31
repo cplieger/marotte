@@ -25,7 +25,7 @@ func TestSignOut_TheRowTheTokenAndGitsHelperGo(t *testing.T) {
 	h.net.github(t)
 	const foreign = "!/usr/bin/gh auth git-credential"
 	writeGitConfig(t, os.Getenv("GIT_CONFIG_GLOBAL"), "[credential \""+githubOrigin+"\"]\n\thelper =\n\thelper = "+foreign+"\n")
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	if got := helperValuesFor(t, githubOrigin); len(got) != 4 {
 		t.Fatalf("Setup: credential.%s.helper = %q, want the foreign pair then marotte's", githubOrigin, got)
 	}
@@ -54,7 +54,7 @@ func TestSignOut_TheRowTheTokenAndGitsHelperGo(t *testing.T) {
 	h.restart(t)
 	h.assertNothingLeft(t)
 
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-2", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-2", "")
 	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {
 		t.Errorf("row after signing in again = %+v, want connected", got)
 	}
@@ -78,16 +78,16 @@ func TestSignOut_LeavesAPastedTokenAlone(t *testing.T) {
 		open             func(t *testing.T, n *internet)
 		kind             Kind
 	}{
-		{"GitHub", "", "https://github.com/settings/tokens", func(t *testing.T, n *internet) { n.github(t) }, KindGitHub},
+		{"GitHub", "", "https://github.com/settings/tokens", func(t *testing.T, n *internet) { n.github(t) }, kindGitHub},
 		{"GitLab", "", "https://gitlab.com/-/user_settings/personal_access_tokens", func(t *testing.T, n *internet) {
 			n.gitlab(t, "gitlab.com")
-		}, KindGitLab},
+		}, kindGitLab},
 		{"Gitea", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductGitea)
-		}, KindGitea},
+		}, kindGitea},
 		{"Forgejo", "git.test", "https://git.test/user/settings/applications", func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductForgejo)
-		}, KindGitea},
+		}, kindGitea},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,9 +110,9 @@ func TestSignOut_LeavesAPastedTokenAlone(t *testing.T) {
 func TestSignOut_AnotherAccountMeanwhileStays(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-a", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-a", "")
 	before := viewFor(t, h.m, ghID).Account
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-b", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-b", "")
 
 	rec := h.do(t, http.MethodDelete, githubRowPath+"?account="+before, "")
 	if body := decodeBody(t, rec); rec.Code != http.StatusConflict || body["code"] != codeAccountChanged {
@@ -133,12 +133,12 @@ func TestTokenPage(t *testing.T) {
 		want string
 		at   record
 	}{
-		{"https://github.com/settings/tokens", record{Kind: KindGitHub, Host: "github.com"}},
-		{"https://github.com/settings/applications", record{Kind: KindGitHub, Host: "github.com", Browser: true}},
-		{"https://gitlab.com/-/user_settings/personal_access_tokens", record{Kind: KindGitLab, Host: "gitlab.com"}},
-		{"https://gitlab.com/-/user_settings/applications", record{Kind: KindGitLab, Host: "gitlab.com", Browser: true}},
-		{"http://git.test:3000/user/settings/applications", record{Kind: KindGitea, Host: "git.test:3000", WebBaseURL: "http://git.test:3000/"}},
-		{"https://codeberg.org/user/settings/applications", record{Kind: KindCodeberg, Host: "codeberg.org"}},
+		{"https://github.com/settings/tokens", record{Kind: kindGitHub, Host: "github.com"}},
+		{"https://github.com/settings/applications", record{Kind: kindGitHub, Host: "github.com", Browser: true}},
+		{"https://gitlab.com/-/user_settings/personal_access_tokens", record{Kind: kindGitLab, Host: "gitlab.com"}},
+		{"https://gitlab.com/-/user_settings/applications", record{Kind: kindGitLab, Host: "gitlab.com", Browser: true}},
+		{"http://git.test:3000/user/settings/applications", record{Kind: kindGitea, Host: "git.test:3000", WebBaseURL: "http://git.test:3000/"}},
+		{"https://codeberg.org/user/settings/applications", record{Kind: kindCodeberg, Host: "codeberg.org"}},
 	}
 	for _, tc := range cases {
 		if got := tokenPage(&tc.at); got != tc.want {
@@ -150,7 +150,7 @@ func TestTokenPage(t *testing.T) {
 func TestSignOut_AFullDiskKeepsEverything(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	empty := fillDisk(t, h.m)
 
 	if rec := h.do(t, http.MethodDelete, githubRowPath, ""); rec.Code != http.StatusInternalServerError {
@@ -171,7 +171,7 @@ func TestSignOut_AFullDiskKeepsEverything(t *testing.T) {
 func TestSignOut_Refusals(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	if rec := h.do(t, http.MethodDelete, "/api/forges/not-an-id", ""); rec.Code != http.StatusBadRequest {
 		t.Errorf("DELETE of a word that is no id = %d %s, want 400", rec.Code, rec.Body)
 	}
@@ -190,7 +190,7 @@ func TestSignOut_Refusals(t *testing.T) {
 func TestSignOut_IsFinishedWhenThePageGoes(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	file := filepath.Join(h.home, ".git-credentials")
 	writeFixture(t, file, "https://alice:old@github.com\n")
 	ctx, cancel := context.WithCancel(t.Context())

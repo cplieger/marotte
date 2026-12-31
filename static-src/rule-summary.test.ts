@@ -54,6 +54,18 @@ describe("the server's phrases", () => {
   });
 });
 
+describe("a git trigger that is not filled in yet", () => {
+  it("says … for what is missing", () => {
+    const half = (kind: RuleTrigger["kind"]): RuleTrigger => ({
+      git: { minutes: 5 },
+      id: "t",
+      kind,
+    });
+    expect(triggerPhrase(half("run_concluded"), CATALOG)).toBe("a workflow … in …");
+    expect(triggerPhrase(half("pr_opened"), CATALOG)).toBe("a pull request opens in …");
+  });
+});
+
 describe("the Clock setting", () => {
   it("reads a time of day on a 24-hour clock under en-GB", () => {
     expect(triggerPhrase(weekdays9, CATALOG)).toBe("weekdays at 09:00");

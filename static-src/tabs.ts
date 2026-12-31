@@ -3623,6 +3623,7 @@ function beginTabRename(node: HTMLElement, id: string): void {
     className: "tab-name-input",
     maxLength: MAX_CHAT_NAME_UNITS,
     value: before,
+    placeholder: "Automatic name",
     "aria-label": "Chat name",
   }) as HTMLInputElement;
   let done = false;
@@ -3634,7 +3635,8 @@ function beginTabRename(node: HTMLElement, id: string): void {
     const name = input.value.trim();
     input.remove();
     nameEl.hidden = false;
-    if (commit && name !== "" && name !== before) {
+    // An empty name gives the chat its automatic one back.
+    if (commit && name !== before) {
       void renameChat.dispatch({ chatID, name });
     }
   };

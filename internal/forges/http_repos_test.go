@@ -166,7 +166,7 @@ func patGitHub(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	return h
 }
 

@@ -21,7 +21,12 @@ import { ensureTool } from "./actions/tools.js";
 import { apiBlobOrError, apiGet, apiGetOrError, apiPost, apiPostRawOrError } from "./api-client.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo, ensureBannerStack, nextTask } from "./__test-helpers__/build-skew.js";
+import {
+  connectTo,
+  ensurePageLine,
+  nextTask,
+  pageLineText,
+} from "./__test-helpers__/build-skew.js";
 import { error as toastError } from "./toast.js";
 import { send } from "./transport.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
@@ -60,10 +65,6 @@ function setVisibility(v: DocumentVisibilityState): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-function bannerText(): string {
-  return document.querySelector("#banner-stack .banner-msg")?.textContent ?? "";
-}
-
 /** The page's first answer, from process A, so the page belongs to A. */
 async function startOnA(): Promise<void> {
   serving = EPOCH_A;
@@ -94,7 +95,7 @@ beforeEach(() => {
     const sent = status === 409 ? '{"error":"refused","code":"conflict"}' : body;
     return Promise.resolve(new Response(sent, { status, headers }));
   });
-  ensureBannerStack();
+  ensurePageLine();
   _setReloadForTest(() => {
     reloads++;
   });
@@ -128,7 +129,7 @@ describe("a read answered by another process", () => {
 
     expect(await readRows.dispatch(undefined).outcome).toEqual({ status: "cancelled" });
     expect(readSettled).not.toHaveBeenCalled();
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
   });
 });
 
@@ -159,7 +160,7 @@ describe("a read sent as a POST", () => {
       status: "success",
       value: { kind: "granted", grant: GRANT },
     });
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
   });
 
   it("is not sent once reads stop: a preview grant settles cancelled with no grant", async () => {
@@ -243,7 +244,7 @@ describe("a write answered by another process", () => {
     requests = [];
     expect(await apiGet("/api/chats")).toBeNull();
     expect(requests).toEqual([]);
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
   }
 
   it("as the first answer from it settles an action with its success, and stops reads", async () => {
@@ -301,7 +302,7 @@ describe("a write answered by another process", () => {
 
     const saved = saveRow.dispatch(undefined).outcome;
     await vi.waitFor(() => {
-      expect(bannerText()).toBe(RESTARTED);
+      expect(pageLineText()).toBe(RESTARTED);
     });
     await nextTask();
     expect(reloads).toBe(0);
@@ -358,10 +359,10 @@ describe("an answer naming no process", () => {
     serving = null;
 
     expect(await apiGet("/api/chats")).toEqual({ n: 1 });
-    expect(bannerText()).toBe("");
+    expect(pageLineText()).toBe("");
     serving = EPOCH_B;
     expect(await apiGet("/api/chats")).toBeNull();
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
   });
 });
 
@@ -375,7 +376,7 @@ describe("a restart", () => {
     requests = [];
     expect(await apiGet("/api/chats")).toBeNull();
     expect(requests).toEqual([]);
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
     setVisibility("hidden");
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
@@ -387,10 +388,10 @@ describe("a restart", () => {
     serving = EPOCH_B;
     connectTo(OTHER_BUILD);
     await apiPost("/api/file", {});
-    expect(bannerText()).toBe(UPDATED);
+    expect(pageLineText()).toBe(UPDATED);
 
     connectTo(__BUILD_STAMP__);
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
     expect(await apiGet("/api/chats")).toBeNull();
   });
 
@@ -400,7 +401,7 @@ describe("a restart", () => {
     await startOnA();
     serving = EPOCH_B;
     await apiPost("/api/file", {});
-    expect(bannerText()).toBe(RESTARTED_SAVE_FIRST);
+    expect(pageLineText()).toBe(RESTARTED_SAVE_FIRST);
 
     setVisibility("hidden");
     await nextTask();
@@ -420,7 +421,7 @@ describe("a restart", () => {
     serving = EPOCH_A;
     await apiPost("/api/file", {});
 
-    expect(bannerText()).toBe(RESTARTED);
+    expect(pageLineText()).toBe(RESTARTED);
     expect(await apiGet("/api/chats")).toBeNull();
   });
 });

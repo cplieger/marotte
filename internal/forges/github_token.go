@@ -17,7 +17,7 @@ func dotcomGitHub(hs []readHandle) (readHandle, bool) {
 	for i := range hs {
 		h := &hs[i]
 		api := strings.TrimSuffix(h.apiBase, "/")
-		if h.kind == KindGitHub && urlform.EqualASCIIFold(h.host, KindGitHub.defaultHost()) &&
+		if h.kind == kindGitHub && urlform.EqualASCIIFold(h.host, kindGitHub.defaultHost()) &&
 			(api == "" || urlform.EqualASCIIFold(api, dotcomAPIBase)) {
 			return *h, true
 		}

@@ -555,6 +555,7 @@ function renameForm(): HTMLElement {
     className: "chat-opt-input",
     maxLength: MAX_CHAT_NAME_UNITS,
     value: current,
+    placeholder: "Automatic name",
     "aria-label": "Chat name",
   }) as HTMLInputElement;
   const form = el(
@@ -570,11 +571,8 @@ function renameForm(): HTMLElement {
       toast.error("Open a chat first, then rename it");
       return;
     }
+    // An empty name gives the chat its automatic one back.
     const name = input.value.trim();
-    if (name === "") {
-      chatNotice(session.id, "Type a name first", "error");
-      return;
-    }
     form.remove();
     collapseAll();
     if (name !== session.name) {

@@ -700,6 +700,8 @@ type Chat struct {
 	// NameSetByUser marks Name as the user's own: no other title overwrites it, and
 	// every KAS session the chat opens is renamed to it.
 	NameSetByUser bool `json:"name_set_by_user,omitempty"`
+	// AutoName is the automatic name the user's own took the place of. Server-internal.
+	AutoName string `json:"auto_name,omitempty"`
 	// Tangent marks a chat whose session KAS forked from another chat's, which is what offers a
 	// merge back; a fork that fell back to a fresh session is not one. Which chat it merges into
 	// is KAS's parent session link, never this record.
@@ -1238,4 +1240,16 @@ const (
 type RunStanding struct {
 	Node string          `json:"node"`
 	Kind RunStandingKind `json:"kind"`
+}
+
+// SetUserName makes name the user's own and keeps the automatic one it takes the place of. It reports a change.
+func (c *Chat) SetUserName(name string) bool {
+	if c.NameSetByUser && c.Name == name {
+		return false
+	}
+	if !c.NameSetByUser {
+		c.AutoName = c.Name
+	}
+	c.Name, c.NameSetByUser = name, true
+	return true
 }

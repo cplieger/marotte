@@ -27,6 +27,26 @@ func atTrigger(id string, at AtTrigger) Trigger {
 	return Trigger{ID: id, Kind: KindAt, At: &at}
 }
 
+// gitTrigger is a git trigger of kind with edit made to g, nil for none.
+func gitTrigger(id string, kind TriggerKind, g GitTrigger, edit func(*GitTrigger)) Trigger {
+	if edit != nil {
+		edit(&g)
+	}
+	return Trigger{ID: id, Kind: kind, Git: &g, Limits: &TriggerLimits{MaxPerHour: 12, HoldCap: 10}}
+}
+
+func prTrigger(id string, edit func(*GitTrigger)) Trigger {
+	return gitTrigger(id, KindPROpened, GitTrigger{
+		Connection: "github:github.com", Repo: "octocat/hello", Authors: []string{"octocat"}, Minutes: 5,
+	}, edit)
+}
+
+func runTrigger(id string, edit func(*GitTrigger)) Trigger {
+	return gitTrigger(id, KindRunConcluded, GitTrigger{
+		Connection: "github:github.com", Repo: "octocat/hello", Results: []RunResult{ResultFailure}, Minutes: 5,
+	}, edit)
+}
+
 func reconnectTrigger(id, connection string) Trigger {
 	return Trigger{
 		ID: id, Kind: KindForgeReconnect, Git: &GitTrigger{Connection: connection},

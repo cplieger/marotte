@@ -36,6 +36,10 @@ marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
 # TYPE marotte_rule_deliveries_total counter
 marotte_rule_deliveries_total{outcome="delivered"} 0
@@ -153,6 +157,10 @@ marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
 # TYPE marotte_rule_deliveries_total counter
 marotte_rule_deliveries_total{outcome="delivered"} 0
@@ -276,6 +284,10 @@ marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
 # TYPE marotte_rule_deliveries_total counter
 marotte_rule_deliveries_total{outcome="delivered"} 0
@@ -396,6 +408,10 @@ marotte_rule_evaluations_total{outcome="fired",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="forge_reconnect"} 0
 marotte_rule_evaluations_total{outcome="fired",trigger="manual"} 0
 marotte_rule_evaluations_total{outcome="skipped",trigger="manual"} 1
+marotte_rule_evaluations_total{outcome="fired",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="pr_opened"} 0
+marotte_rule_evaluations_total{outcome="fired",trigger="run_concluded"} 0
+marotte_rule_evaluations_total{outcome="skipped",trigger="run_concluded"} 0
 # HELP marotte_rule_deliveries_total Delivery tries of a Bot's rule prompts, by outcome.
 # TYPE marotte_rule_deliveries_total counter
 marotte_rule_deliveries_total{outcome="delivered"} 0

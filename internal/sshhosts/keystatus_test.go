@@ -47,7 +47,7 @@ func TestLegacyPairsListed(t *testing.T) {
 		t.Fatalf("SaveHost: %v", err)
 	}
 	k := keyByRef(t, v, "id_ed25519")
-	if k.Location != keyLocationLegacy || k.Name != "id_ed25519" || k.Status != KeyUsable {
+	if k.Location != keyLocationLegacy || k.Name != "id_ed25519" || k.Status != keyUsable {
 		t.Errorf("key = %+v, want legacy usable id_ed25519", k)
 	}
 	if !slices.Equal(k.UsedBy, []string{"web1"}) {
@@ -115,11 +115,11 @@ func TestUnrelatedSaveKeepsHostWithMissingKey(t *testing.T) {
 			if len(after) < len(before) || after[:len(before)] != before {
 				t.Errorf("marotte.conf lost or changed first's block:\nbefore %q\nafter  %q", before, after)
 			}
-			if h := findHost(t, v, "first"); h.KeyStatus != KeyMissing {
+			if h := findHost(t, v, "first"); h.KeyStatus != keyMissing {
 				t.Errorf("first's key_status = %q, want missing", h.KeyStatus)
 			}
 			_, err = s.check(t.Context(), "first", "10.0.0.5")
-			wantKeyUnusable(t, err, c.ref, KeyMissing)
+			wantKeyUnusable(t, err, c.ref, keyMissing)
 			if calls := fake.callsOf(binSSH); len(calls) != 0 {
 				t.Errorf("Check of a host with a missing key ran ssh %q", calls)
 			}
@@ -131,7 +131,7 @@ func TestUnrelatedSaveKeepsHostWithMissingKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if h := findHost(t, v, "first"); h.KeyStatus != KeyUsable {
+			if h := findHost(t, v, "first"); h.KeyStatus != keyUsable {
 				t.Errorf("first's key_status after the restore = %q, want usable", h.KeyStatus)
 			}
 			if readFile(t, conf) != written {
@@ -165,13 +165,13 @@ func TestMismatchedPairBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if k := keyByRef(t, v, c.ref); k.Status != KeyMismatched {
+			if k := keyByRef(t, v, c.ref); k.Status != keyMismatched {
 				t.Errorf("status = %q, want mismatched", k.Status)
 			}
 			_, err = s.SaveHost(t.Context(), &HostInput{Alias: "web2", HostName: "10.0.0.6", User: "deploy", Port: 22, Key: c.ref})
-			wantKeyUnusable(t, err, c.ref, KeyMismatched)
+			wantKeyUnusable(t, err, c.ref, keyMismatched)
 			_, err = s.check(t.Context(), "web1", "10.0.0.5")
-			wantKeyUnusable(t, err, c.ref, KeyMismatched)
+			wantKeyUnusable(t, err, c.ref, keyMismatched)
 			if calls := fake.callsOf(binSSH); len(calls) != 0 {
 				t.Errorf("Check of a mismatched pair ran ssh %q", calls)
 			}

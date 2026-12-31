@@ -32,6 +32,7 @@ import type { EntryRowSpec, EntrySub } from "./entry-row.js";
 import { computed, signal, subscribe } from "@cplieger/reactive";
 import { skeletonTiming } from "./legacy-ui/skeleton.js";
 import { paintPlaceholder } from "./skeleton.js";
+import { readFailed } from "./read-failed.js";
 import { replaceRoute } from "./router.js";
 import { buildPath, type DocsTab } from "./route-path.js";
 import { renderRecipesPanel, setRecipeCountsListener } from "./recipes.js";
@@ -244,7 +245,9 @@ let steeringIssues = new Map<string, SteeringIssue[]>();
 let alwaysTotal: SteeringIssue | null = null;
 let inited = false;
 /** `docs` starts as `[]`, so an empty category is otherwise indistinguishable from one never read. */
-let inventoryAnswered = false;
+let inventoryAt: number | null = null;
+/** Its newest read failed. */
+let inventoryFailed = false;
 /** The server cut the inventory: a filter over a cut list filters less than the page implies. */
 let docsTruncated = false;
 /** The folded filter query: metadata only, in memory, folding both sides (no match-case toggle). */
@@ -323,20 +326,20 @@ function withdrawMemories(): void {
 /** Fetch (or refetch) the inventory and repaint. */
 function loadDocs(): void {
   loadDocsAction.cancel();
-  const skeleton = inventoryAnswered ? null : skeletonTiming(() => showSkeleton());
+  const skeleton = inventoryAt !== null ? null : skeletonTiming(() => showSkeleton());
   void loadDocsAction.dispatch(undefined, {
     onSuccess: (d) => {
       skeleton?.cancel();
       docs = d.docs;
       docsTruncated = d.truncated;
-      inventoryAnswered = true;
+      inventoryAt = Date.now();
+      inventoryFailed = false;
       renderActive();
     },
     onError: () => {
       skeleton?.cancel();
-      panelFor(shownTab.peek())?.replaceChildren(
-        el("div", { className: "list-empty" }, "Failed to load .kiro documents"),
-      );
+      inventoryFailed = true;
+      renderActive();
     },
   });
   loadHookState();
@@ -722,12 +725,18 @@ function renderActive(): void {
     renderPowersPanel(container, filterText);
     return;
   }
+  const failed = inventoryFailed ? [readFailed(".kiro documents", inventoryAt, loadDocs)] : [];
+  if (inventoryFailed && inventoryAt === null) {
+    container.replaceChildren(...failed);
+    return;
+  }
   const all = rowsFor(tab);
   const rows = filterText === "" ? all : all.filter(matches);
   docsFilter.shell?.setNote(noteFor(tab, all.length, rows.length));
   if (rows.length === 0) {
     // The category's empty text would be a lie under an active filter.
     container.replaceChildren(
+      ...failed,
       el(
         "div",
         { className: "list-empty" },
@@ -759,6 +768,7 @@ function renderActive(): void {
     },
     update: fillSection,
   });
+  container.prepend(...failed);
 }
 
 /** Nested inside the panel's reconcile, safe because reconcile reads only keyed children. */
@@ -1081,7 +1091,7 @@ function paintSizeWarning(tab: DocsTab): void {
 function sizeWarningLines(): string[] {
   const out = alwaysTotal === null ? [] : [findingLine("Always-included steering", alwaysTotal)];
   // Before the inventory answers, every issue would read as having no row.
-  if (!inventoryAnswered) {
+  if (inventoryAt === null) {
     return out;
   }
   const rows = new Set(rowsFor("steering").map((d) => d.path));

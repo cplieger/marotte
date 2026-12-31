@@ -15,14 +15,14 @@ func TestSaveVerifiesPublishedTree(t *testing.T) {
 		mode             os.FileMode
 		want             Verification
 	}{
-		{"verified", "", "", 0, Verification{State: VerificationVerified}},
+		{"verified", "", "", 0, Verification{State: verificationVerified}},
 		{
 			"unreadable", "zz.conf", "Host other\n  User x\n", 0o666,
-			Verification{State: VerificationUnverified, File: "config.d/zz.conf", Reason: VerificationUnreadable},
+			Verification{State: verificationUnverified, File: "config.d/zz.conf", Reason: verificationUnreadable},
 		},
 		{
 			"interference", "00-new.conf", "Host web1\n  User other\n", 0o600,
-			Verification{State: VerificationUnverified, File: "config.d/00-new.conf", Reason: VerificationInterference},
+			Verification{State: verificationUnverified, File: "config.d/00-new.conf", Reason: verificationInterference},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -60,13 +60,13 @@ func TestListReportsMapping(t *testing.T) {
 		mapping          MappingState
 		detail           string
 	}{
-		{"verified", "", "", 0, MappingVerified, ""},
+		{"verified", "", "", 0, mappingVerified, ""},
 		{
-			"overridden", "00-new.conf", "Host web1\n  User other\n", 0o600, MappingOverridden,
+			"overridden", "00-new.conf", "Host web1\n  User other\n", 0o600, mappingOverridden,
 			"user: ssh uses user other from config.d/00-new.conf",
 		},
 		{
-			"unverified", "zz.conf", "Host other\n  User x\n", 0o666, MappingUnverified,
+			"unverified", "zz.conf", "Host other\n  User x\n", 0o666, mappingUnverified,
 			"marotte cannot read config.d/zz.conf",
 		},
 	} {

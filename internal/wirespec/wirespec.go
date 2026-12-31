@@ -111,6 +111,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.BotSetup](),
 	wiregen.TypeRef[marotte.BotMemoryText](),
 	wiregen.TypeRef[marotte.BotEngine](),
+	wiregen.TypeRef[marotte.BotLookProblem](),
 	// A Bot's rules, as the setup reads them; POST /api/bots/{id}/rules/test's answer; GET /api/bots/rule-catalog.
 	wiregen.TypeRef[rule.Rule](),
 	wiregen.TypeRef[rule.Spec](),
@@ -591,6 +592,7 @@ var wireEnums = []wiregen.EnumRef{
 	wiregen.StringEnum[rule.HoldPolicy](),
 	wiregen.StringEnum[rule.Anchor](),
 	wiregen.StringEnum[rule.AtDays](),
+	wiregen.StringEnum[rule.RunResult](),
 	wiregen.StringEnum[rule.CondOp](),
 	wiregen.StringEnum[rule.LeafKind](),
 	wiregen.StringEnum[rule.FieldOp](),

@@ -315,9 +315,10 @@ type SetChatMessagingCommand struct {
 }
 
 // RenameChatCommand is the payload for type="rename_chat": the user's own name for
-// the chat, at most MaxUserChatNameUnits UTF-16 code units after sanitizing.
+// the chat, at most MaxUserChatNameUnits UTF-16 code units after sanitizing. An empty one gives the chat its
+// automatic name back.
 type RenameChatCommand struct {
-	Name string `json:"name"`
+	Name *string `json:"name"`
 }
 
 // BotSaveCommand is the payload for type="bot_save": the Bot's whole setup, written in one record write.

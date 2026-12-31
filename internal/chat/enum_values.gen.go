@@ -3,10 +3,12 @@
 
 package chat
 
+import "strings"
+
 func (ItemKind) Values() []string {
-	return []string{"header", "message", "reasoning", "tool", "steer", "plan", "notice", "turn_failure", "turn"}
+	return strings.Split("header,message,reasoning,tool,steer,plan,notice,turn_failure,turn", ",")
 }
 
 func (SegmentKind) Values() []string {
-	return []string{"content", "reasoning", "tool_title", "tool_diff", "tool_denial", "tool_input", "tool_output", "steer", "prompt", "plan", "attachment", "turn_failure", "wake"}
+	return strings.Split("content,reasoning,tool_title,tool_diff,tool_denial,tool_input,tool_output,steer,prompt,plan,attachment,turn_failure,wake", ",")
 }

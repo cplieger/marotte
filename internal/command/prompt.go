@@ -270,11 +270,7 @@ func settleComposerOnPrompt(ctx context.Context, chats chatStore, bus broadcaste
 			changed = true
 		}
 		if label := promptLabel(p); c.Name == marotte.DefaultChatName && !c.NameSetByUser && label != "" {
-			name := truncateRunes(label, 80)
-			if name != label {
-				name += ellipsis
-			}
-			c.Name = name
+			c.Name = nameFromPrompt(label)
 			changed = true
 		}
 		return changed
@@ -287,6 +283,15 @@ func settleComposerOnPrompt(ctx context.Context, chats chatStore, bus broadcaste
 		cleared.Version = version
 		broadcastComposer(ctx, bus, chatID, &cleared)
 	}
+}
+
+// nameFromPrompt is a chat's name before the agent gives it a title.
+func nameFromPrompt(text string) string {
+	name := truncateRunes(text, 80)
+	if name != text {
+		name += ellipsis
+	}
+	return name
 }
 
 // AdmissionWait is how long a prompt waits for a contended admission slot before answering 409, the run queue's

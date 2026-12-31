@@ -9,7 +9,12 @@ import { dispatch, onSSE } from "./bus.js";
 import { ensureForges } from "./forge-store.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo, ensureBannerStack, nextTask } from "./__test-helpers__/build-skew.js";
+import {
+  connectTo,
+  ensurePageLine,
+  nextTask,
+  pageLineText,
+} from "./__test-helpers__/build-skew.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
 
 const OTHER_BUILD = "ffffffffffffffff";
@@ -39,16 +44,8 @@ function setVisibility(v: DocumentVisibilityState): void {
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-function bannerText(): string {
-  return document.querySelector("#banner-stack .banner-msg")?.textContent ?? "";
-}
-
 function reloadButton(): HTMLElement | null {
-  return (
-    [...document.querySelectorAll<HTMLElement>("#banner-stack .banner *")].find(
-      (n) => n.textContent === "Reload" && (n.tagName === "BUTTON" || n.tagName === "A"),
-    ) ?? null
-  );
+  return pageLineText() === "" ? null : document.getElementById("page-line-btn");
 }
 
 function dialog(): HTMLDialogElement | null {
@@ -65,7 +62,7 @@ beforeEach(() => {
     const body = String(input) === "/api/forges" ? '{"forges":[],"kinds":[]}' : "{}";
     return Promise.resolve(new Response(body, { headers: { "content-type": "application/json" } }));
   });
-  ensureBannerStack();
+  ensurePageLine();
   _setReloadForTest(() => {
     reloads++;
   });
@@ -90,7 +87,7 @@ describe("a server of this build, or one with no bundle", () => {
     await apiGet("/api/chats");
     expect(requests).toEqual([{ method: "GET", url: "/api/chats" }]);
     expect(reloads).toBe(0);
-    expect(bannerText()).toBe("");
+    expect(pageLineText()).toBe("");
   });
 });
 
@@ -101,7 +98,7 @@ describe("a server of another build", () => {
     expect(await apiGet("/api/chats")).toBeNull();
     await apiPost("/api/file", { path: "/w/a.txt" });
     expect(requests).toEqual([{ method: "POST", url: "/api/file" }]);
-    expect(bannerText()).toBe(UPDATED);
+    expect(pageLineText()).toBe(UPDATED);
     expect(reloads).toBe(0);
 
     reloadButton()?.click();
@@ -209,7 +206,7 @@ describe("unsaved input", () => {
     expect(reloads).toBe(0);
 
     setVisibility("visible");
-    expect(bannerText()).toBe(SAVE_FIRST);
+    expect(pageLineText()).toBe(SAVE_FIRST);
     await apiPost("/api/file", { path: "/w/a.txt" });
     expect(requests).toEqual([{ method: "POST", url: "/api/file" }]);
 
@@ -236,7 +233,7 @@ describe("unsaved input", () => {
     });
     expect(reloads).toBe(0);
     expect(dirty.value).toBe(true);
-    expect(bannerText()).toBe(SAVE_FIRST);
+    expect(pageLineText()).toBe(SAVE_FIRST);
   });
 
   it("reloads once the person confirms the discard", async () => {
@@ -286,10 +283,10 @@ describe("unsaved input", () => {
     const dirty = signal(true);
     holdUnsaved("unsaved edits to a.txt", () => dirty.value);
     connectTo(OTHER_BUILD);
-    expect(bannerText()).toBe(SAVE_FIRST);
+    expect(pageLineText()).toBe(SAVE_FIRST);
 
     dirty.value = false;
-    expect(bannerText()).toBe(UPDATED);
+    expect(pageLineText()).toBe(UPDATED);
     await nextTask();
     expect(reloads).toBe(0);
   });

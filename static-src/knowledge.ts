@@ -17,6 +17,7 @@ import { mayStillApply } from "./actions/still-applying.js";
 import { onSSE } from "./bus.js";
 import { engineRead } from "./engine-read.js";
 import { paintIfChanged, sigChanged } from "./paint-sig.js";
+import { readFailed } from "./read-failed.js";
 import {
   addKnowledge,
   cancelKnowledgeIndexing,
@@ -203,16 +204,26 @@ function setListed(n: number | null): void {
   byId<HTMLButtonElement>("knowledge-clear-btn").classList.toggle("hidden", (n ?? 0) === 0);
 }
 
+/** When the list was last read. */
+let listedAt: number | null = null;
+
 function renderError(): void {
   setListed(null);
   const container = byId<HTMLDivElement>("knowledge-list");
-  container.replaceChildren(
-    el("div", { className: "list-empty" }, "Could not load knowledge bases."),
-  );
+  const note = readFailed("knowledge bases", listedAt, () => {
+    loadKnowledge();
+  });
+  if (listedAt === null) {
+    container.replaceChildren(note);
+    return;
+  }
+  container.querySelector(":scope > .read-failed")?.remove();
+  container.prepend(note);
 }
 
 function renderList(items: KnowledgeContext[], stalled = false): void {
   setListed(items.length);
+  listedAt = Date.now();
   const container = byId<HTMLDivElement>("knowledge-list");
   // Drop any prior non-keyed placeholder before reconcile.
   for (const child of [...container.children]) {

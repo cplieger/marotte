@@ -116,7 +116,7 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	rows := []readHandle{
 		{id: "github:github.com", family: forgeapi.FamilyGitHub, webBase: "https://github.com"},
 		{id: "gitlab:gitlab.com", family: forgeapi.FamilyGitLab, webBase: "https://gitlab.com"},
-		{id: makeID(KindGitea, "127.0.0.1:3000"), family: forgeapi.FamilyGitea, webBase: "http://127.0.0.1:3000"},
+		{id: makeID(kindGitea, "127.0.0.1:3000"), family: forgeapi.FamilyGitea, webBase: "http://127.0.0.1:3000"},
 	}
 	origins := []RepoOrigin{
 		{Dir: "sandbox", WebBase: "https://gitlab.com", Slug: "forgeapi-live/nested/sandbox"},
@@ -131,7 +131,7 @@ func TestCloneRepos_AnswersDirForgeAndCanonicalRepoID(t *testing.T) {
 	want := []CloneRepo{
 		{Dir: "sandbox", ForgeID: "gitlab:gitlab.com", RepoID: repoIDOf("forgeapi-live/nested/sandbox")},
 		{Dir: "upper", ForgeID: "github:github.com", RepoID: repoIDOf("bob/app")},
-		{Dir: "local", ForgeID: makeID(KindGitea, "127.0.0.1:3000"), RepoID: repoIDOf("alice/app")},
+		{Dir: "local", ForgeID: makeID(kindGitea, "127.0.0.1:3000"), RepoID: repoIDOf("alice/app")},
 	}
 	if got := cloneRepos(rows, origins); !slices.Equal(got, want) {
 		t.Errorf("CloneRepos() =\n%+v\nwant\n%+v\n(an ssh remote, another port, another forge's origin, another scheme and a path the family refuses join nothing)",
@@ -217,7 +217,7 @@ func TestSource_OneListMyPRsPerConnectionPerSweep(t *testing.T) {
 	codeberg := &myPRsCore{pages: map[forgeapi.Cursor]forgeapi.Page[forgeapi.PullRequest]{"": {}}}
 	codebergRec := codebergRecord()
 	m := sourceManager(t, map[string]site{
-		"github:github.com": github, "gitlab:gitlab.com": gitlab, makeID(KindGitea, "127.0.0.1:3000"): gitea,
+		"github:github.com": github, "gitlab:gitlab.com": gitlab, makeID(kindGitea, "127.0.0.1:3000"): gitea,
 		"codeberg:codeberg.org": codeberg,
 	}, githubRecord(), gitlabRecord(), localGiteaRecord(), codebergRec)
 	// Codeberg keeps its record and loses its credential, so its row is reconnect.

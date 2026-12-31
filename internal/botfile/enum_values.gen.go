@@ -3,6 +3,8 @@
 
 package botfile
 
+import "strings"
+
 func (NoticeCode) Values() []string {
-	return []string{"imported_off", "model_not_offered", "effort_not_offered", "supervised_kept", "account_not_here"}
+	return strings.Split("imported_off,model_not_offered,effort_not_offered,supervised_kept,account_not_here", ",")
 }

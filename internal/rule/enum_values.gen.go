@@ -3,38 +3,44 @@
 
 package rule
 
+import "strings"
+
 func (Anchor) Values() []string {
-	return []string{"last", "idle"}
+	return strings.Split("last,idle", ",")
 }
 
 func (AtDays) Values() []string {
-	return []string{"daily", "weekdays", "monthly"}
+	return strings.Split("daily,weekdays,monthly", ",")
 }
 
 func (CondOp) Values() []string {
-	return []string{"all", "any"}
+	return strings.Split("all,any", ",")
 }
 
 func (FieldOp) Values() []string {
-	return []string{"is", "one_of", "contains", "starts_with", "matches", "above", "below", "is_set"}
+	return strings.Split("is,one_of,contains,starts_with,matches,above,below,is_set", ",")
 }
 
 func (FieldType) Values() []string {
-	return []string{"text", "number", "list"}
+	return strings.Split("text,number,list", ",")
 }
 
 func (HoldPolicy) Values() []string {
-	return []string{"fifo", "newest"}
+	return strings.Split("fifo,newest", ",")
 }
 
 func (LeafKind) Values() []string {
-	return []string{"event_field", "triggered_by", "time_window", "bot_busy", "bot_waiting", "rule_last_ran"}
+	return strings.Split("event_field,triggered_by,time_window,bot_busy,bot_waiting,rule_last_ran", ",")
 }
 
 func (PressOutcome) Values() []string {
-	return []string{"fired", "queued", "skipped", "failed"}
+	return strings.Split("fired,queued,skipped,failed", ",")
+}
+
+func (RunResult) Values() []string {
+	return strings.Split("success,failure,cancelled,skipped", ",")
 }
 
 func (TriggerKind) Values() []string {
-	return []string{"every", "at", "forge_reconnect"}
+	return strings.Split("every,at,pr_opened,run_concluded,forge_reconnect", ",")
 }

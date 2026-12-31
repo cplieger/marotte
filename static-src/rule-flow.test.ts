@@ -12,6 +12,8 @@ vi.mock("./confirm.js", async (importOriginal) => ({
   confirm: mockConfirm,
 }));
 
+import { configureApi } from "@cplieger/reactive/actions";
+import { _resetForTest as resetForges, readForges } from "./forge-store.js";
 import { mountRuleFlow, type GitAccounts, type RuleFlow } from "./rule-flow.js";
 import { mountAppCSS } from "./__test-helpers__/css-rules.js";
 import { CATALOG } from "./__test-helpers__/rule-phrases.js";
@@ -26,9 +28,16 @@ import {
   pick,
   type,
 } from "./__test-helpers__/bot-page.js";
-import { forgeRow } from "./__test-helpers__/forge-rows.js";
+import { forgeRow, forgesList } from "./__test-helpers__/forge-rows.js";
 import { checkIn, every } from "./__test-helpers__/bot-server.js";
-import type { FieldOp, RuleCond, RuleSpec, RuleTrigger } from "./wire/types.gen.js";
+import type {
+  ConfiguredForge,
+  FieldOp,
+  GitTrigger,
+  RuleCond,
+  RuleSpec,
+  RuleTrigger,
+} from "./wire/types.gen.js";
 
 const CAT = { ...CATALOG, zone: "Europe/Paris" };
 
@@ -198,7 +207,14 @@ describe("an event item", () => {
     }));
     expect(groupsOf).toEqual([
       { label: "Time", options: ["Every few minutes or hours", "At a time of day"] },
-      { label: "Git", options: ["An account has to sign in again"] },
+      {
+        label: "Git",
+        options: [
+          "A workflow or pipeline finishes",
+          "A pull request opens",
+          "An account has to sign in again",
+        ],
+      },
     ]);
     expect(kind.value).toBe("every");
   });
@@ -451,6 +467,339 @@ describe("an event of a git account", () => {
   });
 });
 
+const HUB = forgeRow({ username: "octocat" });
+const LAB = forgeRow({ id: "gitlab:gitlab.com", kind: "gitlab", host: "gitlab.com" });
+const TEA = forgeRow({
+  id: "gitea:git.example.com",
+  kind: "gitea",
+  host: "git.example.com",
+  username: "ada",
+});
+
+describe("an event a look at a git site finds", () => {
+  const watching = (kind: RuleTrigger["kind"], git: GitTrigger): RuleTrigger => ({
+    git,
+    id: "T1",
+    kind,
+    limits: { hold: "fifo", hold_cap: 10, max_per_hour: 12 },
+  });
+  const item = (): HTMLElement => events()[0] as HTMLElement;
+  const box = (name: string): HTMLInputElement => control<HTMLInputElement>(item(), name);
+  const list = (name: string): HTMLSelectElement => control<HTMLSelectElement>(item(), name);
+  const by = (): HTMLTextAreaElement =>
+    control<HTMLTextAreaElement>(item(), "By, one login a line");
+  const git = (): GitTrigger | undefined => last().triggers[0]?.git;
+  const named = (): (string | undefined)[] =>
+    [
+      ...item().querySelectorAll<HTMLInputElement>(
+        ".rule-flow-fields :is(input, select, textarea)",
+      ),
+    ].map((c) => c.labels?.[0]?.textContent.trim());
+  const error = (path: string, text = "No"): Element | null | undefined =>
+    flow?.showError(`triggers[0].git.${path}`, text);
+  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+
+  /** What the store reads: these accounts, and `repos` for each, null for a list that cannot be read. */
+  async function connect(forges: ConfiguredForge[], repos: string[] | null): Promise<string[]> {
+    const NO = { support: "no", source: "", detail: "" };
+    const reads: string[] = [];
+    const json = (body: unknown, status = 200): Response =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    const answer = async (input: RequestInfo | URL): Promise<Response> => {
+      const path = new URL(input instanceof Request ? input.url : input, location.href).pathname;
+      if (path === "/api/forges") {
+        return json(forgesList(forges));
+      }
+      reads.push(decodeURIComponent(path));
+      return repos === null
+        ? json({ error: "down" }, 502)
+        : json({
+            account: "acct-1",
+            repos: repos.map((full_name) => ({
+              repo_id: `v1.${full_name}`,
+              owner: "octocat",
+              name: full_name,
+              full_name,
+              affordances: {
+                has_issues: NO,
+                can_push: NO,
+                default_branch: "main",
+                merge_strategies: [],
+              },
+            })),
+          });
+    };
+    configureApi({ fetchFn: answer });
+    vi.stubGlobal("fetch", answer);
+    await readForges();
+    return reads;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetForges();
+  });
+
+  describe("a run that finishes", () => {
+    const RUN: GitTrigger = {
+      connection: HUB.id,
+      repo: "octocat/hello",
+      results: ["failure"],
+      minutes: 5,
+    };
+    const run = (over: GitTrigger = {}, accounts: GitAccounts = [HUB, LAB]): void => {
+      mount(checkIn({ triggers: [watching("run_concluded", { ...RUN, ...over })] }), accounts);
+    };
+
+    it("starts on the first account that can be used, on what failed, every 5 minutes", () => {
+      mount(checkIn(), [{ ...TEA, status: "reconnect" }, HUB]);
+      pick(list("What happens"), "run_concluded");
+      expect(last().triggers).toEqual([
+        watching("run_concluded", { connection: HUB.id, results: ["failure"], minutes: 5 }),
+      ]);
+      expect([...list("Account").options].map((o) => o.text)).toEqual([
+        "ada at git.example.com",
+        "octocat at github.com",
+      ]);
+      expect(named()).toEqual([
+        "Account",
+        "Repository",
+        "Failed",
+        "Passed",
+        "Cancelled",
+        "Skipped",
+        "Workflow file",
+        "Branch",
+        "Also runs that an outsider can start",
+        "Look every",
+        "At most",
+      ]);
+      expect(box("Also runs that an outsider can start").checked).toBe(false);
+    });
+
+    it("takes the first account once the accounts are read, keeping what is typed and its focus", async () => {
+      mount(checkIn());
+      pick(list("What happens"), "run_concluded");
+      expect(list("Account").selectedOptions[0]?.text).toBe("Pick an account");
+      box("Repository").focus();
+      type(box("Repository"), "octocat/hello");
+      flow?.update(last(), [HUB]);
+      await tick();
+      expect(git()).toEqual(RUN);
+      expect(list("Account").value).toBe(HUB.id);
+      expect([...list("Account").options].map((o) => o.text)).toEqual(["octocat at github.com"]);
+      expect(document.activeElement).toBe(box("Repository"));
+    });
+
+    it("fills in no account in a rule that was stored without one", async () => {
+      const spec = checkIn({ triggers: [watching("run_concluded", { repo: "octocat/hello" })] });
+      mount(spec);
+      flow?.update(spec, [HUB]);
+      await tick();
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["Repository", { repo: "ada/tools" }, "ada/tools"],
+      ["Workflow file", { workflow: "build.yaml" }, "build.yaml"],
+      ["Branch", { branch: "main" }, "main"],
+      ["Look every", { minutes: 60 }, "60"],
+    ])("writes %s and nothing else", (name, change, text) => {
+      run();
+      type(box(name), name === "Look every" ? text : ` ${text} `);
+      expect(git()).toEqual({ ...RUN, ...change });
+    });
+
+    it.each([
+      ["Repository", "repo"],
+      ["Workflow file", "workflow"],
+      ["Branch", "branch"],
+    ])("leaves an emptied %s out of the rule", (name, key) => {
+      run({ workflow: "build.yaml", branch: "main" });
+      type(box(name), "");
+      expect(git()).not.toHaveProperty(key);
+    });
+
+    it("writes the ticked results in one order, and the outsiders only while ticked", () => {
+      run();
+      box("Skipped").click();
+      box("Passed").click();
+      expect(git()).toEqual({ ...RUN, results: ["failure", "success", "skipped"] });
+      box("Failed").click();
+      expect(git()?.results).toEqual(["success", "skipped"]);
+      expect(box("Failed").checked).toBe(false);
+      run();
+      box("Also runs that an outsider can start").click();
+      expect(git()).toEqual({ ...RUN, outsiders: true });
+      box("Also runs that an outsider can start").click();
+      expect(git()).toEqual(RUN);
+    });
+
+    it("has no workflow file at GitLab, and takes it out of the rule there", () => {
+      run({ workflow: "build.yaml" });
+      pick(list("Account"), LAB.id);
+      expect(git()).toEqual({ ...RUN, connection: LAB.id });
+      expect(named()).not.toContain("Workflow file");
+      pick(list("Account"), HUB.id);
+      expect(box("Workflow file").value).toBe("");
+    });
+
+    it("holds a pause outside the catalogue's bounds", () => {
+      run();
+      for (const text of ["1", "61", "2.5", ""]) {
+        type(box("Look every"), text);
+        expect(described(box("Look every")), text).toContain("Use 2 to 60 minutes");
+      }
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onInvalid).toHaveBeenLastCalledWith("trigger:T1/git.minutes", "Use 2 to 60 minutes");
+    });
+
+    it("suggests the account's repositories, read once the field is used", async () => {
+      const reads = await connect([HUB], ["octocat/hello", "octocat/<b>"]);
+      run({ repo: "" });
+      const offered = (): string[] =>
+        [...(box("Repository").list?.options ?? [])].map((o) => o.value);
+      await tick();
+      expect(reads).toEqual([]);
+      expect(offered()).toEqual([]);
+      box("Repository").focus();
+      type(box("Repository"), "elsewhere/public");
+      await vi.waitFor(() => {
+        expect(offered()).toEqual(["octocat/hello", "octocat/<b>"]);
+      });
+      expect(document.activeElement).toBe(box("Repository"));
+      expect(box("Repository").value).toBe("elsewhere/public");
+      expect(git()?.repo).toBe("elsewhere/public");
+      box("Branch").focus();
+      box("Repository").focus();
+      await tick();
+      expect(reads).toEqual([`/api/forges/${HUB.id}/repos`]);
+    });
+
+    it("stays a plain text field while the list cannot be read", async () => {
+      const reads = await connect([HUB], null);
+      run();
+      box("Repository").focus();
+      await vi.waitFor(() => {
+        expect(reads).toHaveLength(1);
+      });
+      await tick();
+      type(box("Repository"), "ada/tools");
+      expect(git()?.repo).toBe("ada/tools");
+      expect(box("Repository").list?.options).toHaveLength(0);
+    });
+
+    it("shows a server's refusal at each field, until it is changed", () => {
+      run();
+      for (const [path, name] of [
+        ["repo", "Repository"],
+        ["results", "Failed"],
+        ["workflow", "Workflow file"],
+        ["branch", "Branch"],
+        ["minutes", "Look every"],
+        ["connection", "Account"],
+      ] as const) {
+        expect(error(path, `Bad ${path}`), path).toBe(control(item(), name));
+        expect(described(control(item(), name)), path).toContain(`Bad ${path}`);
+      }
+      type(box("Repository"), "a/b");
+      box("Passed").click();
+      expect(described(box("Repository"))).not.toContain("Bad repo");
+      expect(described(box("Failed"))).not.toContain("Bad results");
+      expect(described(box("Branch"))).toContain("Bad branch");
+    });
+  });
+
+  describe("a pull request that opens", () => {
+    const PR: GitTrigger = {
+      connection: HUB.id,
+      repo: "octocat/hello",
+      authors: ["octocat"],
+      minutes: 5,
+    };
+    const pr = (over: GitTrigger = {}): void => {
+      mount(checkIn({ triggers: [watching("pr_opened", { ...PR, ...over })] }), [HUB, TEA, LAB]);
+    };
+
+    it("starts with the login of its account", () => {
+      mount(checkIn(), [HUB]);
+      pick(list("What happens"), "pr_opened");
+      expect(last().triggers).toEqual([
+        watching("pr_opened", { connection: HUB.id, authors: ["octocat"], minutes: 5 }),
+      ]);
+      expect(named()).toEqual([
+        "Account",
+        "Watch",
+        "Repository",
+        "By, one login a line",
+        "Look every",
+        "At most",
+      ]);
+    });
+
+    it("names the login of an account picked later, and leaves other logins alone", () => {
+      pr();
+      pick(list("Account"), TEA.id);
+      expect(git()).toEqual({ ...PR, connection: TEA.id, authors: ["ada"] });
+      type(by(), "ada\nrenovate[bot]");
+      pick(list("Account"), HUB.id);
+      expect(git()?.authors).toEqual(["ada", "renovate[bot]"]);
+    });
+
+    it("holds one repository or one owner, never both", () => {
+      pr();
+      pick(list("Watch"), "owner");
+      expect(git()).toEqual({ connection: HUB.id, authors: ["octocat"], minutes: 5 });
+      expect(named()).not.toContain("Repository");
+      type(box("Owner"), "octocat");
+      expect(git()).toEqual({
+        connection: HUB.id,
+        owner: "octocat",
+        authors: ["octocat"],
+        minutes: 5,
+      });
+      type(box("Owner"), "");
+      expect(list("Watch").value).toBe("owner");
+      type(box("Owner"), "octocat");
+      pick(list("Watch"), "repo");
+      expect(git()).toEqual({ connection: HUB.id, authors: ["octocat"], minutes: 5 });
+      expect(box("Repository").value).toBe("");
+    });
+
+    it("draws a stored owner as one", () => {
+      const { repo: _repo, ...rest } = PR;
+      mount(checkIn({ triggers: [watching("pr_opened", { ...rest, owner: "octocat" })] }), [HUB]);
+      expect(list("Watch").value).toBe("owner");
+      expect(box("Owner").value).toBe("octocat");
+    });
+
+    it("writes one login a line, and shows a new line as it is typed", () => {
+      pr();
+      type(by(), "octocat\n");
+      expect(by().value).toBe("octocat\n");
+      type(by(), "octocat\n renovate[bot] \n\n");
+      expect(git()).toEqual({ ...PR, authors: ["octocat", "renovate[bot]"] });
+      type(by(), " ");
+      expect(git()).not.toHaveProperty("authors");
+    });
+
+    it("shows a server's refusal at the login, the owner, and the owner that is missing", () => {
+      pr();
+      expect(error("authors", "Name one")).toBe(by());
+      expect(described(by())).toContain("Name one");
+      pick(list("Watch"), "owner");
+      expect(error("repo", "Pick a repository")).toBe(box("Owner"));
+      expect(described(box("Owner"))).toContain("Name the owner to watch");
+      type(box("Owner"), "a b");
+      expect(error("owner", "Use the name")).toBe(box("Owner"));
+      expect(described(box("Owner"))).toContain("Use the name");
+    });
+  });
+});
+
 // ---- state items --------------------------------------------------------------------------------
 
 describe("a state item", () => {
@@ -498,6 +847,25 @@ describe("a state item", () => {
       leaf: { kind: "event_field", event: { field: "late_by", op: "is", value: "5" } },
     });
     expect(control<HTMLSelectElement>(states()[0] as HTMLElement, "Operator").value).toBe("is");
+  });
+
+  it("keeps a new line in a list of values while it is typed", () => {
+    mount(
+      checkIn({
+        condition: {
+          leaf: {
+            kind: "event_field",
+            event: { field: "trigger_name", op: "one_of", values: ["a"] },
+          },
+        },
+      }),
+    );
+    const values = (): HTMLTextAreaElement =>
+      control<HTMLTextAreaElement>(states()[0] as HTMLElement, "Values, one per line");
+    type(values(), "a\n");
+    expect(values().value).toBe("a\n");
+    type(values(), "a\n b");
+    expect(last().condition?.leaf?.event?.values).toEqual(["a", "b"]);
   });
 
   it("names the one trigger a check of the event is scoped to", () => {

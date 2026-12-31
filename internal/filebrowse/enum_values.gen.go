@@ -3,18 +3,20 @@
 
 package filebrowse
 
+import "strings"
+
 func (ContentKind) Values() []string {
-	return []string{"text", "binary", "not_utf8", "too_large"}
+	return strings.Split("text,binary,not_utf8,too_large", ",")
 }
 
 func (FileMatchKind) Values() []string {
-	return []string{"content", "name", "dir"}
+	return strings.Split("content,name,dir", ",")
 }
 
 func (ReadOnlyReason) Values() []string {
-	return []string{"tool_output", "global_steering"}
+	return strings.Split("tool_output,global_steering", ",")
 }
 
 func (RefusalCode) Values() []string {
-	return []string{"changed", "too_large", "binary", "invalid_file_id"}
+	return strings.Split("changed,too_large,binary,invalid_file_id", ",")
 }
