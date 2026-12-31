@@ -74,7 +74,7 @@ var (
 // TestCaptureKASCorpus records the KAS frames marotte's own bridge receives for each scenario and
 // rewrites internal/translate/testdata/kas/*.jsonl, whose decode tests check invariants, not snapshots.
 // It spends model credits, so it needs MAROTTE_LIVE_KIRO_CLI (a kiro-cli of the entrypoint's pinned
-// version), MAROTTE_CAPTURE_SIGNIN (a signed-in marotte's signin.json) and -kas-capture.
+// version), MAROTTE_CAPTURE_SIGNIN (a signed-in marotte's config folder) and -kas-capture.
 func TestCaptureKASCorpus(t *testing.T) {
 	if !*kasCapture {
 		t.Skip("-kas-capture not set: the capture spends credits and rewrites testdata")
