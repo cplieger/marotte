@@ -25,7 +25,8 @@ func (l *look) releases(ctx context.Context, spec *rule.Spec, t *rule.Trigger) e
 	err = walk(ctx, l, "ListReleases", func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error) {
 		return l.site.ListReleases(ctx, repo, opts...)
 	}, func(r *forgeapi.Release) (bool, error) {
-		if rows++; rows <= releaseRows && l.release(spec, t, r) {
+		rows++
+		if rows <= releaseRows && l.release(spec, t, r) {
 			above = len(l.found)
 		}
 		return rows > releaseRows, nil

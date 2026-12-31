@@ -197,11 +197,15 @@ func TestLook_AReleaseIsDatedAnew(t *testing.T) {
 	r := release("v1.0.0", at(time.Minute))
 	r.Kind = forgeapi.ReleaseKindCurrent
 	f.rels = append(f.rels, r)
-	w.wants("it comes out", "v1.0.0")
+	one := w.wants("it comes out", "v1.0.0")
 	f.rels[0].PublishedAt = at(-24 * time.Hour)
 	w.wants("a person dates it back")
 	f.rels[0].CreatedAt = at(12 * time.Minute)
-	w.wants("it was removed and made again with that date", "v1.0.0")
+	f.rels[0].PublishedAt = at(time.Minute)
+	two := w.wants("it was removed and made again with its first date", "v1.0.0")
+	if one[0].Fields["event_id"] == two[0].Fields["event_id"] {
+		t.Error("both have one name, so the rule would tell the second one not")
+	}
 }
 
 func TestLook_ManyLongTags(t *testing.T) {
