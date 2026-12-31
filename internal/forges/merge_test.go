@@ -111,6 +111,22 @@ func TestMerge_GitHubDirectly(t *testing.T) {
 	}
 }
 
+// GitHub merges in the background and says there why it did not.
+func TestMerge_GitHubGivesItUpLater(t *testing.T) {
+	p, f := atGitHub(t, &githubtest.PullRequest{Number: 3})
+	if _, body := p.confirm(t, 3, map[string]any{"strategy": "squash"}); body["outcome"].(map[string]any)["state"] != "accepted" {
+		t.Fatalf("Setup: merge = %v, want it accepted", body)
+	}
+	pr := f.Pulls.Get("alice/app", 3)
+	pr.State, pr.MergeResult, pr.MergedBy = "OPEN", "failed", ""
+	f.Pulls.Set("alice/app", &pr)
+
+	got := p.after(t, 3, "direct")
+	if why, _ := got["refused"].(string); got["merged"] != "no" || !strings.Contains(why, "Merge conflict: the pull request could not be merged") {
+		t.Errorf("the read after it = %v, want GitHub's reason", got)
+	}
+}
+
 func TestMerge_GitHubQueue(t *testing.T) {
 	p, _ := atGitHub(t, &githubtest.PullRequest{Number: 3, MergeQueue: true}, &githubtest.PullRequest{
 		Number: 4, MergeQueue: true, QueueEntry: &githubtest.QueueEntry{State: "AWAITING_CHECKS", Position: 1, Enqueuer: "carol", EnqueuerType: "User", EnqueuedAt: fillBase},
