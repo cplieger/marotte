@@ -69,12 +69,17 @@ type Decision = PermissionDecision | ElicitationDecision | UserInputDecision;
  */
 export type AnswerOutcome = "answered" | "superseded" | "withdrawn" | "failed";
 
+/** An answer of this surface: the words it carries, "" for a choice, and whether the agent has it. */
+interface Answer {
+  readonly text: string;
+  delivered: boolean;
+}
+
 /**
- * Request decisions this surface answered and the server has not yet settled, each with the text it answered an agent's
- * question with, "" for any other answer: their cards stay on screen, inert, because only the server knows whether the
- * answer reached the agent.
+ * Request decisions this surface answered and the server has not yet settled: their cards stay on screen, inert,
+ * because only the server knows whether the answer reached the agent.
  */
-const answering = new WeakMap<Decision, string>();
+const answering = new WeakMap<Decision, Answer>();
 
 /** Per-chat FIFO of unanswered decisions. */
 const queues = new Map<string, Decision[]>();
@@ -354,8 +359,8 @@ export function dropDecisions(chatID: string): void {
 
 /**
  * Replace every decision of every chat, one with no row here included, by those `offer` pushes: the server's set of
- * what is still open, after a gap in the stream. One it offers again keeps its card and the words in it, answerable
- * even when an answer was on its way; one it does not is over.
+ * what is still open, after a gap in the stream. One it offers again keeps its card and the words in it, and an answer
+ * on its way; one it does not is over.
  */
 export function reofferDecisions(offer: () => void): void {
   batch(() => {
@@ -364,32 +369,33 @@ export function reofferDecisions(offer: () => void): void {
     offer();
     for (const d of before) {
       const q = queues.get(d.chatID);
-      // By its words too: a marotte that started anew counts its asks from one again.
+      // By its words too: a marotte that started anew counts its asks from one again, so one that has its answer
+      // already is another ask in the same words.
       const same = JSON.stringify(d.payload);
       const i = q?.findIndex((o) => o.kind === d.kind && JSON.stringify(o.payload) === same) ?? -1;
-      if (q === undefined || i < 0) {
+      if (q === undefined || i < 0 || answering.get(d)?.delivered === true) {
         giveBackTyped(d);
-        continue;
+      } else {
+        q[i] = d;
       }
-      q[i] = d;
-      answering.delete(d);
-      paintAnswering(d);
     }
     bump();
   });
 }
 
-/** Hands what a person typed into the agent's question, and what never reached the agent, to the chat's draft once the
- *  question is over. */
-function giveBackTyped(d: Decision, delivered = ""): void {
+/** Hands what a person typed into the agent's question to the chat's draft once the question is over, each words once.
+ *  Those of an answer on its way wait for what becomes of it. */
+function giveBackTyped(d: Decision): void {
   if (d.kind !== "user_input") {
     return;
   }
+  const sent = answering.get(d)?.text ?? "";
   for (const h of hosts) {
-    const text = h.cards.get(d)?.querySelector("textarea")?.value.trim() ?? "";
-    if (text !== "" && text !== delivered) {
+    const box = h.cards.get(d)?.querySelector("textarea");
+    const text = box?.value.trim() ?? "";
+    if (box != null && text !== "" && text !== sent) {
+      box.value = "";
       giveBackComposerText(d.chatID, text);
-      return;
     }
   }
 }
@@ -414,9 +420,12 @@ export function dropRunRequests(workflowID: string): void {
 
 /** Ends every decision of the chat that `keep` does not name, and reports whether there was one. */
 function keepOnly(chatID: string, keep: (d: Decision) => boolean): boolean {
-  const q = queues.get(chatID) ?? [];
-  const rest = q.filter(keep);
-  if (rest.length === q.length) {
+  const rest: Decision[] = [];
+  const gone: Decision[] = [];
+  for (const d of queues.get(chatID) ?? []) {
+    (keep(d) ? rest : gone).push(d);
+  }
+  if (gone.length === 0) {
     return false;
   }
   if (rest.length === 0) {
@@ -424,11 +433,7 @@ function keepOnly(chatID: string, keep: (d: Decision) => boolean): boolean {
   } else {
     queues.set(chatID, rest);
   }
-  for (const d of q) {
-    if (!rest.includes(d)) {
-      giveBackTyped(d);
-    }
-  }
+  gone.forEach(giveBackTyped);
   return true;
 }
 
@@ -565,7 +570,7 @@ export function collapseSettledDecision(
     info(named(noticeSubject(chatID), settledMessage(kind, settledBy)));
   }
   if (settled !== undefined) {
-    giveBackTyped(settled, ownAnswer ? answering.get(settled) : "");
+    giveBackTyped(settled);
   }
   bump();
   // The settle frame names the chat, the banner was tagged by the run; the queue is where that attribution survives.
@@ -641,28 +646,33 @@ function answerRequest(
     // A double answer on one request id is worse than a dropped click.
     return;
   }
-  answering.set(d, text);
+  const answer: Answer = { text, delivered: false };
+  answering.set(d, answer);
   paintAnswering(d);
   void send().then((outcome) => {
     switch (outcome) {
       case "answered":
+        answer.delivered = true;
         onAnswered?.();
         return;
       case "superseded":
-        if (isQueued(d)) {
-          giveBackTyped(d);
-        }
         unqueue(d);
         bump();
-        return;
+        break;
       case "withdrawn":
-        return;
+        // Still inert until the settlement that won retires it, and its words are the person's again.
+        answering.set(d, { text: "", delivered: false });
+        break;
       case "failed":
         answering.delete(d);
         paintAnswering(d);
-        return;
+        break;
       default:
         outcome satisfies never;
+    }
+    if (!isQueued(d)) {
+      answering.delete(d);
+      giveBackTyped(d);
     }
   });
 }

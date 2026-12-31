@@ -847,7 +847,8 @@ const REACH_COPY: Readonly<Record<AlwaysReach, { readonly name: string; readonly
       name: "Always allow",
       hint:
         "Saves the rule to your user permissions, which every kiro-cli session on this account " +
-        "reads, not only these chats. Each chat keeps its security profile.",
+        "reads, not only these chats. Each chat keeps its security profile. Settings lists the rule " +
+        "under Permissions, where you can take it back.",
     },
   };
 

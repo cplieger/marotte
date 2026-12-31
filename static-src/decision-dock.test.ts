@@ -1135,14 +1135,69 @@ describe("words typed into the agent's question", () => {
     expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "the one we have");
   });
 
-  it("make a card answerable again whose answer was on its way when the stream broke", () => {
-    ask("Which database?", inFlight().submit);
-    liveCard()?.querySelectorAll<HTMLButtonElement>(".user-input-option")[1]?.click();
-    expect(liveCard()?.inert).toBe(true);
+  it("wait through a gap with their answer on its way, and are the person's again when it fails", async () => {
+    const { submit, answer } = inFlight();
+    ask("Which database?", submit);
+    box().value = "the one we have";
+    clickButton("Send");
     reofferDecisions(() => {
       ask();
     });
+    expect(liveCard()?.inert).toBe(true);
+    answer("failed");
+    await Promise.resolve();
     expect(liveCard()?.inert).toBe(false);
+    expect(box().value).toBe("the one we have");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
+  it("are not given back when the agent has them and only its word of it was lost in the gap", async () => {
+    ask();
+    box().value = "the one we have";
+    clickButton("Send");
+    await Promise.resolve();
+    reofferDecisions(() => undefined);
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
+  it("never lock the same question asked anew after a restart", async () => {
+    ask();
+    clickButton("Skip");
+    await Promise.resolve();
+    reofferDecisions(() => {
+      ask();
+    });
+    settleMotion();
+    expect(liveCard()?.inert).toBe(false);
+  });
+
+  it.each(["superseded", "withdrawn", "failed"] as const)(
+    "go to the draft once when another window's answer won over them: %s",
+    async (outcome) => {
+      const { submit, answer } = inFlight();
+      ask("Which database?", submit);
+      box().value = "the one we have";
+      clickButton("Send");
+      collapseSettledDecision("c1", "user_input", 7, "user");
+      expect(mockGiveBack).not.toHaveBeenCalled();
+      answer(outcome);
+      await Promise.resolve();
+      expect(mockGiveBack).toHaveBeenCalledExactlyOnceWith("c1", "the one we have");
+    },
+  );
+
+  it("go to the draft from both places that show the question", () => {
+    const second = document.createElement("div");
+    document.body.append(second);
+    mountChatDecisionDock(second, () => "c1");
+    ask();
+    box().value = "here";
+    (liveCard(second)?.querySelector("textarea") as HTMLTextAreaElement).value = "there";
+    dropTurnDecisions("c1");
+    expect(mockGiveBack.mock.calls).toEqual([
+      ["c1", "here"],
+      ["c1", "there"],
+    ]);
   });
 
   it.each([

@@ -135,7 +135,7 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 // goes on listing such a pack. A day it cannot read ends nothing.
 func packEnded(day string, now time.Time) bool {
 	d, err := time.Parse("Jan 02, 2006", day)
-	return err == nil && now.After(d.Add(36*time.Hour))
+	return err == nil && !now.Before(d.Add(36*time.Hour))
 }
 
 // inDays is a bonus's end. KAS sends 0 both for none and for less than a day (extractBonuses), so 0 says nothing.
