@@ -37,7 +37,7 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	}
 	if len(args) > 0 && slices.Contains([]string{"restore", "back", "reset"}, args[0]) {
 		if err := store.Remade(ctx, configDir); err != nil {
-			fmt.Fprintf(errs, "Nothing was done: the configuration folder takes no file (%v).\n", err)
+			fmt.Fprintf(errs, "The chats stay as they are: the time of this change could not be saved (%v).\n", err)
 			return 1
 		}
 	}

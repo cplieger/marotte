@@ -213,8 +213,8 @@ func TestRunStore_SparesTheSessionsOfChatsThatCanComeBack(t *testing.T) {
 	for _, args := range [][]string{{"restore", name}, {"back"}, {"reset", "chats"}} {
 		before := time.Now()
 		storeCommand(t, configDir, args...)
-		if at := madeAt(); at.Before(before) {
-			t.Errorf("MadeAt after store %v = %v, want %v or later", args, at, before)
+		if at := madeAt(); at.Before(before.Add(time.Hour)) {
+			t.Errorf("MadeAt after store %v = %v, want an hour after %v or later", args, at, before)
 		}
 	}
 }
