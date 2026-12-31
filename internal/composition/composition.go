@@ -559,9 +559,10 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopStoreSweep)
 	callIfSet(a.stopSearchIndex)
 	callIfSet(a.stopBackups)
-	callIfSet(a.closeStore)
-	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
+	// After the runtime's teardown, which may still call the vault, and before the database closes: the vault saves a
+	// renewal last.
 	callIfSet(a.waitSignIn)
+	callIfSet(a.closeStore)
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot
 	// regeneration and reads the engine Close ends.
 	callIfSet(a.stopForgeSteering)

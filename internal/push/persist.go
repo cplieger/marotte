@@ -61,8 +61,8 @@ func purpose(column, id string) sealed.Purpose {
 	return sealed.Purpose(keyenc.Join("push", column, id))
 }
 
-// load takes in the key and the devices, and makes a key where none is saved or the one there does not open any more. After
-// an error push stays off: a key that is not saved would leave every device it signs for behind at the next start.
+// load takes in the key and the devices, and makes a key where none is saved. After an error push stays off: a key that is
+// not saved would leave every device it signs for behind at the next start.
 func (s *Service) load(ctx context.Context) error {
 	seal, err := s.sealer.Sealer(ctx)
 	if err != nil {
@@ -70,7 +70,7 @@ func (s *Service) load(ctx context.Context) error {
 	}
 	key, devices, err := s.saved(ctx)
 	if err == nil {
-		err = s.takeKey(ctx, seal, key, len(devices))
+		err = s.takeKey(ctx, seal, key)
 	}
 	if err != nil {
 		return err
@@ -108,17 +108,15 @@ func (s *Service) saved(ctx context.Context) (key string, devices map[string]str
 	return key, devices, err
 }
 
-// takeKey takes the saved key, or makes one for the devices there are.
-func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string, devices int) error {
+// takeKey takes the saved key, or makes one. A key that does not open is kept, since another key file may lie there by
+// mistake, and no backup holds it.
+func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string) error {
 	if text != "" {
 		raw, _, err := seal.OpenAtRest(purpose("private", ""), text)
-		if err == nil {
-			err = s.adopt(raw)
+		if err != nil {
+			return fmt.Errorf("the saved key for notifications does not open with the key file: %w", err)
 		}
-		if err == nil {
-			return nil
-		}
-		slog.Error("push: the saved VAPID key cannot be used, making another", "error", err, "hint", pushResubscribeHint)
+		return s.adopt(raw)
 	}
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
@@ -136,10 +134,6 @@ insert into push_key(one, private) values(1, ?) on conflict(one) do update set p
 		return err
 	}
 	slog.Info("push: generated VAPID keys")
-	if devices > 0 {
-		// They answer 401 or 403 from now on, and nothing later can tell them from working ones.
-		slog.Error("push: the new VAPID keypair orphaned every stored subscription", "count", devices, "hint", pushResubscribeHint)
-	}
 	return s.adopt(priv.Bytes())
 }
 
@@ -159,7 +153,7 @@ func (s *Service) adopt(raw []byte) error {
 
 // Subscribe saves a device. One that is there is replaced.
 func (s *Service) Subscribe(sub marotte.PushSubscription) error {
-	if !s.healthy {
+	if s.vapidPriv == nil {
 		return errOff
 	}
 	s.devices.Lock()
@@ -198,7 +192,7 @@ insert into push_devices(id, subscription) values(?, ?) on conflict(id) do updat
 }
 
 // forget ends the devices at endpoints. One whose row could not be deleted comes back at the next start, and ends once its
-// push service answers that it is gone.
+// push service answers that it is gone: the browser has ended it already.
 func (s *Service) forget(endpoints ...string) {
 	if len(endpoints) == 0 {
 		return

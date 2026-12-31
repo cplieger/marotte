@@ -136,28 +136,29 @@ func New(ctx context.Context, f file, k keys) (*Store, error) {
 }
 
 func (s *Store) load(ctx context.Context) error {
-	sealedValues := map[string]string{}
-	err := s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, err := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (struct{}, error) {
-			var key, value string
-			err := rs.Scan(&key, &value)
-			sealedValues[key] = value
-			return struct{}{}, err
-		}, `select key, value from tool_secrets where value is not null`)
-		return err
-	})
-	if err != nil || len(sealedValues) == 0 {
-		return err
-	}
+	// Asked for with nothing saved too: without the key no sign-in could be kept, and the engine has to know.
 	seal, err := s.keys.Sealer(ctx)
 	if err != nil {
 		return err
 	}
+	sealedValues := map[string]string{}
+	err = s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, allErr := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (struct{}, error) {
+			var key, value string
+			scanErr := rs.Scan(&key, &value)
+			sealedValues[key] = value
+			return struct{}{}, scanErr
+		}, `select key, value from tool_secrets where value is not null`)
+		return allErr
+	})
+	if err != nil {
+		return err
+	}
 	for key, value := range sealedValues {
-		opened, _, err := seal.OpenAtRest(purpose(key), value)
-		if err != nil {
+		opened, _, openErr := seal.OpenAtRest(purpose(key), value)
+		if openErr != nil {
 			// The row stays until the engine saves this key again.
-			slog.Warn("secretstore: a saved value does not open; its server has to sign in again", "key", key, "error", err)
+			slog.Warn("secretstore: a saved value does not open; its server has to sign in again", "key", key, "error", openErr)
 			continue
 		}
 		s.secrets[key] = string(opened)

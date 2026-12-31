@@ -134,18 +134,18 @@ func TestSubscribe_HostLogging(t *testing.T) {
 func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 	sub := marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/1"}
 	cases := []struct {
-		name    string
-		kind    marotte.PushKind
-		enable  bool
-		sub     bool
-		healthy bool
-		want    bool
+		name   string
+		kind   marotte.PushKind
+		enable bool
+		sub    bool
+		off    bool
+		want   bool
 	}{
-		{name: "EnabledWithASubscription", kind: marotte.PushKindPRStatus, enable: true, sub: true, healthy: true, want: true},
-		{name: "SubscriptionButKindOff", kind: marotte.PushKindPRStatus, enable: false, sub: true, healthy: true},
-		{name: "KindOnButNoSubscription", kind: marotte.PushKindPRStatus, enable: true, sub: false, healthy: true},
-		{name: "UnhealthyService", kind: marotte.PushKindPRStatus, enable: true, sub: true, healthy: false},
-		{name: "UnknownKind", kind: marotte.PushKind("not_a_kind"), enable: true, sub: true, healthy: true},
+		{name: "EnabledWithASubscription", kind: marotte.PushKindPRStatus, enable: true, sub: true, want: true},
+		{name: "SubscriptionButKindOff", kind: marotte.PushKindPRStatus, enable: false, sub: true},
+		{name: "KindOnButNoSubscription", kind: marotte.PushKindPRStatus, enable: true, sub: false},
+		{name: "PushIsOff", kind: marotte.PushKindPRStatus, enable: true, sub: true, off: true},
+		{name: "UnknownKind", kind: marotte.PushKind("not_a_kind"), enable: true, sub: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,11 +156,13 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 				s.Subscribe(sub)
 			}
 			s.mu.Lock()
-			s.healthy = tc.healthy
+			if tc.off {
+				s.vapidPriv = nil
+			}
 			s.mu.Unlock()
 			if got := s.Wants(tc.kind); got != tc.want {
-				t.Errorf("Wants(%q) with enabled=%v subscribed=%v healthy=%v = %v, want %v",
-					tc.kind, tc.enable, tc.sub, tc.healthy, got, tc.want)
+				t.Errorf("Wants(%q) with enabled=%v subscribed=%v off=%v = %v, want %v",
+					tc.kind, tc.enable, tc.sub, tc.off, got, tc.want)
 			}
 		})
 	}

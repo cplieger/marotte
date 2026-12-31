@@ -69,14 +69,15 @@ var (
 
 // Service manages push subscriptions and sends notifications.
 type Service struct {
-	lifetime  context.Context
-	file      file
-	sealer    keys
-	cancel    context.CancelFunc
-	client    *http.Client
-	lastPush  map[pushDebounceKey]time.Time
-	subs      map[string]marotte.PushSubscription
-	prefs     map[marotte.PushKind]bool
+	lifetime context.Context
+	file     file
+	sealer   keys
+	cancel   context.CancelFunc
+	client   *http.Client
+	lastPush map[pushDebounceKey]time.Time
+	subs     map[string]marotte.PushSubscription
+	prefs    map[marotte.PushKind]bool
+	// vapidPriv signs, and is nil while push is off. Only New sets it.
 	vapidPriv *ecdsa.PrivateKey
 	vapidPub  string
 	// presence is the ledger's input: each profile's liveness and its pages' views. nil reads
@@ -94,8 +95,6 @@ type Service struct {
 	// devices is held while a device is saved or deleted, so subs and the file change in one order. mu is taken inside it.
 	devices sync.Mutex
 	mu      sync.Mutex
-	// healthy says that there is a key to sign with. Only New sets it.
-	healthy bool
 }
 
 // Option configures a Service at construction.
@@ -147,9 +146,8 @@ func New(ctx context.Context, configDir string, f file, k keys, subject string, 
 		slog.Error("push: the key or the devices cannot be read, so push is off until a restart", "error", err)
 		s.vapidPriv, s.vapidPub = nil, ""
 	}
-	s.healthy = s.vapidPriv != nil
 	s.loadPreferences(s.lifetime)
-	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.healthy)
+	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapidPriv != nil)
 	return s
 }
 
@@ -202,13 +200,13 @@ func (s *Service) HasSubscribers() bool {
 }
 
 // Wants reports whether a send of kind would pass the service's own gates: the
-// service is healthy, the kind is registered and enabled, and a subscription exists
+// service has its key, the kind is registered and enabled, and a subscription exists
 // to receive it. The presence filter is not consulted, because a profile that reads
 // present is a reader rather than a reason to withhold the event.
 func (s *Service) Wants(kind marotte.PushKind) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.healthy && kind.Valid() && s.prefs[kind] && len(s.subs) > 0
+	return s.vapidPriv != nil && kind.Valid() && s.prefs[kind] && len(s.subs) > 0
 }
 
 // kindRegistry is the single source of truth for push kinds (validated against

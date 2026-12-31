@@ -160,8 +160,13 @@ func (f *File) Err() error {
 	return f.why
 }
 
-// Close ends every call and closes the file.
+// Close ends every call and closes the files.
 func (d *DB) Close(ctx context.Context) error {
+	// The key without mu: whoever opens it reads the file meanwhile.
+	return errors.Join(d.closeFiles(ctx), d.keys.close())
+}
+
+func (d *DB) closeFiles(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.set == nil {
@@ -174,7 +179,7 @@ func (d *DB) Close(ctx context.Context) error {
 			f.db, f.why = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed)
 		}
 	}
-	return errors.Join(err, d.keys.close())
+	return err
 }
 
 func (d *DB) read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {

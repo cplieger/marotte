@@ -189,15 +189,11 @@ func TestAValueThatIsNotThereAnyMore(t *testing.T) {
 }
 
 func TestNew_WithoutADatabaseOrAKey(t *testing.T) {
-	if _, err := New(t.Context(), testsupport.ChatDB(t, t.TempDir()).Setup(), nil); err == nil {
+	if _, err := New(t.Context(), testsupport.ChatDB(t, t.TempDir()).Setup(), testsupport.SetupDB(t, Part).Keys()); err == nil {
 		t.Error("New over a database that is not open = nil, want its error: the engine must not think its sign-ins are kept")
 	}
-	db := testsupport.SetupDB(t, Part)
-	if err := open(t, db).Set(t.Context(), 0, realKey, "v"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := New(t.Context(), db.Setup(), noKey{}); !errors.Is(err, errNoKey) {
-		t.Errorf("New without the key = %v, want its error", err)
+	if _, err := New(t.Context(), testsupport.SetupDB(t, Part).Setup(), noKey{}); !errors.Is(err, errNoKey) {
+		t.Errorf("New without the key = %v, want its error, with nothing saved yet too", err)
 	}
 }
 

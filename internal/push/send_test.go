@@ -180,11 +180,11 @@ func TestSend_UnknownKindRejected(t *testing.T) {
 	}
 }
 
-func TestSend_UnhealthySkips(t *testing.T) {
+func TestSend_SkipsWhilePushIsOff(t *testing.T) {
 	dir := t.TempDir()
 	s := newService(t.Context(), t, dir)
 	s.mu.Lock()
-	s.healthy = false
+	s.vapidPriv = nil
 	s.mu.Unlock()
 
 	send(t, s, &marotte.NotificationPayload{Kind: marotte.PushKindAgentFinished, Title: "title", Body: "body"})

@@ -45,6 +45,21 @@ func statement(t *testing.T, db *store.DB, text string, args ...any) {
 	}
 }
 
+func savedKey(t *testing.T, db *store.DB) (text string) {
+	t.Helper()
+	err := db.Setup().Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		text, _, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (s string, err error) {
+			err = rs.Scan(&s)
+			return s, err
+		}, "select private from push_key")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return text
+}
+
 func subscribed(t *testing.T, s *Service, endpoints ...string) {
 	t.Helper()
 	for _, e := range endpoints {
@@ -80,51 +95,46 @@ func TestTheKeyAndTheDevicesSurviveARestart(t *testing.T) {
 	first := serviceOn(t.Context(), db, t.TempDir())
 	subscribed(t, first, chromeDevice, firefoxDevice)
 	first.forget(firefoxDevice)
-	logs := capture.Default(t)
 	second := serviceOn(t.Context(), db, t.TempDir())
 	if second.publicKey() == "" || second.publicKey() != first.publicKey() {
 		t.Errorf("the public key is %q after a restart, want %q", second.publicKey(), first.publicKey())
 	}
 	wantDevices(t, second, "after a restart", chromeDevice)
-	if n := logs.CountExact(msgOrphaned); n != 0 {
-		t.Errorf("%d reports of devices left behind, want none", n)
-	}
 }
 
-const (
-	msgOrphaned = "push: the new VAPID keypair orphaned every stored subscription"
-	msgUnusable = "push: the saved VAPID key cannot be used, making another"
-)
+// Another key file can lie there by mistake, and no backup holds the key for notifications.
+func TestAKeyThatDoesNotOpenIsKept(t *testing.T) {
+	db := testsupport.SetupDB(t, Part)
+	first := serviceOn(t.Context(), db, t.TempDir())
+	subscribed(t, first, chromeDevice)
+	kept := savedKey(t, db)
+	statement(t, db, "update push_key set private = 'sealed with another key'")
+	if s := serviceOn(t.Context(), db, t.TempDir()); s.publicKey() != "" || s.HasSubscribers() {
+		t.Errorf("public key %q, want push off", s.publicKey())
+	}
+	if now := savedKey(t, db); now != "sealed with another key" {
+		t.Errorf("the row now holds %q", now)
+	}
+	statement(t, db, "update push_key set private = ?", kept)
+	again := serviceOn(t.Context(), db, t.TempDir())
+	if again.publicKey() != first.publicKey() {
+		t.Error("the key is another one once the key file is back, so every browser is left behind")
+	}
+	wantDevices(t, again, "once the key file is back", chromeDevice)
+}
 
-// The devices were signed for by the key that went, and nothing later can tell them from working ones.
-func TestAKeyThatIsNotThereAnyMoreIsMadeAnew(t *testing.T) {
-	for name, tc := range map[string]struct {
-		statement string
-		unusable  int
-	}{
-		"sealed with another key": {"update push_key set private = 'sealed with another key'", 1},
-		"after a restore":         {"update push_key set private = null", 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			db := testsupport.SetupDB(t, Part)
-			first := serviceOn(t.Context(), db, t.TempDir())
-			subscribed(t, first, chromeDevice, firefoxDevice)
-			statement(t, db, tc.statement)
-			logs := capture.Default(t)
-			second := serviceOn(t.Context(), db, t.TempDir())
-			if !second.healthy || second.publicKey() == "" || second.publicKey() == first.publicKey() {
-				t.Errorf("healthy %v, the key is new: %v, want a new key", second.healthy, second.publicKey() != first.publicKey())
-			}
-			if n := logs.CountExact(msgUnusable); n != tc.unusable {
-				t.Errorf("%d lines about the key that is there, want %d", n, tc.unusable)
-			}
-			if count, _ := logs.AttrValue(msgOrphaned, "count"); count != "2" || !logs.HasAttr(msgOrphaned, "hint", pushResubscribeHint) {
-				t.Errorf("the report names %q devices, want 2 and what to do", count)
-			}
-			if third := serviceOn(t.Context(), db, t.TempDir()); third.publicKey() != second.publicKey() {
-				t.Error("the new key was not saved")
-			}
-		})
+func TestARestoredFileGetsANewKey(t *testing.T) {
+	db := testsupport.SetupDB(t, Part)
+	first := serviceOn(t.Context(), db, t.TempDir())
+	subscribed(t, first, chromeDevice)
+	statement(t, db, "update push_key set private = null")
+	statement(t, db, "update push_devices set subscription = null")
+	second := serviceOn(t.Context(), db, t.TempDir())
+	if second.publicKey() == "" || second.publicKey() == first.publicKey() || second.HasSubscribers() {
+		t.Errorf("public key %q, devices %v, want a new key and none", second.publicKey(), second.HasSubscribers())
+	}
+	if third := serviceOn(t.Context(), db, t.TempDir()); third.publicKey() != second.publicKey() {
+		t.Error("the new key was not saved")
 	}
 }
 
@@ -181,8 +191,8 @@ func TestPushIsOffWhileNothingCanBeReadOrSaved(t *testing.T) {
 			d, k := &brokenDisk{file: db.Setup()}, keys(db.Keys())
 			at(d, &k)
 			s := New(t.Context(), t.TempDir(), d, k, testSubject)
-			if s.healthy || s.publicKey() != "" {
-				t.Errorf("healthy %v, public key %q, want push off", s.healthy, s.publicKey())
+			if s.publicKey() != "" {
+				t.Errorf("public key %q, want push off", s.publicKey())
 			}
 			if err := s.Subscribe(marotte.PushSubscription{Endpoint: chromeDevice}); !errors.Is(err, errOff) || s.HasSubscribers() {
 				t.Errorf("Subscribe = %v, %v devices, want the refusal", err, s.HasSubscribers())

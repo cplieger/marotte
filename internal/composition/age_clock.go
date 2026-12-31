@@ -112,7 +112,7 @@ on conflict(one) do update set last_look = excluded.last_look, wait_until = excl
 		return err
 	})
 	if err != nil {
-		slog.Warn("retention: the look at the clock could not be saved, so the next start waits a day", "error", err)
+		slog.Warn("retention: the look at the clock could not be saved", "error", err)
 		return
 	}
 	c.saved = c.look

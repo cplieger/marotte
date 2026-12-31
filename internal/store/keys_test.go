@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/sqlitestore"
 )
@@ -140,5 +142,34 @@ func TestKeys_AFileThatIsNoKeyIsLeftAlone(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(path); string(got) != "not a key" {
 		t.Error("the file was written over")
+	}
+}
+
+// Whoever opens the key reads the file meanwhile, and closing it waits for them.
+func TestClosingWhileTheKeyIsBeingOpened(t *testing.T) {
+	// Not openSetup, whose own closing would wait for ever too.
+	db, err := Open(t.Context(), t.TempDir(), "test", partOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = db.Keys().Sealer(t.Context()) // the end alone counts: the file may be closed by then
+	}()
+	for open := false; !open && db.keys.mu.TryLock(); runtime.Gosched() {
+		open = db.keys.held != nil // it was too quick to be met on its way
+		db.keys.mu.Unlock()
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- db.Close(context.Background()) }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Error(err)
+		}
+		<-done
+	case <-time.After(10 * time.Second):
+		t.Fatal("both wait for each other")
 	}
 }

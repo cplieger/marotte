@@ -1011,8 +1011,13 @@ func (v *Vault) renew(s *slot, f *flight) {
 		attrs = append(attrs, "error", err)
 	}
 	slog.Info("sign-in: renewal finished", attrs...)
-	if save {
+	switch {
+	case !save:
+	case v.lifetime.Err() == nil:
 		v.nudge()
+	default:
+		// The worker may have made its last save already.
+		v.flushOnStop()
 	}
 	if probe {
 		slog.Warn("sign-in: the identity provider returned a lease too short to use; renewing until it does not",

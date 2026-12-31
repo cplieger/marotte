@@ -309,7 +309,7 @@ type pushVerdict struct {
 }
 
 // preflightSend evaluates every pre-send gate and stamps the debounce under one mu hold (closing the
-// decide/record TOCTOU). pushable is healthy and the kind registered and enabled.
+// decide/record TOCTOU). pushable is push on and the kind registered and enabled.
 func (s *Service) preflightSend(notifyType marotte.PushKind, subject marotte.PushSubject) pushVerdict {
 	return s.pushGates(notifyType, subject, true)
 }
@@ -322,7 +322,7 @@ func (s *Service) peekSend(notifyType marotte.PushKind, subject marotte.PushSubj
 func (s *Service) pushGates(notifyType marotte.PushKind, subject marotte.PushSubject, stamp bool) pushVerdict {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.healthy {
+	if s.vapidPriv == nil {
 		return pushVerdict{}
 	}
 	if !notifyType.Valid() {
@@ -455,7 +455,7 @@ func (s *Service) push(
 	}
 
 	// Merge with s.lifetime UNCONDITIONALLY: merging only when it is already cancelled leaves
-	// a send that started healthy blind to a later Close.
+	// an earlier send blind to a later Close.
 	reqCtx, mergeCleanup := mergeCtx(ctx, s.lifetime)
 	defer mergeCleanup()
 
