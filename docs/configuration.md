@@ -1,6 +1,6 @@
 # Configuration
 
-This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings**.
+This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings**. Settings are changed there or with `PATCH /api/settings`, and lie in the database `marotte.db`.
 
 Variables go in the `environment:` block of `compose.yaml` and are read at start, so recreate the container after a change.
 
@@ -66,7 +66,7 @@ Mount each folder with `volumes:` first. `/proc`, `/sys` and `/dev`, and any pat
 
 The agent's file tools read and write `/workspace` only, and read `/uploads`. To give the agent another folder, add it under **Additional directories** on the **Permissions** tab in **Settings**. The agent can then read, write and delete files there and start shell commands in it, and the file browser shows it. Mount the folder with `volumes:` first.
 
-Each entry is the absolute path of an existing folder, written without a symbolic link. The filesystem root, `/config`, the workspace, and any folder inside or holding either of them are refused, with the reason beside the field. A listed folder that later stops qualifying, because it was deleted or `config.json` was edited by hand, is marked **not granted** with its reason and gives the agent nothing until it qualifies again. A `KIRO_HOME` moved into the workspace or into a listed folder is not refused, but every chat's file tools then reach all of kiro-cli's state there, every chat's session files included, so keep `KIRO_HOME` outside them. Workspace trust does not cover such a `KIRO_HOME` either, because kiro-cli loads it as global configuration.
+Each entry is the absolute path of an existing folder, written without a symbolic link. The filesystem root, `/config`, the workspace, and any folder inside or holding either of them are refused, with the reason beside the field. A listed folder that later stops qualifying, because it was deleted or became a link, is marked **not granted** with its reason and gives the agent nothing until it qualifies again. A `KIRO_HOME` moved into the workspace or into a listed folder is not refused, but every chat's file tools then reach all of kiro-cli's state there, every chat's session files included, so keep `KIRO_HOME` outside them. Workspace trust does not cover such a `KIRO_HOME` either, because kiro-cli loads it as global configuration.
 
 A change reaches the agent's file tools, the folder a shell command may start in, and the file browser at once. The file tools refuse a removed folder from their next operation in every chat and run. Shell commands themselves are not confined to these folders, so one can still `cd` into a removed folder or write to it. kiro-cli takes the current list whenever marotte opens or reloads a chat's session: a new chat with its first message, an open or resumed chat at its next message, and a chat you fork or rewind as you do it. A workflow run keeps the list it started with for every step, even after an engine restart.
 
@@ -292,7 +292,7 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Backups of the chats
 
-Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, and turn notifications on again in each browser. Neither holds the settings, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
+Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, and turn notifications on again in each browser. Neither holds the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
 
 marotte keeps the last two nights of the chats and the last seven of the small one. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
@@ -317,7 +317,7 @@ docker compose start marotte
 
 | Path | Contents |
 | --- | --- |
-| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has the forge accounts, the Kiro sign-in, the sign-ins and secrets of MCP servers, the browsers that get notifications, and the spec phases you approved. Every credential in it is encrypted. Nothing but marotte may open the files in it while it runs |
+| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has marotte's settings, the forge accounts, the Kiro sign-in, the sign-ins and secrets of MCP servers, the browsers that get notifications, and the spec phases you approved. Every credential in it is encrypted. Nothing but marotte may open the files in it while it runs |
 | `/config/keys/marotte.key` | The key those credentials are encrypted with. Keep it when you move marotte: without it you sign in to Kiro, each forge account and each MCP server again, and turn notifications on again in each browser |
 | `/config/admin/` | The socket git asks at. It is there while marotte runs |
 | `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
@@ -332,7 +332,7 @@ docker compose start marotte
 | `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting. A run stays here for ten minutes before it goes with its step logs, because kiro-cli may just have been starting it again. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
-| `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |
+| `/config/*.json` | The tools list and its state, and the MCP server list |
 | `marotte.lock` in `/config`, `/config/home/.kiro` and `/config/tools` | Holds the process ID of the marotte using the folder. marotte locks the folder itself as well as this file, so deleting the file does not let a second marotte start on the same host, but deleting or replacing the whole folder does. A marotte that crashed leaves no lock behind. Between two hosts sharing a network folder only the lock on this file counts, so leave it in place, and the share must support file locks |
 
 Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are deleted through `/workspace/.kiro/marotte-deleting/`, which is there only while a deletion runs. When that path is a link, marotte leaves it alone and deletes no run under `/workspace/.kiro/`.
