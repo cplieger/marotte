@@ -25,10 +25,13 @@ import (
 	"github.com/cplieger/web-terminal-engine/v6/osc52copy"
 )
 
+// serveVar has a test's child run as the server, which takes no argument.
+const serveVar = "MAROTTE_TEST_SERVE"
+
 // TestMain runs runMain when invoked with a command, as git, Docker and a person do, or as kiro-cli's clipboard tool, so
 // the tests drive the real argv dispatch.
 func TestMain(m *testing.M) {
-	if slices.Contains(osc52copy.Names(), filepath.Base(os.Args[0])) ||
+	if os.Getenv(serveVar) != "" || slices.Contains(osc52copy.Names(), filepath.Base(os.Args[0])) ||
 		len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-test.") {
 		os.Exit(runMain())
 	}
