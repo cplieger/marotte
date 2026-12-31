@@ -75,6 +75,16 @@ function answer(call: string, init: RequestInit | undefined): Response {
       });
     case "GET /api/permissions/profile":
       return Response.json({ profiles: [], default: "delegated", saved_grants: false });
+    case "POST /api/settings/chats/check":
+      return Response.json({
+        warnings: [
+          {
+            code: "save_deletes",
+            count: 12,
+            oldest_at: `${String(new Date().getFullYear())}-11-21T12:00:00Z`,
+          },
+        ],
+      });
     case "POST /api/settings/confirm":
       return new Headers(init?.headers).get("If-Match") === `"t${String(days)}"`
         ? new Response(null, { status: 204 })
@@ -121,7 +131,9 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
   await vi.waitFor(() => {
     expect(dialog()?.querySelector("dl")?.innerText.split("\n")).toEqual([
       "Days kept",
-      "7 days",
+      expect.stringMatching(
+        /^7 days\. This deletes 12 chats and workflows, the oldest from (Nov 21|21 Nov)\. Nothing is deleted before tomorrow, \d{1,2}:\d{2}.*\.$/,
+      ),
       "Workspace trust",
       "Untrusted",
       "Additional directories",
@@ -145,5 +157,5 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
   await vi.waitFor(() => {
     expect(asked()[0]).toBeNull();
   });
-  expect(sent.filter((c) => c.startsWith("POST"))).toHaveLength(2);
+  expect(sent.filter((c) => c === "POST /api/settings/confirm")).toHaveLength(2);
 });

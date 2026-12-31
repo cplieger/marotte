@@ -1,14 +1,14 @@
 // Settings > General > Settings as a file: one file out, one in, and what changed last.
 
 import { effect, el } from "@cplieger/reactive";
-import { importSettings } from "./actions/settings.js";
+import { importSettings, readSettingSection } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
 import { maybeEl } from "./dom.js";
 import { openFileDialog } from "./file-dialog.js";
 import { formatDateClock } from "./locale-time.js";
 import { flushWrites } from "./pending-writes.js";
 import { settingsAsShown, shownSettingsSignal } from "./persist.js";
-import { isRecord, readChanges, readSection, type Values } from "./settings-calls.js";
+import { isRecord, readChanges, type Change, type Values } from "./settings-calls.js";
 import { settingLabel, settingText } from "./settings-words.js";
 import * as toast from "./toast.js";
 
@@ -45,11 +45,14 @@ function rememberedIn(file: Values): Values {
   );
 }
 
-/** What `file` would change here, or null when that cannot be said. The server checks the file itself. */
-async function preview(file: Values): Promise<{ rows: Row[]; unknown: number } | null> {
-  const sections = file["sections"];
-  if (file["app"] !== "marotte" || !isRecord(sections)) {
-    return null;
+const FOREIGN = "is no file of marotte's settings that this version can read";
+const UNREAD = "was not read: marotte cannot read its settings right now. Try again";
+
+/** What `file` would change here, or why that cannot be said. The server checks the file itself. */
+async function preview(file: unknown): Promise<{ rows: Row[]; unknown: number } | string> {
+  const sections = isRecord(file) ? file["sections"] : null;
+  if (!isRecord(file) || file["app"] !== "marotte" || !isRecord(sections)) {
+    return FOREIGN;
   }
   const shown = settingsAsShown();
   const all = [
@@ -59,11 +62,14 @@ async function preview(file: Values): Promise<{ rows: Row[]; unknown: number } |
     ),
   ];
   for (const [name, next] of Object.entries(sections)) {
-    const now = await readSection(name);
-    if (now === null || !isRecord(next)) {
-      return null;
+    const now = await readSettingSection.dispatch({ section: name }).outcome;
+    if (now.status !== "success") {
+      return now.status === "error" && now.error.status === 404 ? FOREIGN : UNREAD;
     }
-    all.push(differences(now, next));
+    if (!isRecord(next)) {
+      return FOREIGN;
+    }
+    all.push(differences(now.value.value, next));
   }
   return { rows: all.flatMap((d) => d.rows), unknown: all.reduce((n, d) => n + d.unknown, 0) };
 }
@@ -76,9 +82,9 @@ async function bringIn(picked: File): Promise<void> {
   } catch {
     // told below
   }
-  const change = isRecord(file) ? await preview(file) : null;
-  if (change === null) {
-    toast.error(`${picked.name} is no file of marotte's settings that this version can read.`);
+  const change = await preview(file);
+  if (typeof change === "string") {
+    toast.error(`${picked.name} ${change}.`);
     return;
   }
   if (change.rows.length === 0) {
@@ -102,20 +108,33 @@ const BY: Readonly<Record<string, string>> = {
   program: "by a program",
 };
 
-async function showChanges(status: HTMLElement, list: HTMLElement): Promise<void> {
-  const changes = await readChanges();
-  status.hidden = changes !== null && changes.length > 0;
-  status.textContent =
-    changes === null ? "What changed could not be read." : "Nobody has changed a setting yet.";
-  list.replaceChildren(
-    ...(changes ?? []).map((c) =>
-      el(
-        "li",
-        {},
-        `${formatDateClock(c.at)}: ${[...new Set(c.fields.map(settingLabel))].join(", ")}, ${BY[c.by] ?? c.by}`,
-      ),
-    ),
-  );
+function lineOf(c: Change): Element {
+  const what = [...new Set(c.fields.map(settingLabel))].join(", ");
+  return el("li", {}, `${formatDateClock(c.at)}: ${what}, ${BY[c.by] ?? c.by}`);
+}
+
+/** The list under What changed: fifty lines, and as many again with each press of Show more. */
+function changesList(status: HTMLElement, list: HTMLElement, more: HTMLElement): () => void {
+  let next = "";
+  let reads = 0;
+  const show = async (cursor: string): Promise<void> => {
+    const mine = ++reads;
+    const page = await readChanges(cursor);
+    if (mine !== reads) {
+      return; // a newer read shows them all anew
+    }
+    if (cursor === "") {
+      list.replaceChildren();
+    }
+    list.append(...(page?.items ?? []).map(lineOf));
+    next = page?.next ?? "";
+    more.hidden = next === "";
+    status.hidden = page !== null && list.childElementCount > 0;
+    status.textContent =
+      page === null ? "What changed could not be read." : "Nobody has changed a setting yet.";
+  };
+  more.addEventListener("click", () => void show(next));
+  return () => void show("");
 }
 
 export function initSettingsFile(): void {
@@ -135,12 +154,14 @@ export function initSettingsFile(): void {
   const box = maybeEl<HTMLDetailsElement>("settings-changes");
   const status = maybeEl("settings-changes-status");
   const list = maybeEl("settings-changes-list");
-  if (box === null || status === null || list === null) {
+  const more = maybeEl("settings-changes-more");
+  if (box === null || status === null || list === null || more === null) {
     return;
   }
+  const show = changesList(status, list, more);
   const refresh = (): void => {
     if (box.open) {
-      void showChanges(status, list);
+      show();
     }
   };
   box.addEventListener("toggle", refresh);

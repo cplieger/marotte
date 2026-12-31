@@ -267,6 +267,15 @@ func TestCalls_TheCheckSaysWhatFewerDaysDelete(t *testing.T) {
 		return settingsapi.Loss{Count: 200 + days, OldestAt: oldest}, nil
 	})
 	_, a, _ := call(t, s, false, http.MethodGet, "chats", "", "")
+	same, _ := json.Marshal(map[string]any{"value": a.Value})
+	if _, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(same)); len(checked.Warnings) != 0 {
+		t.Errorf("the days of now delete something more: %s", body)
+	}
+	waiting := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
+	waiting.CountsLosses(s.losses)
+	if _, checked, body := call(t, waiting, false, http.MethodPost, "chats/check", "", string(same)); len(checked.Warnings) != 1 || checked.Warnings[0].Count != 207 {
+		t.Errorf("before a yes = %s, want what the 7 days of now will delete", body)
+	}
 	a.Value["chat_retention_days"] = 3
 	whole, _ := json.Marshal(map[string]any{"value": a.Value})
 	status, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(whole))

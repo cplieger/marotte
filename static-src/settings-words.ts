@@ -8,7 +8,6 @@ import { profileLabel } from "./security-profiles.js";
 const LABELS: Readonly<Record<string, string>> = {
   chat_retention_days: "Days kept",
   security_profile: "Security profile for new chats",
-  time_zone: "Time zone",
   theme: "Theme",
   last_merge_method: "Last way of merging",
 };
@@ -36,6 +35,9 @@ export function settingText(key: string, value: unknown): string {
   }
   if (key === "chat_retention_days" && typeof value === "number") {
     return value < 0 ? "forever" : dayCount(value);
+  }
+  if (key === "agent_command_memory_mib" && value === -1) {
+    return "the default";
   }
   if (value === null || value === "" || value === undefined) {
     return "the default";

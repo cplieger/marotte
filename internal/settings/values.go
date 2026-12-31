@@ -109,6 +109,13 @@ type chatGroup struct{ group[marotte.ChatSettings] }
 func (g chatGroup) row(st *Store) settingsapi.Row {
 	calls := g.calls
 	calls.Losses = st.lost
+	calls.Removes = func(was, now marotte.ChatSettings) []string {
+		// While nothing goes at all, any number of days deletes: whoever is asked for a yes sees by a check what.
+		if !st.Now().May(settingsapi.Deletes) && now.ChatRetentionDays >= 0 {
+			return []string{KeyChatRetentionDays}
+		}
+		return shortens(was, now)
+	}
 	return &calls
 }
 

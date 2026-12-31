@@ -1,27 +1,48 @@
-// The question before Days kept becomes fewer: what goes a day later, while it can still be set back.
+// What Days kept deletes, in the words of the question before a save and of the one that asks for a yes.
 
+import { readSettingSections } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
-import { formatShortDate } from "./locale-time.js";
+import { formatClock, formatShortDate } from "./locale-time.js";
 import { dayCount } from "./retention.js";
-import { lossOf, readSection } from "./settings-calls.js";
+import { lossOf, type Loss, type Values } from "./settings-calls.js";
 
-/** Whether `days` may be saved: nothing goes by it, or the person has seen what does and wants it. */
-export async function agreesToFewerDays(days: number): Promise<boolean> {
-  const now = await readSection("chats");
-  const lost = now === null ? null : await lossOf({ ...now, chat_retention_days: days });
+const DAY_MS = 86_400_000;
+
+function daysOf(chats: Values): number {
+  return Number(chats["chat_retention_days"]);
+}
+
+/** Whether `next` may be saved as the chats' section: nothing goes by its Days kept, or the person has seen what does
+ *  and wants it. While a yes to the settings is still to come nothing goes, and that question says what will. */
+export async function agreesToDaysKept(next: Values): Promise<boolean> {
+  const list = await readSettingSections.dispatch(undefined);
+  if (list?.waits.includes("deletes") === true) {
+    return true;
+  }
+  const lost = await lossOf(next);
   if (lost?.count === 0) {
     return true;
   }
   return confirm({
-    title: `Keep chats and workflows for ${dayCount(days)}?`,
-    body: `A day from now this deletes ${whatGoes(days, lost)}. Until then you can set it back.`,
+    title: `Keep chats and workflows for ${dayCount(daysOf(next))}?`,
+    body: `${whatGoes(daysOf(next), lost)} Until then you can set it back.`,
     confirmLabel: "Save",
   });
 }
 
-function whatGoes(days: number, lost: Awaited<ReturnType<typeof lossOf>>): string {
+/** What goes by the Days kept of `chats` once it is in force, "" for nothing. */
+export async function whatDaysKeptDelete(chats: Values): Promise<string> {
+  const lost = await lossOf(chats);
+  return lost?.count === 0 ? "" : whatGoes(daysOf(chats), lost);
+}
+
+function whatGoes(days: number, lost: Loss | null): string {
+  return `This deletes ${things(days, lost)}. Nothing is deleted before tomorrow, ${formatClock(Date.now() + DAY_MS)}.`;
+}
+
+function things(days: number, lost: Loss | null): string {
   if (lost === null) {
-    return `every closed chat and finished workflow that is older than ${dayCount(days)}. How many those are could not be counted`;
+    return `every closed chat and finished workflow that is older than ${dayCount(days)}; how many those are could not be counted`;
   }
   const what =
     lost.count === 1 ? "1 chat or workflow" : `${String(lost.count)} chats and workflows`;

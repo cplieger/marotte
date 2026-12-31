@@ -8,8 +8,10 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import type { SettingsSwitch } from "./persist.js";
+import type * as SaveOne from "./settings-save-one.js";
 
 const H = vi.hoisted(() => ({
+  saveOne: vi.fn(() => Promise.resolve(true)),
   mockRun: vi.fn(),
   mockBind: vi.fn(),
   mockCleanup: vi.fn(),
@@ -90,8 +92,9 @@ vi.mock("./persist.js", () => ({
 }));
 // Feature modules settings.ts wires in initUI — inert stubs so the import graph loads without side
 // effects (initUI is never called here).
-vi.mock("./settings-fewer-days.js", () => ({
-  agreesToFewerDays: () => Promise.resolve(true),
+vi.mock("./settings-save-one.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SaveOne>()),
+  saveOne: H.saveOne,
 }));
 vi.mock("./modals.js", () => ({
   initAllModals: undefined,
@@ -418,11 +421,12 @@ describe("the chat-retention row", () => {
   async function toggleForever(checked: boolean): Promise<void> {
     foreverInput().checked = checked;
     foreverInput().dispatchEvent(new Event("change"));
-    await Promise.resolve(); // the question before fewer days
+    await Promise.resolve();
   }
 
   beforeEach(() => {
     seedRetentionDom();
+    H.saveOne.mockClear();
   });
 
   it("shows the Days-kept row for a day count", () => {
@@ -446,7 +450,6 @@ describe("the chat-retention row", () => {
   // The seed half runs again on every `settings_updated`, which is what makes a retention window
   // chosen on another device reach THIS screen's controls rather than only its behaviour.
   it("follows a remote change and still writes once per click", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 14 }));
 
     applyGeneralPanel(settingsPayload({ chat_retention_days: -1 }));
@@ -454,11 +457,10 @@ describe("the chat-retention row", () => {
     expect(daysRow().classList.contains("hidden")).toBe(true);
 
     await toggleForever(false);
-    expect(patchSettings).toHaveBeenCalledTimes(1);
+    expect(H.saveOne).toHaveBeenCalledTimes(1);
   });
 
   it("paints the settings as shown and falls back to the number the server holds", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 14 }));
     daysInput().value = "";
 
@@ -469,7 +471,12 @@ describe("the chat-retention row", () => {
     expect(foreverInput().checked, "the write not yet committed").toBe(true);
 
     await toggleForever(false);
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 14 }, expect.anything());
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      14,
+      expect.anything(),
+    );
   });
 
   it("does not rewrite the day box while the reader is in it", () => {
@@ -483,23 +490,33 @@ describe("the chat-retention row", () => {
   });
 
   it("hides the row on check and restores it, with its number, on uncheck", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 30 }));
 
     await toggleForever(true);
     expect(daysRow().classList.contains("hidden")).toBe(true);
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: -1 }, expect.anything());
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      -1,
+      expect.anything(),
+    );
 
     await toggleForever(false);
     expect(daysRow().classList.contains("hidden")).toBe(false);
     expect(daysInput().value).toBe("30");
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 30 }, expect.anything());
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      30,
+      expect.anything(),
+    );
   });
 
   it("shows the Days-kept row again when the write that hid it fails", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 30 }));
-    vi.mocked(patchSettings).mockImplementationOnce(failAndRollBack);
+    const { settingsAsShown } = await import("./persist.js");
+    vi.mocked(settingsAsShown).mockReturnValueOnce(settingsPayload({ chat_retention_days: 30 }));
+    H.saveOne.mockResolvedValueOnce(false);
 
     await toggleForever(true);
 

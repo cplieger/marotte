@@ -7,7 +7,14 @@ import { serverSentence } from "./server-sentence.js";
 import { decodeEffectiveSettings } from "../wire/decoders.gen.js";
 import type { EffectiveSettings } from "../wire/types.gen.js";
 import type { IdentityVerdict } from "../identity.js";
-import { decodeSections, type SectionList } from "../settings-calls.js";
+import { seg } from "../path-segment.js";
+import {
+  decodeSection,
+  decodeSections,
+  type Section,
+  type SectionList,
+  type Values,
+} from "../settings-calls.js";
 import { paintSettingLocks, writeSwitch } from "../governance.js";
 
 /** PUT the whole global-instructions document, guarded by the GET's validator, answering the
@@ -113,6 +120,34 @@ export const readSettingSections = apiAction<void, SectionList>({
   decode: decodeSections,
   // The line that asks says it (settings-confirm.ts).
   error: false,
+});
+
+/** The values of one section, read after every save sent before it. */
+export const readSettingSection = apiAction<{ section: string }, Section>({
+  name: "settings.section",
+  effect: "read",
+  scope: "settings",
+  request: ({ section }) => ({ method: "GET", path: `/api/settings/${seg(section)}` }),
+  decode: decodeSection,
+  // Whoever reads it says what that means.
+  error: false,
+});
+
+/** Save a whole section; the code stale_version says that it is another one than at `tag`. */
+export const saveSettingSection = apiAction<{ section: string; value: Values; tag: string }, true>({
+  name: "settings.save_section",
+  effect: "write",
+  scope: "settings",
+  request: ({ section, value, tag }) => ({
+    method: "PUT",
+    path: `/api/settings/${seg(section)}`,
+    headers: { "If-Match": `"${tag}"` },
+    body: { value },
+  }),
+  decode: () => true,
+  // settings-save-one.ts says it.
+  error: false,
+  success: false,
 });
 
 /** Say that the settings are right as they were at `tag`; the code stale_version says that they are others now. */

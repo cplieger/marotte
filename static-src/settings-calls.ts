@@ -2,7 +2,6 @@
 // library's, not marotte's wire.
 
 import { apiGet, apiPostTypedOrError } from "./api-client.js";
-import { seg } from "./path-segment.js";
 
 export type Values = Readonly<Record<string, unknown>>;
 
@@ -51,10 +50,17 @@ export function decodeSections(data: unknown): SectionList {
   return { tag: data["tag"], waits: EFFECTS.filter((e) => waits.includes(e)), rests };
 }
 
-/** The values of a section, or null when they cannot be read. */
-export async function readSection(name: string): Promise<Values | null> {
-  const answer: unknown = await apiGet(`/api/settings/${seg(name)}`);
-  return isRecord(answer) && isRecord(answer["value"]) ? answer["value"] : null;
+/** The values of a section, and what a save of it goes by. */
+export interface Section {
+  readonly value: Values;
+  readonly tag: string;
+}
+
+export function decodeSection(data: unknown): Section {
+  if (!isRecord(data) || !isRecord(data["value"]) || typeof data["tag"] !== "string") {
+    throw new Error("no section");
+  }
+  return { value: data["value"], tag: data["tag"] };
 }
 
 /** What a save deletes a day after it: how many, and since when the oldest is unused. */
@@ -97,16 +103,29 @@ export interface Change {
   readonly fields: readonly string[];
 }
 
-/** The last changes, the newest first, or null when they cannot be read. */
-export async function readChanges(): Promise<readonly Change[] | null> {
-  const answer: unknown = await apiGet("/api/settings/changes?limit=10");
-  return isRecord(answer)
-    ? listOf(answer["items"])
-        .filter(isRecord)
-        .map((c) => ({
-          at: Date.parse(String(c["at"])),
-          by: String(c["by"]),
-          fields: textsOf(c["fields"]),
-        }))
-    : null;
+/** Some of the last changes, the newest first. */
+export interface Changes {
+  readonly items: readonly Change[];
+  /** What the read of the ones before them goes by, "" for none. */
+  readonly next: string;
+}
+
+/** The last changes, or those before `cursor`, or null when they cannot be read. */
+export async function readChanges(cursor = ""): Promise<Changes | null> {
+  const from = cursor === "" ? "" : `&cursor=${encodeURIComponent(cursor)}`;
+  const answer: unknown = await apiGet(`/api/settings/changes?limit=50${from}`);
+  if (!isRecord(answer)) {
+    return null;
+  }
+  const next = answer["next_cursor"];
+  return {
+    items: listOf(answer["items"])
+      .filter(isRecord)
+      .map((c) => ({
+        at: Date.parse(String(c["at"])),
+        by: String(c["by"]),
+        fields: textsOf(c["fields"]),
+      })),
+    next: typeof next === "string" ? next : "",
+  };
 }

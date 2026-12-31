@@ -51,8 +51,10 @@ beforeEach(() => {
       return Promise.resolve(Response.json({ sections: ["chats"] }));
     }
     if (pathname === "/api/settings/changes") {
+      const { searchParams } = new URL(String(path), location.href);
       return Promise.resolve(
         Response.json({
+          ...(searchParams.has("cursor") ? {} : { next_cursor: "older" }),
           items: [
             {
               at: "2026-12-31T15:51:40+01:00",
@@ -70,7 +72,9 @@ beforeEach(() => {
             value: { chat_retention_days: 30, prune_step_logs: true, nightly_backup: true },
             tag: "a",
           })
-        : Response.json({ code: "not_found", message: "no" }, { status: 404 }),
+        : pathname === "/api/settings/engine"
+          ? Response.json({ code: "internal_error", message: "no" }, { status: 500 })
+          : Response.json({ code: "not_found", message: "no" }, { status: 404 }),
     );
   });
 });
@@ -133,6 +137,16 @@ it.each([
   expect(dialog()).toBeNull();
 });
 
+it("blames marotte and not the file when a section cannot be read", async () => {
+  bringIn(JSON.stringify({ app: "marotte", sections: { engine: {} } }));
+  await vi.waitFor(() => {
+    expect(m.error).toHaveBeenCalledWith(
+      "mine.json was not read: marotte cannot read its settings right now. Try again.",
+    );
+  });
+  expect(sent).toEqual([]);
+});
+
 it("says that a file with the settings of now changes nothing", async () => {
   bringIn(JSON.stringify(file({ chat_retention_days: 30 })));
   await vi.waitFor(() => {
@@ -149,4 +163,11 @@ it("lists what changed last by the names on the page", async () => {
       /Dec.*: Knowledge passage size, by a program$/,
     );
   });
+  const more = box?.querySelector<HTMLButtonElement>("[id='settings-changes-more']");
+  expect(more?.hidden).toBe(false);
+  more?.click();
+  await vi.waitFor(() => {
+    expect(box?.querySelectorAll("li")).toHaveLength(2);
+  });
+  expect(more?.hidden).toBe(true);
 });

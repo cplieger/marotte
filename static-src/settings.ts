@@ -17,11 +17,12 @@ import {
   settingsAsShown,
   showMemoryAnswer,
 } from "./persist.js";
-import type { SettingsSwitch } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
 import { dayCount } from "./retention.js";
-import { agreesToFewerDays } from "./settings-fewer-days.js";
+import { agreesToDaysKept } from "./settings-fewer-days.js";
 import { initSettingsFile } from "./settings-file.js";
+import { saveOne } from "./settings-save-one.js";
+import { initTimeZone } from "./settings-time-zone.js";
 import { loadChatBackups } from "./chat-backups.js";
 import type { DeviceMemory, KiroDefault } from "./wire/types.gen.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
@@ -388,74 +389,44 @@ function initChatRetentionControls(): void {
     return;
   }
   const { daysInput, daysRow, foreverInput } = els;
-  const forever = { el: foreverInput, key: "chat_retention_days", on: -1 };
-  /** Whether days are fewer than what the settings hold, so that a chat or a workflow can go by them. */
-  const isFewer = (value: number): boolean => {
-    const was = settingsAsShown()?.chat_retention_days ?? -1;
-    return was < 0 || value < was;
-  };
-  const persist = (value: number, ...boxes: SettingsSwitch[]): void => {
-    void patchSettings({ chat_retention_days: value }, ...boxes).then(() => {
-      // The settled write may have repainted the forever box.
-      daysRow?.classList.toggle("hidden", foreverInput.checked);
-      const shown = settingsAsShown();
-      if (shown !== null) {
-        paintHistoryWindow(shown);
-      }
-    });
+  /** Save `days`, asking first when something goes by them, and show what is saved. */
+  const save = async (days: number): Promise<void> => {
+    if (await saveOne("chats", "chat_retention_days", days, agreesToDaysKept)) {
+      lastDays = days >= 0 ? days : lastDays;
+    }
+    const shown = settingsAsShown();
+    if (shown !== null) {
+      applyChatRetention(shown);
+      paintDays(daysInput, shown);
+      paintHistoryWindow(shown);
+    }
   };
 
   daysInput.addEventListener("change", () => {
     if (foreverInput.checked) {
       return; // forever wins; the Days-kept row is hidden
     }
-    const paint = (shown: EffectiveSettings): void => {
+    // An empty box is no 0: 0 deletes each chat at its close.
+    if (/^\d+$/.test(daysInput.value)) {
+      void save(Number(daysInput.value));
+      return;
+    }
+    const shown = settingsAsShown();
+    if (shown !== null) {
       paintDays(daysInput, shown);
       paintHistoryWindow(shown);
-    };
-    // An empty box is no 0: 0 deletes each chat at its close.
-    if (!/^\d+$/.test(daysInput.value)) {
-      const shown = settingsAsShown();
-      if (shown !== null) {
-        paint(shown);
-      }
-      return;
     }
-    const days = Number(daysInput.value);
-    const save = (): void => {
-      lastDays = days;
-      saveControl(daysInput, { chat_retention_days: days }, paint);
-    };
-    if (!isFewer(days)) {
-      save();
-      return;
-    }
-    void agreesToFewerDays(days).then((yes) => {
-      const shown = settingsAsShown();
-      if (yes) {
-        save();
-      } else if (shown !== null) {
-        paint(shown);
-      }
-    });
   });
   foreverInput.addEventListener("change", () => {
     daysRow?.classList.toggle("hidden", foreverInput.checked);
     if (foreverInput.checked) {
-      persist(-1, forever);
+      void save(-1);
       return;
     }
-    // With no number to go back to, the most: chats past it are deleted within minutes.
+    // With no number to go back to, the most the field offers.
     const days = lastDays ?? Number(daysInput.max);
-    void agreesToFewerDays(days).then((yes) => {
-      if (yes) {
-        daysInput.value = String(days);
-        persist(days, forever);
-      } else {
-        foreverInput.checked = true;
-        daysRow?.classList.add("hidden");
-      }
-    });
+    daysInput.value = String(days);
+    void save(days);
   });
 }
 
@@ -494,6 +465,7 @@ export function initUI(): void {
   initIntegrationsPanel();
   initGeneralPanelControls();
   initSettingsFile();
+  initTimeZone();
   initLogoutButton();
   initNotificationToggles();
   initDiagnostics();

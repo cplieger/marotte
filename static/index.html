@@ -674,6 +674,16 @@
                   <p class="section-hint" id="clock-choice-hint">How times of day are shown, on this device only. Automatic follows your browser's language and time format.</p>
                 </div>
               </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="time-zone">Time zone</label>
+                    <span class="settings-save-status sr-only" data-save-status="time_zone" aria-live="polite"></span>
+                  </div>
+                  <select id="time-zone" class="rf-select" aria-describedby="time-zone-hint"></select>
+                  <p class="section-hint" id="time-zone-hint">The nightly backup and the hours in the rules of Bots go by it. A change moves the next run of each such rule at once.</p>
+                </div>
+              </div>
             </div>
 
             <div class="page-section" id="general-chat-section">
@@ -777,7 +787,7 @@
 
             <div class="page-section" id="general-file-section">
               <h2 class="section-title">Settings as a file</h2>
-              <p class="section-hint">Export saves the settings you have changed as one file, to keep it or to bring it to another marotte. Import reads such a file, shows what it would change and asks first. No password, key or sign-in is in it, so you enter those again. Custom instructions, MCP servers, permission rules, Bots and chats are not in it either.</p>
+              <p class="section-hint">Export saves the settings as one file, to keep it or to bring it to another marotte. They go out in groups, and a group in which you changed nothing is left out. Import reads such a file, shows what it would change and asks first. No password, key or sign-in is in it, so you enter those again. Custom instructions, MCP servers, permission rules, Bots and chats are not in it either.</p>
               <div class="profile-actions">
                 <a id="settings-export" class="btn btn-small" href="/api/settings/export" download>Export</a>
                 <button id="settings-import" class="btn btn-small" type="button">Import</button>
@@ -786,6 +796,7 @@
                 <summary class="section-subtitle native-explain-summary">What changed</summary>
                 <p id="settings-changes-status" class="section-hint" hidden></p>
                 <ul id="settings-changes-list" class="section-hint"></ul>
+                <button id="settings-changes-more" class="btn btn-small" type="button" hidden>Show more</button>
               </details>
             </div>
 

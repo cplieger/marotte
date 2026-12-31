@@ -292,9 +292,15 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Confirming the settings
 
-After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
+After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value, and beside **Days kept** how many chats and workflow runs go by it. Even after your yes, nothing goes before the time it names, a day later. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot. A new chat begins supervised and with the security profile **Guarded**, and keeps both. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
 
-After an [import](#settings-as-a-file) marotte asks the same about what the file changed, and holds back only that. An agent engine that runs already goes on.
+After an [import](#settings-as-a-file) marotte asks the same about what the file changed, and holds back only that. An agent engine that runs already goes on, but it starts no workflow, no chat and no retry after a rate limit by itself while the file changed one of these switches.
+
+While marotte cannot read its settings, or cannot save them on a full disk, it holds back all of this too, and the line says so. It tries again every ten seconds and goes on by itself.
+
+## Time zone
+
+**Time zone** on the **General** tab in **Settings** is what the nightly backup and the hours in the rules of Bots go by. **The server's clock**, the first entry, is the clock of the container, which is UTC unless its `TZ` says something else. After a change, each rule with an hour waits for that hour in the new zone at once.
 
 ## Fewer days kept
 
@@ -302,15 +308,15 @@ When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte 
 
 ## Settings as a file
 
-**Settings as a file** on the **General** tab in **Settings** saves the settings you have changed as one file, and takes such a file in. Before an import, marotte lists what would change and asks. It takes in all of the file or, when one value does not fit, nothing. A setting you never changed is not in the file, and an import leaves it as it is. No password, key or sign-in is in the file, nor are custom instructions, MCP servers, permission rules, Bots and chats. The version of marotte that wrote it takes it in, and so does every newer one.
+**Settings as a file** on the **General** tab in **Settings** saves the settings as one file, and takes such a file in. Before an import, marotte lists what would change and asks. It takes in all of the file or, when one value does not fit, nothing. The settings go out in groups, such as those of the chats or of the agent. A group in which you changed one setting is in the file as a whole, with the standard values of the others, and an import writes all of them. A group you never changed is not in the file, and an import leaves it as it is. No password, key or sign-in is in the file, nor are custom instructions, MCP servers, permission rules, Bots and chats. The version of marotte that wrote it takes it in, and so does every newer one.
 
-**What changed** below it lists the last ten changes: when, which settings, and whether marotte's page or a program made them.
+**What changed** below it lists the last changes, fifty at first and up to a thousand with **Show more**: when, which settings, and whether marotte's page or a program made them.
 
 A script can save the file with `curl -o marotte-settings.json http://<host>:<port>/api/settings/export`. Only the page can import one.
 
 ## Backups of the chats
 
-Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, turn notifications on again in each browser, and [confirm the settings](#confirming-the-settings). Neither holds the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
+Every night at 2:00, in the [time zone](#time-zone) you chose, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, turn notifications on again in each browser, and [confirm the settings](#confirming-the-settings). Neither holds the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
 
 marotte keeps the last two nights of the chats and the last seven of the small one. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 

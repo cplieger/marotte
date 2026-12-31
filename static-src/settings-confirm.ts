@@ -2,14 +2,15 @@
 // yes, marotte holds back what they would delete, trust, share or start (internal/settings).
 
 import { effect } from "@cplieger/reactive";
-import { confirmSettings, readSettingSections } from "./actions/settings.js";
+import { confirmSettings, readSettingSection, readSettingSections } from "./actions/settings.js";
 import { serverSentence } from "./actions/server-sentence.js";
 import { apiGetTyped } from "./api-client.js";
 import { confirm } from "./confirm.js";
 import { setStanding } from "./page-line.js";
 import { flushWrites } from "./pending-writes.js";
 import { refreshSettings, shownSettingsSignal } from "./persist.js";
-import { readSection, type Effect, type SectionList, type Values } from "./settings-calls.js";
+import type { Effect, SectionList, Values } from "./settings-calls.js";
+import { whatDaysKeptDelete } from "./settings-fewer-days.js";
 import { settingLabel, settingText } from "./settings-words.js";
 import { openSettingsView } from "./tabs.js";
 import * as toast from "./toast.js";
@@ -36,17 +37,23 @@ async function rowsOf(list: SectionList): Promise<{ label: string; value: string
   const names = [...new Set(rests.map((r) => r.section))];
   const [view, ...sections] = await Promise.all([
     apiGetTyped("/api/permissions/profile", decodeSecurityProfileView),
-    ...names.map(readSection),
+    ...names.map((section) => readSettingSection.dispatch({ section })),
   ]);
-  const values = new Map<string, Values | null>(names.map((n, i) => [n, sections[i] ?? null]));
+  const values = new Map<string, Values | undefined>(names.map((n, i) => [n, sections[i]?.value]));
   if (view === null || sections.includes(null)) {
     return null;
   }
+  const chats = list.waits.includes("deletes") ? values.get("chats") : undefined;
+  const goes = chats === undefined ? "" : await whatDaysKeptDelete(chats);
   return rests.flatMap(({ section, fields }) =>
     fields.map((key) => {
       // An empty profile is the server's own choice, which the view names.
       const value = key === "security_profile" ? view.default : values.get(section)?.[key];
-      return { label: settingLabel(key), value: settingText(key, value) };
+      const text = settingText(key, value);
+      return {
+        label: settingLabel(key),
+        value: key === "chat_retention_days" && goes !== "" ? `${text}. ${goes}` : text,
+      };
     }),
   );
 }
