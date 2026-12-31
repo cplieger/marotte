@@ -92,14 +92,14 @@ func (m *Manager) detect(ctx context.Context, s *spec, token masked.Secret) (for
 func detectedKind(family forgeapi.Family, host string) Kind {
 	switch family {
 	case forgeapi.FamilyGitHub:
-		return KindGitHub
+		return kindGitHub
 	case forgeapi.FamilyGitLab:
-		return KindGitLab
+		return kindGitLab
 	case forgeapi.FamilyGitea:
-		if host == KindCodeberg.defaultHost() {
-			return KindCodeberg
+		if host == kindCodeberg.defaultHost() {
+			return kindCodeberg
 		}
-		return KindGitea
+		return kindGitea
 	default:
 	}
 	return ""

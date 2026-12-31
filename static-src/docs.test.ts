@@ -1251,6 +1251,39 @@ describe("the Hooks tab: staying current", () => {
     docsRoute.value = "hooks";
   });
 
+  it("keeps the documents with their time when they cannot be read again, until a try answers", async () => {
+    const { apiGetTyped } = await import("./api-client.js");
+    const path = "workspace/.kiro/steering/kept.md";
+    const inventory = { docs: [{ category: "steering", name: "kept", path }], truncated: false };
+    const { refreshDocsView } = await import("./docs.js");
+    const panel = document.querySelector('[data-docs-panel="steering"]');
+    docsRoute.value = "steering";
+    vi.mocked(apiGetTyped).mockImplementation(serveDocsPage(inventory));
+    refreshDocsView();
+    await vi.waitFor(() => {
+      expect(panel?.textContent).toContain("kept");
+    });
+
+    const page = serveDocsPage(inventory);
+    vi.mocked(apiGetTyped).mockImplementation(((p: string, decode: (v: unknown) => unknown) =>
+      p === DOCS_PATH ? Promise.resolve(null) : page(p, decode)) as typeof apiGetTyped);
+    refreshDocsView();
+    await vi.waitFor(() => {
+      expect(panel?.querySelector(".read-failed")?.textContent).toMatch(
+        /^As of .+\. Could not load \.kiro documents again\./,
+      );
+    });
+    expect(panel?.textContent).toContain("kept");
+
+    vi.mocked(apiGetTyped).mockImplementation(page);
+    panel?.querySelector<HTMLButtonElement>(".read-failed button")?.click();
+    await vi.waitFor(() => {
+      expect(panel?.querySelector(".read-failed")).toBeNull();
+    });
+    expect(panel?.textContent).toContain("kept");
+    docsRoute.value = "hooks";
+  });
+
   it("standing badge: names the layer that replaced a row, on that row only, and follows config_standing_changed", async () => {
     const { apiGetTyped } = await import("./api-client.js");
     const replaced = "workspace/.kiro/steering/api.md";

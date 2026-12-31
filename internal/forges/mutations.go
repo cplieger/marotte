@@ -199,12 +199,12 @@ func (m *Manager) signOut(base context.Context, deadline time.Time, id, account 
 func tokenPage(c *record) string {
 	page := "/user/settings/applications" // Gitea and Forgejo
 	switch c.Kind {
-	case KindGitHub:
+	case kindGitHub:
 		page = "/settings/tokens"
 		if c.Browser {
 			page = "/settings/applications"
 		}
-	case KindGitLab:
+	case kindGitLab:
 		page = "/-/user_settings/personal_access_tokens"
 		if c.Browser {
 			page = "/-/user_settings/applications"

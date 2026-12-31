@@ -143,6 +143,8 @@ type chatStore interface {
 	PromptTarget(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptTarget, bool, error)
 	// PromptReceipt reads what the log holds of one prompt id: opened, bound by KAS, and its words.
 	PromptReceipt(ctx context.Context, chatID marotte.ChatID, promptID string) (marotte.PromptReceipt, error)
+	// PromptTexts is every prompt text the chat's log holds, in turn order.
+	PromptTexts(ctx context.Context, chatID marotte.ChatID) ([]string, error)
 	// PromptAttachmentPaths is every attachment path on the log's prompts after the
 	// compaction watermark entry (the whole log when watermark is ""), in turn
 	// order: what KAS still holds, which bounds how many more images this prompt

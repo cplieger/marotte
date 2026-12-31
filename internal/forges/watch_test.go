@@ -24,7 +24,7 @@ func TestLook_WithASignedInAccount(t *testing.T) {
 	h := newHarness(t)
 	f := h.net.github(t)
 	f.AddRepo(&githubtest.Repo{Name: "hello", Owner: forgeapi.Owner{Login: "alice"}, ID: 1})
-	id := h.signedIn(t, KindGitHub, "", "made-up-token-one", "")
+	id := h.signedIn(t, kindGitHub, "", "made-up-token-one", "")
 	now := time.Now().UTC().Truncate(time.Second)
 	spec := &rule.Spec{Name: "Watch"}
 	first, err := h.m.Look(t.Context(), spec, runTrigger(id), nil, now)
@@ -48,7 +48,7 @@ func TestLook_WithASignedInAccount(t *testing.T) {
 		}
 	})
 	t.Run("the same person signed in again", func(t *testing.T) {
-		h.signedIn(t, KindGitHub, "", "made-up-token-two", "")
+		h.signedIn(t, kindGitHub, "", "made-up-token-two", "")
 		again, err := h.m.Look(t.Context(), spec, runTrigger(id), first.Note, now.Add(5*time.Minute))
 		if err != nil || len(again.Events) != 1 {
 			t.Errorf("look = %d events, %v, want 1: what happened before the new sign-in is told", len(again.Events), err)
@@ -56,7 +56,7 @@ func TestLook_WithASignedInAccount(t *testing.T) {
 	})
 	t.Run("another person signed in", func(t *testing.T) {
 		f.SetUser(&githubtest.User{Login: "bob", ID: 8, Scopes: aliceScopes})
-		h.signedIn(t, KindGitHub, "", "made-up-token-three", "")
+		h.signedIn(t, kindGitHub, "", "made-up-token-three", "")
 		other, err := h.m.Look(t.Context(), spec, runTrigger(id), first.Note, now.Add(5*time.Minute))
 		if err != nil || len(other.Events) != 0 {
 			t.Errorf("look = %d events, %v, want a first look", len(other.Events), err)

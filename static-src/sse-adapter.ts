@@ -800,6 +800,11 @@ export function init(msg: MsgHandler, status: StatusHandler): void {
   onReadsStopped(leaveStream);
 }
 
+/** Ask for a new connection now, in place of the next try of the stream itself. */
+export function reconnectStream(): void {
+  attachment?.reconnect();
+}
+
 /** A page whose reads stopped routes no frame, so it gives up its seat: the server then reads the
  *  profile gone and pushes its notices. In worker mode the host stops the profile's stream once no
  *  tab is left on it (sse-worker-host.ts). */

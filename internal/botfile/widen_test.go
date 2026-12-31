@@ -49,8 +49,8 @@ func TestTurnOffWidening_TurnsOffEachEnabledRuleThatWidensWithANotice(t *testing
 	notices := TurnOffWidening(&f)
 
 	want := []Notice{
-		{Field: "rules[1].enabled", Code: NoticeImportedOff, Text: lineTestWidening},
-		{Field: "rules[2].enabled", Code: NoticeImportedOff, Text: lineTestWidening},
+		{Field: "rules[1].enabled", Code: noticeImportedOff, Text: lineTestWidening},
+		{Field: "rules[2].enabled", Code: noticeImportedOff, Text: lineTestWidening},
 	}
 	if !slices.Equal(notices, want) {
 		t.Errorf("notices = %+v, want %+v", notices, want)
