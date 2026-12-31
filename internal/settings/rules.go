@@ -280,6 +280,15 @@ func (v *Values) CommandMemoryMiB() int {
 	return v.AgentCommandMemoryMiB
 }
 
+// Zone is the time zone of the nightly backup and of the Bots' rules, the server's own clock while nobody chose one.
+func (v *Values) Zone() *time.Location {
+	loc, err := v.General.TimeZone.Location()
+	if err != nil { // the check of the section lets none pass
+		return time.Local
+	}
+	return loc
+}
+
 // HistoryWindow is how long a closed chat stays in the sidebar's History, at most Days kept when that is above 0. At 0
 // the page hides the section.
 func (v *Values) HistoryWindow() time.Duration {

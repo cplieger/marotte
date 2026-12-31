@@ -1400,6 +1400,10 @@ export interface EffectiveSettings {
   additional_directories_refused: { [key: string]: string };
   /** RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself. */
   rejected_values: { [key: string]: string };
+  /** TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone. */
+  time_zone: string;
+  /** ServerTimeZone names the zone of the server's own clock. */
+  server_time_zone: string;
   /**
    * Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
    * marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
@@ -4600,7 +4604,7 @@ export interface RuleCatalog {
   common_fields: string[];
   common_numbers: string[];
   /**
-   * Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+   * Zone is the time zone that time triggers and windows read, by its name. NewCatalog leaves it empty; the route
    * sets it.
    */
   zone?: string;

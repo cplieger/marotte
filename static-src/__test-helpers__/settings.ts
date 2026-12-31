@@ -80,6 +80,8 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     settings_revision: 0,
     confirmed: true,
     settings_readable: true,
+    time_zone: "",
+    server_time_zone: "Europe/Paris",
     hook_status_shown: true,
     ...overrides,
   };

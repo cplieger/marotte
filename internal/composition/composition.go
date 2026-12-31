@@ -180,6 +180,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, fmt.Errorf("the calls of the settings: %w", err)
 	}
 	logctl.SetDebug(set.Now().DebugLogs)
+	rule.SetZone(set.Now().Zone())
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
 		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
 		return granted
@@ -318,7 +319,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), zoneOf(set), db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}

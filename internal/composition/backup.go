@@ -132,17 +132,6 @@ func nightlyBackup(set *settings.Store) func(context.Context) bool {
 	return func(context.Context) bool { return set.Now().NightlyBackup }
 }
 
-// zoneOf is the time zone in the settings.
-func zoneOf(set *settings.Store) func() *time.Location {
-	return func() *time.Location {
-		loc, err := set.Now().General.TimeZone.Location()
-		if err != nil { // the check of the settings lets none pass
-			return nil
-		}
-		return loc
-	}
-}
-
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
 	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), c.zone() })

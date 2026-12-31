@@ -7,10 +7,12 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/push"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/settings"
 )
 
@@ -134,8 +136,26 @@ func (rt *Runtime) syncProcessLive(ctx context.Context) {
 	if rt.debugLogs != nil && rt.setDebugLogs != nil && rt.debugLogs() != now.DebugLogs {
 		rt.setDebugLogs(now.DebugLogs)
 	}
+	rt.syncRuleZone(ctx, now.Zone())
 	if prefs := push.ResolvePreferences(now); rt.push != nil && !maps.Equal(rt.push.Preferences(), prefs) {
 		rt.push.SetPreferences(prefs)
+	}
+}
+
+// syncRuleZone lets the Bots' rules go by loc, and each page see when their next one is due by it.
+func (rt *Runtime) syncRuleZone(ctx context.Context, loc *time.Location) {
+	if !rule.SetZone(loc) || rt.rules == nil {
+		return
+	}
+	rt.rules.ZoneMoved()
+	chats, err := rt.chatStore.List(ctx)
+	if err != nil {
+		slog.Warn("bots: the pages do not show the next runs in the new time zone yet", "error", err)
+	}
+	for i := range chats {
+		if chats[i].Bot != nil {
+			rt.chatStore.AnnounceHeader(ctx, marotte.ChatID(chats[i].ID))
+		}
 	}
 }
 

@@ -390,9 +390,9 @@ func TestNightlyBackup_WaitsForTheConfirmation(t *testing.T) {
 	}
 }
 
-func TestZoneOf_IsTheOneInTheSettings(t *testing.T) {
+func TestZone_IsTheOneInTheSettings(t *testing.T) {
 	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{})
-	if got := zoneOf(set)(); got != time.Local {
+	if got := set.Now().Zone(); got != time.Local {
 		t.Errorf("without one = %v, want the clock of the container", got)
 	}
 	save := func(zone string) int {
@@ -401,11 +401,11 @@ func TestZoneOf_IsTheOneInTheSettings(t *testing.T) {
 		status, _ := testsupport.CallSettings(t, set, false, http.MethodPut, "general", tag, `{"value": {"time_zone": "`+zone+`"}}`)
 		return status
 	}
-	if status := save("Europe/Atlantis"); status < 400 || zoneOf(set)() != time.Local {
-		t.Errorf("a zone that does not exist = %d, %v", status, zoneOf(set)())
+	if status := save("Europe/Atlantis"); status < 400 || set.Now().Zone() != time.Local {
+		t.Errorf("a zone that does not exist = %d, %v", status, set.Now().Zone())
 	}
-	if status := save("Asia/Tokyo"); status != http.StatusOK || zoneOf(set)().String() != "Asia/Tokyo" {
-		t.Errorf("Tokyo = %d, %v", status, zoneOf(set)())
+	if status := save("Asia/Tokyo"); status != http.StatusOK || set.Now().Zone().String() != "Asia/Tokyo" {
+		t.Errorf("Tokyo = %d, %v", status, set.Now().Zone())
 	}
 }
 

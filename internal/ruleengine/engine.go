@@ -124,7 +124,9 @@ type Engine struct {
 	failingSince time.Time
 	// passedAt is the last pass's wall time.
 	passedAt time.Time
-	pending  []pendingWrite
+	// zone is the one the last pass went by, nil before the first.
+	zone    *time.Location
+	pending []pendingWrite
 	// accounts are the git accounts as the last pass read them; accountsRead is false when it could not.
 	accounts     []rule.Account
 	accountsRead bool
@@ -198,7 +200,7 @@ func (e *Engine) Reindex(chatID marotte.ChatID) {
 func (e *Engine) TurnOpened(chatID marotte.ChatID, turnID string, source marotte.TurnOpenSource, caller *marotte.Caller,
 	wake bool,
 ) (leaseDepth int) {
-	now := time.Now()
+	now := rule.Now()
 	settles := caller != nil && caller.Kind == marotte.CallerKindRule && caller.Event != ""
 	e.mu.Lock()
 	leaseDepth = e.depthsLocked(chatID).openDepthLocked(turnID, source, caller, wake, now)
@@ -267,7 +269,7 @@ func (e *Engine) takeOpened(chatID marotte.ChatID) []openedPrompt {
 
 // step is one pass of the loop; it answers when the next one is owed.
 func (e *Engine) step(ctx context.Context) time.Time {
-	now := time.Now()
+	now := rule.Now()
 	if !e.open(ctx) || (e.faulting && !e.retryPending(ctx)) {
 		return now.Add(tick)
 	}
@@ -324,7 +326,8 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 		e.forgetLookTimes()
 	}
 	e.passedAt = now
-	if e.readAccounts() {
+	accounts, zone := e.readAccounts(), e.zone
+	if e.zone = now.Location(); accounts || zone != nil && zone.String() != e.zone.String() {
 		maps.Copy(dirty, e.index)
 	}
 	for id := range dirty {
@@ -349,6 +352,9 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	}
 	return true
 }
+
+// ZoneMoved wakes the loop to reckon every due time in the zone the rules go by now (rule.SetZone).
+func (e *Engine) ZoneMoved() { e.signal() }
 
 // readAccounts reads the git accounts for this pass and reports whether every Bot has to be compared with them: they
 // changed, or the last pass could not read them, when a trigger may have been armed without its first look.
@@ -547,7 +553,7 @@ func (e *Engine) fault(chatID marotte.ChatID, err error) {
 	}
 	e.faulting = true
 	e.mu.Lock()
-	e.failingSince = time.Now()
+	e.failingSince = rule.Now()
 	e.mu.Unlock()
 	obs.RuleEngineWriteFailing(true)
 	e.log.Error("rule engine could not write a Bot's record", "chat_id", chatID, "error", err)

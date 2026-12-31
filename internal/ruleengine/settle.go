@@ -218,7 +218,7 @@ func (e *Engine) restoreOpened(chatID marotte.ChatID, taps []openedPrompt) {
 func applyVerdicts(verdicts map[openedPrompt]verdict, now time.Time, failed map[openedPrompt]string) func(c *marotte.Chat) bool {
 	return func(c *marotte.Chat) bool {
 		clear(failed)
-		at := time.Now()
+		at := rule.Now()
 		changed := false
 		for i := range c.Bot.Rules {
 			r := &c.Bot.Rules[i]

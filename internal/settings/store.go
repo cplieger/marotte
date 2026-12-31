@@ -15,6 +15,7 @@ import (
 	"github.com/cplieger/go/sqlitestore/settings"
 	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
+	botrule "github.com/cplieger/marotte/internal/rule"
 )
 
 // Parts are the tables of the settings in marotte.db. A step a released version has gone through is never edited.
@@ -431,6 +432,8 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		RejectedKeys:                 append([]string{}, st.rejected()...),
 		RejectedValues:               map[string]string{},
 		Confirmed:                    !st.unknown && len(st.waits) == 0,
+		TimeZone:                     string(st.General.TimeZone),
+		ServerTimeZone:               botrule.ZoneName(time.Now()),
 		SettingsReadable:             !st.unknown,
 		// Never nil, which would be null on the wire.
 		AdditionalDirectoriesRefused: map[string]string{},

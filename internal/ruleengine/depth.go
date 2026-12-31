@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 )
 
 // chatDepths is the chain depths the engine keeps for one chat's live session: its live turns', its last closed
@@ -116,7 +117,7 @@ func (e *Engine) RunEnded(parent marotte.ChatID, workflowID string, depth int) {
 	if parent == "" {
 		return
 	}
-	now := time.Now()
+	now := rule.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	d := e.depthsLocked(parent)

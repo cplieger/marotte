@@ -236,6 +236,10 @@ type EffectiveSettings struct {
 	AdditionalDirectoriesRefused map[string]string `json:"additional_directories_refused"`
 	// RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself.
 	RejectedValues map[string]string `json:"rejected_values"`
+	// TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone.
+	TimeZone string `json:"time_zone"`
+	// ServerTimeZone names the zone of the server's own clock.
+	ServerTimeZone string `json:"server_time_zone"`
 	// Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
 	// marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
 	Confirmed bool `json:"confirmed"`

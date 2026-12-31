@@ -109,7 +109,7 @@ func (e *Engine) runLook(ctx context.Context, chatID marotte.ChatID, s *siteLook
 	}
 	lctx, cancel := context.WithTimeout(ctx, lookTimeout)
 	defer cancel()
-	now := time.Now()
+	now := rule.Now()
 	found, err := e.deps.Look(lctx, spec, t, s.began, now)
 	if ctx.Err() != nil {
 		return
