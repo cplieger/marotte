@@ -232,3 +232,17 @@ func TestBuild_AsksAgainOverChatsARestoreBroughtBack(t *testing.T) {
 	app.passes(t)
 	testsupport.Eventually(t, "the chats to go once more", func() bool { return len(chatIDs(t, cfg)) == 0 })
 }
+
+// Nobody knows whether the chats came with a restore when the question fails, so the yes from before does not count.
+func TestBuild_AsksAgainWhenItCannotTellWhereTheChatsCameFrom(t *testing.T) {
+	cfg := oldInstallation(t)
+	app := runApp(t, cfg)
+	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
+	app.stop()
+	testsupport.ChatSQL(t, cfg.ConfigDir, `drop table asked`)
+
+	app = runApp(t, cfg)
+	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
+		t.Errorf("GET = %d, confirmed %v; want false", status, confirmed)
+	}
+}
