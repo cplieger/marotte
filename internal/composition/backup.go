@@ -19,13 +19,14 @@ import (
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
 
 // setupParts are the tables in marotte.db.
-var setupParts = []sqlitestore.Part{forges.Part, specapproval.Part, agePart}
+var setupParts = []sqlitestore.Part{forges.Part, specapproval.Part, agePart, signin.Part}
 
 // StoreCommand is the subcommand a person uses on the server while marotte is stopped: it checks the chats, makes a
 // backup and brings one back.

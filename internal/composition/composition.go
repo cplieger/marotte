@@ -27,7 +27,6 @@ import (
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/filebrowse"
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/git"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -183,7 +182,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
-	vault := signin.Open(appCtx, cfg.ConfigDir, filemode.OS(), signinBackends()...)
+	vault := signin.Open(appCtx, db.Setup(), db.Keys(), signinBackends()...)
 	startQASignIn(appCtx, vault, engineBackend)
 	apiKey := apiKeyReachesEngine(cfg)
 

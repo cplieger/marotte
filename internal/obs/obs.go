@@ -45,15 +45,8 @@ var throughputOffReasons = []string{
 // signInStates are the names marotte.SignInState gives the Kiro sign-in's state.
 var signInStates = []string{"ok", "failing", "signed_out", "none"}
 
-// The reasons a sign-in save fails.
-const (
-	// SignInStagedCopyLeft is a save refused because an earlier save's staged copy is still on disk.
-	SignInStagedCopyLeft = "staged_copy_left"
-	// SignInWriteFailed is a save whose write to the sign-in file failed.
-	SignInWriteFailed = "write_failed"
-)
-
-var signInSaveReasons = []string{SignInStagedCopyLeft, SignInWriteFailed}
+// signInWriteFailed is the one reason a sign-in save fails.
+const signInWriteFailed = "write_failed"
 
 // The answers the floor gives an automatic Bot turn's permission ask for the absent user.
 const (
@@ -239,16 +232,11 @@ func EngineExited(cause string) { engineExits.Inc(cause) }
 // PromptFailed counts one failed prompt under class, one of promptFailureClasses.
 func PromptFailed(class string) { promptFailures.Inc(class) }
 
-// SignInBackend pre-sets the sign-in save failure series of a backend at zero, for every reason.
-func SignInBackend(backend string) {
-	for _, r := range signInSaveReasons {
-		signInSaveFailures.Add(0, backend, r)
-	}
-}
+// SignInBackend pre-sets the sign-in save failure series of a backend at zero.
+func SignInBackend(backend string) { signInSaveFailures.Add(0, backend, signInWriteFailed) }
 
-// SignInSaveFailed counts one failed sign-in save of backend under reason, SignInStagedCopyLeft or
-// SignInWriteFailed.
-func SignInSaveFailed(backend, reason string) { signInSaveFailures.Inc(backend, reason) }
+// SignInSaveFailed counts one failed sign-in save of backend.
+func SignInSaveFailed(backend string) { signInSaveFailures.Inc(backend, signInWriteFailed) }
 
 // SignInState sets marotte_signin_state: 1 for state, one of signInStates, and 0 for the others.
 func SignInState(state string) {

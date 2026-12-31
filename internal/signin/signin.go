@@ -1,5 +1,5 @@
 // Package signin owns marotte's sign-in to the agent backends: one identity record per backend,
-// kept in <configDir>/signin.json, renewed when the backend asks for it, and answered to the
+// kept in marotte.db (Part), renewed when the backend asks for it, and answered to the
 // running engine on the backend's host callback.
 //
 // The vault is backend-neutral. It stores each backend's record opaquely and never compares a
@@ -274,8 +274,7 @@ var (
 	errFlowUnsupported = errors.New("signin: the backend does not offer this flow")
 	// errNotSaved is SignOut whose change the file did not take: the account is still signed in.
 	errNotSaved = errors.New("signin: the saved sign-in could not be changed")
-	// ErrInDoubt is SignOut whose outcome was not known in time: the filesystem still held the
-	// write, or shutdown came before the file could be read back. Status keeps the last state the
-	// file was known to hold, and shows the sign-out once the file does.
+	// ErrInDoubt is SignOut whose outcome was not known in time: the disk still held the save. Status shows the
+	// sign-out once the file has it.
 	ErrInDoubt = errors.New("signin: marotte could not confirm which sign-in is saved")
 )
