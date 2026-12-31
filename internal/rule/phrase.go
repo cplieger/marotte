@@ -144,10 +144,10 @@ func gitPhrase(kind TriggerKind, g *GitTrigger, phrases map[string]string) strin
 		return phrases[phraseAny]
 	case kind == KindForgeReconnect:
 		return fillTemplate(phrases[phraseOne], "site", site)
-	case kind == KindPROpened && g.Repo == "":
-		return fillTemplate(phrases[phraseOwner], "owner", g.Owner)
-	case kind == KindPROpened:
-		return fillTemplate(phrases[phraseRepo], fieldRepo, g.Repo)
+	case kind != KindRunConcluded && g.Repo == "":
+		return fillTemplate(phrases[phraseOwner], "owner", g.Owner, fieldLabel, g.Label)
+	case kind != KindRunConcluded:
+		return fillTemplate(phrases[phraseRepo], fieldRepo, g.Repo, fieldLabel, g.Label)
 	}
 	workflow := g.Workflow
 	switch {

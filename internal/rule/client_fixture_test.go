@@ -63,6 +63,10 @@ func fixtureTriggers() []phraseCase {
 		{"one git account", reconnectTrigger("t", "gitea:git.example.com:3000")},
 		{"a pull request in a repository", prTrigger("t", nil)},
 		{"a pull request at an owner", prTrigger("t", func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" })},
+		{"an issue in a repository", func() Trigger { tr := prTrigger("t", nil); tr.Kind = KindIssueOpened; return tr }()},
+		{"a label on a pull request in a repository", labelTrigger("t", KindPRLabeled, nil)},
+		{"a label on an issue at an owner", labelTrigger("t", KindIssueLabeled, func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" })},
+		{"a release", releaseTrigger("t", nil)},
 		{"any run", runTrigger("t", nil)},
 		{"any run at GitLab", runTrigger("t", func(g *GitTrigger) { g.Connection = "gitlab:gitlab.com" })},
 		{"a run of one file on one branch, two results", runTrigger("t", func(g *GitTrigger) {

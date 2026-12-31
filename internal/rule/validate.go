@@ -236,12 +236,45 @@ var (
 
 const forgeGitLab = "gitlab"
 
-func checkPROpened(t *Trigger, path string, add addFunc) {
+func checkOpened(t *Trigger, path string, add addFunc) {
 	g := t.Git
 	if g == nil {
 		return
 	}
 	checkLook(g, path, add)
+	checkPlace(g, path, add)
+	switch {
+	case len(g.Authors) == 0:
+		add(path+".authors", "Name at least one account whose own count")
+	case len(g.Authors) > maxAuthors:
+		add(path+".authors", fmt.Sprintf("Name at most %d accounts", maxAuthors), KindOverBound)
+	case slices.ContainsFunc(g.Authors, func(a string) bool { return len(a) > maxPlaceBytes || !login.MatchString(a) }):
+		add(path+".authors", "Use logins as the site shows them, one a line, such as octocat or renovate[bot]")
+	}
+}
+
+func checkLabeled(t *Trigger, path string, add addFunc) {
+	g := t.Git
+	if g == nil {
+		return
+	}
+	checkLook(g, path, add)
+	checkPlace(g, path, add)
+	if strings.TrimSpace(g.Label) != g.Label || g.Label == "" || len(g.Label) > maxPlaceBytes || !utf8.ValidString(g.Label) ||
+		hasControl(g.Label, false) {
+		add(path+".label", "Name the label as the site shows it")
+	}
+}
+
+func checkRelease(t *Trigger, path string, add addFunc) {
+	if g := t.Git; g != nil {
+		checkLook(g, path, add)
+		checkRepo(g, path, add)
+	}
+}
+
+// checkPlace checks a trigger that watches one repository or every one of an owner.
+func checkPlace(g *GitTrigger, path string, add addFunc) {
 	switch {
 	case g.Repo != "" && g.Owner != "":
 		add(path+".owner", "Watch one repository or everything of an owner, not both")
@@ -251,14 +284,6 @@ func checkPROpened(t *Trigger, path string, add addFunc) {
 		}
 	default:
 		checkRepo(g, path, add)
-	}
-	switch {
-	case len(g.Authors) == 0:
-		add(path+".authors", "Name at least one account whose pull requests count")
-	case len(g.Authors) > maxAuthors:
-		add(path+".authors", fmt.Sprintf("Name at most %d accounts", maxAuthors), KindOverBound)
-	case slices.ContainsFunc(g.Authors, func(a string) bool { return len(a) > maxPlaceBytes || !login.MatchString(a) }):
-		add(path+".authors", "Use logins as the site shows them, one a line, such as octocat or renovate[bot]")
 	}
 }
 

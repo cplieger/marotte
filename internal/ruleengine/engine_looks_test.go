@@ -62,7 +62,7 @@ func (s *fakeSites) look(ctx context.Context, spec *rule.Spec, t *rule.Trigger, 
 		return f, nil
 	}
 	for _, n := range s.prs {
-		f.Events = append(f.Events, rule.PROpenedEvent(*spec, *t, "github", &rule.PROpened{RepoID: 1, Repo: "octocat/hello", Number: n}, now))
+		f.Events = append(f.Events, rule.ItemEvent(*spec, *t, "github", &rule.GitItem{RepoID: 1, Repo: "octocat/hello", Number: n}, now))
 	}
 	s.prs = nil
 	return f, nil

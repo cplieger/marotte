@@ -30,7 +30,7 @@ The file is JSON, written with two-space indents, members in the order below, an
 ```json
 {
   "format": "marotte-bot",
-  "version": "1.2",
+  "version": "1.3",
   "name": "CI watcher",
   "goal": "Keep CI green on cplieger/marotte and tell me what breaks.",
   "steering": "Answer in English.",
@@ -64,7 +64,7 @@ The file is JSON, written with two-space indents, members in the order below, an
 | Member | Required | What it holds |
 | --- | --- | --- |
 | `format` | yes | Always `marotte-bot`. A file without it, such as a chat's **Export as JSON**, is not a Bot file |
-| `version` | yes | The format's version, two numbers joined by a dot, `1.2` today (see [Versions](#versions)) |
+| `version` | yes | The format's version, two numbers joined by a dot, `1.3` today (see [Versions](#versions)) |
 | `name` | yes | The Bot's name |
 | `goal` | yes | What the Bot works toward, up to 8 KB. An empty goal imports, and **Create Bot** then asks for one |
 | `steering` | no | The Bot's custom steering, up to 64 KB. Left out when empty |
@@ -81,10 +81,12 @@ A rule's `spec` has `name` (up to 80 characters), `enabled`, `prompt` (the messa
 - `every`: `{"minutes", "anchor"}`, every 5 minutes to 7 days. `anchor` is `idle` to count from the Bot's last reply, or `last` to count from the last check.
 - `at`: `{"days", "time"}` with `time` as `HH:MM` on the server's clock. `days` is `daily`, `weekdays` with `weekdays` listing days from 0 (Sunday) to 6, or `monthly` with `month_day` from 1 to 31, or -1 for the month's last day.
 - `run_concluded`: a workflow run or pipeline ends. Its member is `git`: `{"connection", "repo", "results", "minutes"}`, with `workflow`, `branch` and `outsiders` where you want them. `connection` names the account by its kind of site and its host, such as `github:github.com`. `repo` is the repository's path, such as `octocat/hello`. `results` lists one or more of `failure`, `success`, `cancelled` and `skipped`. `minutes` is the time between two looks, 2 to 60. `workflow` is a workflow file's name, which GitLab does not have. `"outsiders": true` counts the runs too that a pull request, a merge queue or a comment started.
-- `pr_opened`: a pull request opens. Its member is `git`: `{"connection", "authors", "minutes"}` with either `repo` or `owner`, which watches every repository of that owner. `authors` lists 1 to 50 logins whose pull requests count.
+- `pr_opened` and `issue_opened`: a pull request or an issue opens. Their member is `git`: `{"connection", "authors", "minutes"}` with either `repo` or `owner`, which watches every repository of that owner. `authors` lists 1 to 50 logins whose own count.
+- `pr_labeled` and `issue_labeled`: an open pull request or issue gets a label. Their member is `git`: `{"connection", "label", "minutes"}` with either `repo` or `owner`. `label` is the label's name.
+- `release_published`: a release comes out. Its member is `git`: `{"connection", "repo", "minutes"}`. `"prereleases": true` counts early versions too.
 - `forge_reconnect`: a Git account has to sign in again. Its member is `git`: `{"connection"}` names one account, and `{}` watches any account.
 
-A trigger of the last three kinds needs `limits`: `{"hold", "max_per_hour", "max_per_day", "hold_cap"}`. `max_per_hour` is 1 to 60 prompts. `max_per_day` is up to 1440 prompts, left out for no daily limit. `hold_cap` is how many waiting events the trigger keeps, 1 to 25. `hold` is `fifo` to keep them all up to that number, or `newest` to keep only the newest.
+A trigger of any kind but `every` and `at` needs `limits`: `{"hold", "max_per_hour", "max_per_day", "hold_cap"}`. `max_per_hour` is 1 to 60 prompts. `max_per_day` is up to 1440 prompts, left out for no daily limit. `hold_cap` is how many waiting events the trigger keeps, 1 to 25. `hold` is `fifo` to keep them all up to that number, or `newest` to keep only the newest.
 
 A `condition` is a group, `{"op": "all" | "any", "children": [...]}`, nested up to 4 deep with up to 12 items in each, or one item, `{"leaf": {"kind", "not", ...}}`, up to 24 in a rule. `not: true` turns an item into its negative.
 
