@@ -495,6 +495,7 @@ var wireTypes = []wiregen.Type{
 // wording table must cover TOTALLY, so one generated union makes a missing arm a compile error in
 // both languages.
 var wireEnums = []wiregen.EnumRef{
+	wiregen.StringEnum[marotte.SettingsFault](),
 	wiregen.StringEnum[marotte.ToolKind](),
 	wiregen.StringEnum[marotte.ToolStatus](),
 	// The load card's glyph is picked by it, so the icon table must be total.

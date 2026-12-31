@@ -83,6 +83,7 @@ const SAFETY_STATUSS = ["idle", "formalizing", "evaluating", "blocked", "error"]
 const SEGMENT_KINDS = ["content", "reasoning", "tool_title", "tool_diff", "tool_denial", "tool_input", "tool_output", "steer", "prompt", "plan", "attachment", "turn_failure", "wake"] as const;
 const SEND_NOW_KINDS = ["stop", "now"] as const;
 const SEND_VERBS = ["prompt", "steer", "queue"] as const;
+const SETTINGS_FAULTS = ["", "unread", "unsaved", "shut"] as const;
 const SETTLED_BYS = ["user", "unattended", "moot", "ended", "steer"] as const;
 const SHOW_REFUSAL_CODES = ["too_large", "binary", "not_utf8"] as const;
 const SIGN_IN_CAUSES = ["provider_unreachable", "rejected", "refused", "api_key_refused"] as const;
@@ -1401,7 +1402,7 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     time_zone: reqStr(o, "time_zone", "$.effective_settings"),
     server_time_zone: reqStr(o, "server_time_zone", "$.effective_settings"),
     confirmed: reqBool(o, "confirmed", "$.effective_settings"),
-    settings_readable: reqBool(o, "settings_readable", "$.effective_settings"),
+    settings_fault: reqOneOf(o, "settings_fault", SETTINGS_FAULTS, "$.effective_settings"),
     model_picker: own(o, "model_picker") === null ? null : decodeModelPicker(reqRaw(o, "model_picker", "$.effective_settings")),
     theme: reqStr(o, "theme", "$.effective_settings"),
     last_merge_method: reqStr(o, "last_merge_method", "$.effective_settings"),

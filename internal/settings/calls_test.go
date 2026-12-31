@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 type answer struct {
@@ -87,9 +88,6 @@ func TestCalls_SaveWhatAPatchReads(t *testing.T) {
 		status, a, body := call(t, s, false, http.MethodGet, sec, "", "")
 		if status != http.StatusOK {
 			t.Fatalf("GET %s = %d %s", sec, status, body)
-		}
-		if sec == "engine" { // its null for a limit that nobody chose is not taken back yet
-			delete(a.Value, "agent_command_memory_mib")
 		}
 		whole, err := json.Marshal(map[string]any{"value": a.Value})
 		if err != nil {
@@ -248,6 +246,43 @@ func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
 	}
 }
 
+// At 0 nothing goes by its age: what was closed under "for ever" lies there still.
+func TestShortens_IsWhereMoreGoesByAgeThanBefore(t *testing.T) {
+	for _, tc := range []struct {
+		was, now int
+		want     bool
+	}{
+		{-1, 0, true}, {-1, 7, true}, {0, 7, true}, {30, 7, true}, {7, 0, true},
+		{7, 30, false}, {7, 7, false}, {0, 0, false}, {-1, -1, false}, {0, -1, false}, {7, -1, false},
+	} {
+		if got := len(shortens(marotte.ChatSettings{ChatRetentionDays: tc.was}, marotte.ChatSettings{ChatRetentionDays: tc.now})) > 0; got != tc.want {
+			t.Errorf("%d to %d days = %v, want %v", tc.was, tc.now, got, tc.want)
+		}
+	}
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, s, `{"chat_retention_days": -1}`)
+	mustPatch(t, s, `{"chat_retention_days": 0}`)
+	s.file.(openFile).run(t, "delete from settingsapi_shorter")
+	mustPatch(t, s, `{"chat_retention_days": 7}`)
+	if _, ok := s.DaysKept(t.Context()); ok {
+		t.Error("from 0 to 7 days there is no day to think again")
+	}
+}
+
+// The question says that nothing is deleted before tomorrow, so nothing is.
+func TestMayDelete_NothingGoesForADayAfterAYes(t *testing.T) {
+	f := newFile(t)
+	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+	confirm(t, s)
+	if _, days := s.DaysKept(t.Context()); days || s.PrunesStepLogs(t.Context()) || s.MayDelete(t.Context()) || !s.Now().NightlyBackup {
+		t.Errorf("right after the yes: by days %v, step logs %v, an old backup %v; want none, and a backup made", days, s.PrunesStepLogs(t.Context()), s.MayDelete(t.Context()))
+	}
+	f.run(t, "update settingsapi_shorter set again_at = saved_at - 86400000, saved_at = saved_at - 172800000")
+	if _, days := s.DaysKept(t.Context()); !days || !s.PrunesStepLogs(t.Context()) || !s.MayDelete(t.Context()) {
+		t.Errorf("a day later: by days %v, step logs %v, an old backup %v; want all", days, s.PrunesStepLogs(t.Context()), s.MayDelete(t.Context()))
+	}
+}
+
 // Whoever types a smaller number has a day to set it right, whichever way it was saved.
 func TestDaysKept_ShorterDeletesNothingForADay(t *testing.T) {
 	for name, save := range map[string]func(*Store){
@@ -311,6 +346,9 @@ func TestCalls_TheCheckSaysWhatFewerDaysDelete(t *testing.T) {
 	waiting.CountsLosses(func(context.Context, int) (settingsapi.Loss, error) {
 		return settingsapi.Loss{}, errors.New("a made-up fault")
 	})
+	if _, _, body := call(t, waiting, false, http.MethodGet, "sections", "", ""); !strings.Contains(body, `"field":"chat_retention_days","count":2147483647}]`) {
+		t.Errorf("the list where nobody could count = %s, want it to say so", body)
+	}
 	confirm(t, waiting) // a person can say yes all the same
 	a.Value["chat_retention_days"] = 3
 	whole, _ := json.Marshal(map[string]any{"value": a.Value})

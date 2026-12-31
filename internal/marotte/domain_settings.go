@@ -1,5 +1,7 @@
 package marotte
 
+import "github.com/cplieger/go/httpwire"
+
 // KiroDefault is kiro-cli's own resolution of a setting marotte leaves unset: the value and the
 // configuration layer that set it. An empty Layer is KAS's built-in default, which no layer
 // states; LayerName is KAS's display name for Layer.
@@ -145,11 +147,22 @@ type AgentSettings struct {
 	MCPWaitForReady bool `json:"mcp_wait_for_ready"`
 }
 
+// SettingsFault is why marotte cannot go by its settings.
+type SettingsFault string
+
+// The faults. The first two end by themselves, and SettingsShut with a restart.
+const (
+	SettingsFine    SettingsFault = ""
+	SettingsUnread  SettingsFault = "unread"
+	SettingsUnsaved SettingsFault = "unsaved" // the question for a yes, as on a full disk
+	SettingsShut    SettingsFault = "shut"    // the file is not open
+)
+
 // EngineSettings apply when the agent engine restarts.
 type EngineSettings struct {
-	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none, nil for what this
+	// AgentCommandMemoryMiB is the data size limit of each process of an agent command, 0 for none, null for what this
 	// machine gives (EffectiveSettings.AgentCommandMemoryDefaultMiB).
-	AgentCommandMemoryMiB *int `json:"agent_command_memory_mib"`
+	AgentCommandMemoryMiB *httpwire.Null[int] `json:"agent_command_memory_mib"`
 	// EngineHeapMiB is the engine's JavaScript heap limit, 0 for kiro-cli's own.
 	EngineHeapMiB int `json:"engine_heap_mib"`
 	// HighThroughput starts the engine on kiro-cli's bundled Node.js with internal/kasnode's flags.
@@ -240,9 +253,9 @@ type EffectiveSettings struct {
 	// Confirmed is false while somebody has to look at the settings and say yes (POST /api/settings/confirm): until then
 	// marotte deletes nothing by age or number, shares no content and starts no agent. A PATCH does not take it.
 	Confirmed bool `json:"confirmed"`
-	// SettingsReadable is false when marotte could not read its settings: these are the standard ones then, and nothing
-	// can be saved or confirmed until a restart.
-	SettingsReadable bool `json:"settings_readable"`
+	// SettingsFault is why marotte cannot go by its settings, "" while it can. What is here is then from before, or the
+	// standard, and nothing can be saved or confirmed.
+	SettingsFault SettingsFault `json:"settings_fault"`
 	// ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them.
 	ModelPicker *ModelPicker `json:"model_picker"`
 	// Theme is "", "dark", "light" or "system". The empty string is a REAL value

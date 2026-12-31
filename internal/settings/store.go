@@ -28,6 +28,8 @@ create table remembered (
   value text not null
 ) strict, without rowid;
 `}},
+	// The yes in the file of before was one to the settings of then, over other data than today's.
+	WentBack: func(ctx context.Context, _, tx *sqlitestore.Tx) error { return settingsapi.AskAgain(ctx, tx) },
 }}
 
 // all are the sections as the library has them.
@@ -65,8 +67,8 @@ type state struct {
 	revision uint64
 	// inForce are the settings that marotte goes by: Values, with what waits for a person held.
 	inForce *Values
-	// unknown is true while what a person chose cannot be read. The rest is then from before.
-	unknown bool
+	// fault says why nobody knows what a person chose, "" while they can be read. The rest is then from before.
+	fault marotte.SettingsFault
 }
 
 func newState() *state {
@@ -95,6 +97,9 @@ type Store struct {
 	saved    []string
 	anySaved bool
 	begun    bool
+	// readAgain says that a fault is over, and was the state before it ended, for keepReading to tell.
+	readAgain bool
+	was       *state
 	// started is closed under mu once the agent and the Bots may start.
 	started chan struct{}
 	dirs    AgentDirs
@@ -138,29 +143,41 @@ func open(ctx context.Context, f file, dirs AgentDirs, past Past, again time.Dur
 func (s *Store) settle(ctx context.Context) error {
 	next, was := newState(), s.now.Load()
 	var err error
+	fault := marotte.SettingsUnread
 	if !s.begun {
-		err = s.file.Save(ctx, s.begin)
+		if err = s.file.Save(ctx, s.begin); err != nil {
+			fault = marotte.SettingsUnsaved
+		}
 		s.begun = err == nil
 	}
 	if err == nil {
 		err = s.file.Read(ctx, next.load)
 	}
-	if err != nil {
-		if s.why == nil {
-			slog.Error("the settings cannot be read or saved: until they can, no agent starts, nothing is deleted by age, trusted or shared by them, and no setting is saved", "error", err)
-		}
-		held := *was
-		next, held.unknown = &held, true
-	} else if s.why != nil {
-		slog.Info("the settings can be read and saved again")
-	}
 	s.why = err
+	switch {
+	case err == nil && was.fault != marotte.SettingsFine:
+		slog.Info("the settings can be read and saved again")
+		if !s.readAgain {
+			s.readAgain, s.was = true, was
+		}
+	case err != nil:
+		if s.file.Err() != nil {
+			fault = marotte.SettingsShut
+		}
+		if fault == was.fault {
+			return err // everybody knows
+		}
+		slog.Error("the settings cannot be read or saved: until they can, no agent starts, nothing is deleted by age, trusted or shared by them, and no setting is saved", "fault", fault, "error", err)
+		held := *was
+		next, held.fault = &held, fault
+	}
 	next.revision = was.revision + 1
 	s.take(ctx, next)
 	return err
 }
 
-// keepReading reads the settings again while they cannot be read, until ctx ends.
+// keepReading reads the settings again while they cannot be read, until ctx ends or their file is shut, which stays so
+// until a restart. It tells how each fault ended.
 func (s *Store) keepReading(ctx context.Context, again time.Duration) {
 	for {
 		select {
@@ -168,16 +185,23 @@ func (s *Store) keepReading(ctx context.Context, again time.Duration) {
 			return
 		case <-time.After(again):
 		}
-		if s.Known() {
-			continue
-		}
 		s.mu.Lock()
-		was := s.now.Load()
-		err := s.settle(ctx)
-		changed, told := differ(was, s.now.Load()), s.told
+		if s.why != nil {
+			_ = s.settle(ctx)
+		}
+		var changed []string
+		told, tell := s.told, s.readAgain && s.why == nil
+		if tell {
+			changed = differ(s.was, s.now.Load())
+			s.readAgain, s.was = false, nil
+		}
+		shut := s.now.Load().fault == marotte.SettingsShut
 		s.mu.Unlock()
-		if err == nil && told != nil {
+		if tell && told != nil {
 			told(ctx, changed)
+		}
+		if shut {
+			return
 		}
 	}
 }
@@ -249,14 +273,18 @@ func (st *state) rejected() []string {
 func (s *Store) DaysKept(ctx context.Context) (days int, ok bool) {
 	st := s.now.Load()
 	v := st.inForce
-	ok = v.May(settingsapi.Deletes) && !v.Invalid(KeyChatRetentionDays) && s.isOpen()
-	if ok && st.spares {
-		ok = !s.sparesNow(ctx)
-	}
-	return v.ChatRetentionDays, ok
+	return v.ChatRetentionDays, !v.Invalid(KeyChatRetentionDays) && s.mayDelete(ctx, st)
 }
 
-// sparesNow reports whether nothing goes by Days kept yet; in doubt it does not.
+// MayDelete reports whether marotte may delete by its settings now: a person has confirmed them, and more than a day
+// passed since that and since they last made it delete more. While it may not, everything stays.
+func (s *Store) MayDelete(ctx context.Context) bool { return s.mayDelete(ctx, s.now.Load()) }
+
+func (s *Store) mayDelete(ctx context.Context, st *state) bool {
+	return st.inForce.May(settingsapi.Deletes) && s.isOpen() && (!st.spares || !s.sparesNow(ctx))
+}
+
+// sparesNow reports whether the day to think again is not over; in doubt it is not.
 func (s *Store) sparesNow(ctx context.Context) bool {
 	var until time.Time
 	err := s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
@@ -267,7 +295,9 @@ func (s *Store) sparesNow(ctx context.Context) bool {
 }
 
 // PrunesStepLogs reports whether the step logs may be pruned.
-func (s *Store) PrunesStepLogs() bool { return s.Now().PruneStepLogs && s.isOpen() }
+func (s *Store) PrunesStepLogs(ctx context.Context) bool {
+	return s.Now().PruneStepLogs && s.MayDelete(ctx)
+}
 
 func (s *Store) isOpen() bool { return s.file == nil || s.file.Err() == nil }
 
@@ -381,13 +411,17 @@ func (s *Store) save(ctx context.Context, do func(ctx context.Context, tx *sqlit
 		next = &copied
 		err = do(ctx, nil, next)
 	} else {
+		var unread error
 		err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 			next = newState()
-			if failed := next.load(ctx, tx); failed != nil {
-				return failed
+			if unread = next.load(ctx, tx); unread != nil {
+				return unread
 			}
 			return do(ctx, tx, next)
 		})
+		if unread != nil {
+			_ = s.settle(context.WithoutCancel(ctx)) // what counts now may not be what is stored
+		}
 	}
 	if err != nil {
 		return err
@@ -447,10 +481,10 @@ func (s *Store) Effective() marotte.EffectiveSettings {
 		SettingsRevision:             st.revision,
 		RejectedKeys:                 append([]string{}, st.rejected()...),
 		RejectedValues:               map[string]string{},
-		Confirmed:                    !st.unknown && len(st.waits) == 0,
+		Confirmed:                    st.fault == marotte.SettingsFine && len(st.waits) == 0,
 		TimeZone:                     string(st.General.TimeZone),
 		ServerTimeZone:               botrule.ZoneName(time.Now()),
-		SettingsReadable:             !st.unknown,
+		SettingsFault:                st.fault,
 		// Never nil, which would be null on the wire.
 		AdditionalDirectoriesRefused: map[string]string{},
 		EffortDefaults:               map[string]string{},

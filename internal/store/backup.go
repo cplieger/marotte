@@ -20,16 +20,22 @@ const appName = "marotte"
 // BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
 func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.Config {
 	return backup.Config{
-		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true),
+		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true, true),
 	}
 }
 
+// manyBackups are more nights than a day to think again has.
+const manyBackups = 99
+
 // BackupsKept is how many backups stay, for backup.Backups.SetKeep: the chats have gigabytes, so two of each kind. With
-// nightly off none is made at night.
-func BackupsKept(nightly bool) map[string]backup.Keep {
+// nightly off none is made at night, and without mayGo none goes for a new one.
+func BackupsKept(nightly, mayGo bool) map[string]backup.Keep {
 	chats, setup := backup.Keep{Nightly: 2, ByHand: 2, ByKey: backup.None}, backup.Keep{ByKey: backup.None}
-	if !nightly {
+	switch {
+	case !nightly:
 		chats.Nightly, setup.Nightly = backup.None, backup.None
+	case !mayGo:
+		chats.Nightly, setup.Nightly = manyBackups, manyBackups
 	}
 	return map[string]backup.Keep{ChatsFile: chats, setupFile: setup}
 }

@@ -170,6 +170,8 @@ export type SendNowKind = "stop" | "now";
 
 export type SendVerb = "prompt" | "steer" | "queue";
 
+export type SettingsFault = "" | "unread" | "unsaved" | "shut";
+
 export type SettledBy = "user" | "unattended" | "moot" | "ended" | "steer";
 
 export type ShowRefusalCode = "too_large" | "binary" | "not_utf8";
@@ -302,6 +304,7 @@ export const ENUM_VALUES = {
   SegmentKind: ["content", "reasoning", "tool_title", "tool_diff", "tool_denial", "tool_input", "tool_output", "steer", "prompt", "plan", "attachment", "turn_failure", "wake"],
   SendNowKind: ["stop", "now"],
   SendVerb: ["prompt", "steer", "queue"],
+  SettingsFault: ["", "unread", "unsaved", "shut"],
   SettledBy: ["user", "unattended", "moot", "ended", "steer"],
   ShowRefusalCode: ["too_large", "binary", "not_utf8"],
   SignInCause: ["provider_unreachable", "rejected", "refused", "api_key_refused"],
@@ -1422,10 +1425,10 @@ export interface EffectiveSettings {
    */
   confirmed: boolean;
   /**
-   * SettingsReadable is false when marotte could not read its settings: these are the standard ones then, and nothing
-   * can be saved or confirmed until a restart.
+   * SettingsFault is why marotte cannot go by its settings, "" while it can. What is here is then from before, or the
+   * standard, and nothing can be saved or confirmed.
    */
-  settings_readable: boolean;
+  settings_fault: SettingsFault;
   /** ModelPicker is the account's hidden and ordered model lists, null while KAS does not hold them. */
   model_picker: ModelPicker | null;
   /**

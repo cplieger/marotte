@@ -13,7 +13,7 @@ import (
 // what the purge itself asks: runsThatGo for the workflows, nil where none goes by age.
 func countsLosses(chats *chat.Store, runs *kirosession.Reaper, runsThatGo func(cutoff time.Time) ([]time.Time, error)) func(ctx context.Context, days int) (settingsapi.Loss, error) {
 	return func(ctx context.Context, days int) (lost settingsapi.Loss, err error) {
-		cutoff := time.Now().Add(settingsapi.SpareTime).AddDate(0, 0, -days)
+		cutoff := time.Now().Add(settingsapi.SpareTime - time.Duration(days)*24*time.Hour)
 		if runsThatGo != nil {
 			var ends []time.Time
 			ends, err = runsThatGo(cutoff)

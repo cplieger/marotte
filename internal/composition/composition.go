@@ -319,7 +319,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), set.MayDelete, func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +371,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
-	set.OnReadAgain(h.SettingsWritten)
+	set.OnReadAgain(func(ctx context.Context, changed []string) {
+		asked(ctx, db) // the start could not say it
+		h.SettingsWritten(ctx, changed)
+	})
 	runsThatGo := h.RunsThatGo
 	if !removes {
 		runsThatGo = nil
@@ -531,7 +534,7 @@ func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.
 		Unasked: unasked,
 	})
 	if err == nil && set.Known() {
-		err = db.Asked(ctx)
+		asked(ctx, db)
 	}
 	if unasked {
 		// Also for the starts after this one: the command has done it for a restore, and nobody for a file that was copied in.
@@ -541,6 +544,13 @@ func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.
 		slog.Warn("settings: whether the chats came with a restore is not known; the next start asks again", "error", err)
 	}
 	return set, unasked
+}
+
+// asked says that a person is asked about the settings over the chats of db.
+func asked(ctx context.Context, db *store.DB) {
+	if err := db.Asked(ctx); err != nil {
+		slog.Warn("settings: that you were asked about them could not be saved, so the next start asks again", "error", err)
+	}
 }
 
 func isThere(path string) bool {

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // held is what a setting reads as while a person has yet to confirm what rests on it, or its stored value does not pass:
@@ -52,7 +53,7 @@ func (v *Values) Invalid(key string) bool { return slices.Contains(v.standing.in
 // enforce makes st.inForce out of what st holds, the one place where a setting that waits is held.
 func (st *state) enforce() {
 	v := st.Values
-	v.standing = standing{waits: st.waits, invalid: st.rejected(), unknown: st.unknown}
+	v.standing = standing{waits: st.waits, invalid: st.rejected(), unknown: st.fault != marotte.SettingsFine}
 	for _, s := range sections {
 		s.hold(&v)
 	}

@@ -370,7 +370,7 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 
 func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
 	t.Helper()
-	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, nil, func() string { return "" })
+	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, func(context.Context) bool { return true }, nil, func() string { return "" })
 	if err != nil {
 		t.Fatalf("newChatBackups: %v", err)
 	}
@@ -406,6 +406,61 @@ func TestZone_IsTheOneInTheSettings(t *testing.T) {
 	}
 	if status := save("Asia/Tokyo"); status != http.StatusOK || set.Now().Zone().String() != "Asia/Tokyo" {
 		t.Errorf("Tokyo = %d, %v", status, set.Now().Zone())
+	}
+}
+
+// In the day after a yes a backup is made, and none goes for it.
+func TestChatBackups_NoneGoesInTheDayToThinkAgain(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	b := backupsOf(t, db, chats, true)
+	run := func(text string) backup.Backup {
+		say(t, chats, robot, text)
+		b.hour(t.Context())
+		made, err := b.Run(t.Context(), backup.Nightly, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return made[0]
+	}
+	count := func() (n int) {
+		list, err := b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list.Backups {
+			if x.File == store.ChatsFile {
+				n++
+			}
+		}
+		return n
+	}
+	one := run("one")
+	whole, err := os.ReadFile(filepath.Join(configDir, store.BackupDir, one.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for days := 1; days <= 3; days++ { // the nights before
+		before := one.Made.UTC().AddDate(0, 0, -days)
+		name := strings.Replace(one.Name, one.Made.UTC().Format("20060102"), before.Format("20060102"), 1)
+		// The file says itself when it was made.
+		text := strings.ReplaceAll(string(whole), one.Made.UTC().Format(time.RFC3339), before.Format(time.RFC3339))
+		if name == one.Name || text == string(whole) {
+			t.Fatalf("no day in %q", one.Name)
+		}
+		if err := os.WriteFile(filepath.Join(configDir, store.BackupDir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.mayGo = func(context.Context) bool { return false }
+	run("two")
+	if n := count(); n != 4 {
+		t.Errorf("%d backups of the chats after a night in it, want all four", n)
+	}
+	b.mayGo = func(context.Context) bool { return true }
+	run("three")
+	if n := count(); n != 2 {
+		t.Errorf("%d after it, want the last two", n)
 	}
 }
 

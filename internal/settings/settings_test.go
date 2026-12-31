@@ -90,7 +90,7 @@ func plant(t *testing.T, f openFile, section, body string) {
 func valuesJSON(t *testing.T, s *Store) string {
 	t.Helper()
 	e := s.Effective()
-	e.SettingsEpoch, e.SettingsRevision, e.Confirmed, e.SettingsReadable = 0, 0, false, false
+	e.SettingsEpoch, e.SettingsRevision, e.Confirmed, e.SettingsFault = 0, 0, false, ""
 	b, err := json.Marshal([]any{s.Chosen(), e})
 	if err != nil {
 		t.Fatal(err)
@@ -441,7 +441,7 @@ func TestPrunesStepLogs_NotOnAValueThatDoesNotPass(t *testing.T) {
 	for body, want := range map[string]bool{`{}`: true, `{"prune_step_logs": false}`: false, `{"prune_step_logs": "yes"}`: false, `{"prune_step_logs": 1}`: false} {
 		f := newFile(t)
 		plant(t, f, "chats", body)
-		if got := Open(t.Context(), f, AgentDirs{}, Past{}).PrunesStepLogs(); got != want {
+		if got := Open(t.Context(), f, AgentDirs{}, Past{}).PrunesStepLogs(t.Context()); got != want {
 			t.Errorf("%s: PrunesStepLogs = %v, want %v", body, got, want)
 		}
 	}

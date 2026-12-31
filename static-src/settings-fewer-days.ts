@@ -20,31 +20,31 @@ export async function agreesToDaysKept(next: Values): Promise<boolean> {
     return true;
   }
   const lost = await lossOf(next);
-  if (lost?.count === 0) {
+  if (lost.count === 0) {
     return true;
   }
   return confirm({
     title: `Keep chats and workflows for ${dayCount(daysOf(next))}?`,
-    body: `${whatGoes(daysOf(next), lost)} Until then you can set it back.`,
+    body: `${whatGoes(lost)} Until then you can set it back.`,
     confirmLabel: "Save",
   });
 }
 
-/** What goes by `days`, and from when; without `lost` nobody could count it. */
-export function whatGoes(days: number, lost: Loss | null): string {
-  return `This deletes ${things(days, lost)}. Nothing is deleted before tomorrow, ${formatClock(Date.now() + DAY_MS)}.`;
+/** What goes, and from when. */
+export function whatGoes(lost: Loss): string {
+  const what =
+    lost.count === null
+      ? "What is older goes then; how much could not be counted."
+      : `This deletes ${things(lost.count, lost.oldestAt)}.`;
+  return `${what} Nothing is deleted before tomorrow, ${formatClock(Date.now() + DAY_MS)}.`;
 }
 
-function things(days: number, lost: Loss | null): string {
-  if (lost === null) {
-    return `every closed chat and finished workflow that is older than ${dayCount(days)}; how many those are could not be counted`;
-  }
-  const what =
-    lost.count === 1 ? "1 chat or workflow" : `${String(lost.count)} chats and workflows`;
-  if (lost.oldestAt === null) {
+function things(count: number, oldestAt: number | null): string {
+  const what = count === 1 ? "1 chat or workflow" : `${String(count)} chats and workflows`;
+  if (oldestAt === null) {
     return what;
   }
-  const year = new Date(lost.oldestAt).getFullYear() !== new Date().getFullYear();
-  const from = formatShortDate(lost.oldestAt, { year });
-  return `${what}, ${lost.count === 1 ? "last used on" : "the oldest from"} ${from}`;
+  const year = new Date(oldestAt).getFullYear() !== new Date().getFullYear();
+  const from = formatShortDate(oldestAt, { year });
+  return `${what}, ${count === 1 ? "last used on" : "the oldest from"} ${from}`;
 }

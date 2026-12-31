@@ -79,7 +79,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     settings_epoch: 0,
     settings_revision: 0,
     confirmed: true,
-    settings_readable: true,
+    settings_fault: "",
     time_zone: "",
     server_time_zone: "Europe/Paris",
     hook_status_shown: true,

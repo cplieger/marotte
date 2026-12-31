@@ -1,12 +1,13 @@
 // The line that asks a person to look at the settings once, after an update, a restore or a file: until somebody says
 // yes, marotte holds back what they would delete, trust, share or start (internal/settings).
 
-import { effect } from "@cplieger/reactive";
+import { effect, touch } from "@cplieger/reactive";
 import { confirmSettings, readSettingSection, readSettingSections } from "./actions/settings.js";
 import { serverSentence } from "./actions/server-sentence.js";
 import { apiGetTyped } from "./api-client.js";
 import { confirm } from "./confirm.js";
 import { setStanding } from "./page-line.js";
+import { shownEngineStatus } from "./engine-status.js";
 import { flushWrites } from "./pending-writes.js";
 import { refreshSettings, shownSettingsSignal } from "./persist.js";
 import type { Effect, SectionList, Values } from "./settings-calls.js";
@@ -15,22 +16,28 @@ import { settingLabel, settingText } from "./settings-words.js";
 import { openSettingsView } from "./tabs.js";
 import * as toast from "./toast.js";
 import { decodeSecurityProfileView } from "./wire/decoders.gen.js";
-import type { EffectiveSettings } from "./wire/types.gen.js";
+import type { EffectiveSettings, SettingsFault } from "./wire/types.gen.js";
 
-const UNREADABLE =
-  "marotte cannot read its settings and goes by its standard ones. It deletes nothing by age, starts no agent and saves no setting until it can. Its log says why.";
-
-const HELD: Readonly<Record<Effect, readonly string[]>> = {
-  deletes: ["deletes nothing by age"],
-  trusts: ["trusts no folder", "starts no agent"],
-  shares: ["shares nothing with AWS"],
-  starts: ["lets no Bot act"],
+/** Why nobody can say yes now, by EffectiveSettings.settings_fault. */
+const FAULTS: Readonly<Record<Exclude<SettingsFault, "">, string>> = {
+  unread:
+    "marotte cannot read its settings. Until it can, it deletes nothing by age, starts nothing by itself and saves no setting. Its log says why, and it tries again by itself.",
+  unsaved:
+    "marotte cannot save its settings, as when the disk is full. Until it can, it deletes nothing by age, starts nothing by itself and changes no setting. Its log says why, and it tries again by itself.",
+  shut: "marotte cannot open the file with its settings. Until marotte starts again, it deletes nothing by age, starts no agent and saves no setting. Its log says why.",
 };
 
+/** What marotte leaves alone for `waits`. An agent engine that runs goes on, and so do the chats on it. */
 function held(waits: readonly Effect[]): string {
-  return new Intl.ListFormat("en-US", { type: "conjunction" }).format(
-    waits.flatMap((e) => HELD[e]),
-  );
+  const runs = shownEngineStatus.peek()?.state === "ready";
+  const words: Readonly<Record<Effect, readonly string[]>> = {
+    deletes: ["deletes nothing by age"],
+    trusts: ["trusts no folder", runs ? "starts nothing by itself" : "starts no agent"],
+    shares: ["shares nothing with AWS"],
+    starts: [runs ? "starts nothing by itself" : "lets no Bot act"],
+  };
+  const all = new Set(waits.flatMap((e) => words[e]));
+  return new Intl.ListFormat("en-US", { type: "conjunction" }).format(all);
 }
 
 /** Each setting behind what waits, with its value, or null when one cannot be read. */
@@ -53,7 +60,7 @@ async function rowsOf(list: SectionList): Promise<{ label: string; value: string
       const goes = key === "chat_retention_days" ? list.loss : null;
       return {
         label: settingLabel(key),
-        value: goes === null ? text : `${text}. ${whatGoes(Number(value), goes)}`,
+        value: goes === null ? text : `${text}. ${whatGoes(goes)}`,
       };
     }),
   );
@@ -116,10 +123,11 @@ export function initSettingsConfirm(): void {
     const s = shownSettingsSignal.value;
     if (s === null || s.confirmed) {
       setStanding(null);
-    } else if (s.settings_readable) {
+    } else if (s.settings_fault === "") {
+      touch(shownEngineStatus); // its words follow the engine
       void ask(s);
     } else {
-      setStanding(UNREADABLE);
+      setStanding(FAULTS[s.settings_fault]);
     }
   });
 }

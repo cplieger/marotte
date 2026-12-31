@@ -233,6 +233,10 @@ func (SendVerb) Values() []string {
 	return strings.Split("prompt,steer,queue", ",")
 }
 
+func (SettingsFault) Values() []string {
+	return strings.Split(",unread,unsaved,shut", ",")
+}
+
 func (SettledBy) Values() []string {
 	return strings.Split("user,unattended,moot,ended,steer", ",")
 }

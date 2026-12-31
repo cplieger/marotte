@@ -292,11 +292,11 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Confirming the settings
 
-After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value, and beside **Days kept** how many chats and workflow runs go by it. Even after your yes, nothing goes before the time it names, a day later. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot. A new chat begins supervised and with the security profile **Guarded**, and keeps both. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
+After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value, and beside **Days kept** how many chats and workflow runs go by it, or that marotte could not count them. Even after your yes, nothing goes before the time it names, a day later: no chat, no workflow run, no step log and no backup. A backup is still made that night when none has to go for it. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot. An agent engine that runs already goes on with the chats you use, and marotte starts nothing else by itself. A new chat begins supervised and with the security profile **Guarded**, and keeps both. **Customize** on the security profile waits for your yes too. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
 
-After an [import](#settings-as-a-file) marotte asks the same about what the file changed, and holds back only that. An agent engine that runs already goes on, but it starts no workflow, no chat and no retry after a rate limit by itself while the file changed one of these switches.
+After an [import](#settings-as-a-file) marotte asks the same about what the file changed, and holds back only that. While the file changed one of the switches for it, marotte starts no workflow, no chat and no retry after a rate limit by itself. A retry that waits then goes on after your yes.
 
-While marotte cannot read its settings, or cannot save them on a full disk, it holds back all of this too, and the line says so. It tries again every ten seconds and goes on by itself.
+While marotte cannot read its settings, or cannot save them on a full disk, it holds back all of this too, and the line says which of the two it is. It tries again every ten seconds and goes on by itself. When marotte could not open the file with its settings at all, it goes on only after a restart, and the line says that.
 
 ## Time zone
 
@@ -304,7 +304,7 @@ While marotte cannot read its settings, or cannot save them on a full disk, it h
 
 ## Fewer days kept
 
-When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. After the save it deletes nothing by age for 24 hours, and until then you can set it back. When marotte was off in between, it waits another day after its next start. That also holds for a change by a program or by an import. With **0** a chat you close is deleted at once, as its button says.
+When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. When it could not count them, it says that. A change from **0** to a number of days asks too, because older workflow runs go by it. After the save it deletes nothing by age for 24 hours, no step log and no backup either, and until then you can set it back. When marotte was off in between, it waits another day after its next start. That also holds for a change by a program or by an import. With **0** a chat you close is deleted at once, as its button says.
 
 ## Settings as a file
 

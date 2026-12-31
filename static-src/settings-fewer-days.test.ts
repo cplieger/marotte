@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { agreesToDaysKept } from "./settings-fewer-days.js";
+import { decodeSections } from "./settings-calls.js";
+import { agreesToDaysKept, whatGoes } from "./settings-fewer-days.js";
 import { saveOne } from "./settings-save-one.js";
 
 const dialog = (): HTMLDialogElement | null =>
@@ -115,8 +116,25 @@ it("asks nothing when nothing goes or a yes is still to come, and asks when nobo
   check = () => Response.json({ code: "internal_error", message: "no" }, { status: 500 });
   const agreed = save(3);
   await vi.waitFor(() => {
-    expect(dialog()?.innerText).toContain("could not be counted");
+    expect(dialog()?.innerText).toContain(
+      "What is older goes then; how much could not be counted. Nothing is deleted before tomorrow",
+    );
   });
   press("cancel");
   expect(await agreed).toBe(false);
+});
+
+it("says so when the list of the sections has no number", () => {
+  const list = decodeSections({
+    tag: "t",
+    waits: ["deletes"],
+    sections: [
+      {
+        name: "chats",
+        effects: [],
+        deletes: [{ field: "chat_retention_days", count: 2_147_483_647 }],
+      },
+    ],
+  });
+  expect(list.loss === null ? "" : whatGoes(list.loss)).toContain("could not be counted");
 });

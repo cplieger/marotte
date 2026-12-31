@@ -26,10 +26,10 @@ func TestConfirm_NothingIsDeletedBefore(t *testing.T) {
 	s.OnSave(func(context.Context, marotte.ServerEvent) { events++ })
 	check := func(when string, s *Store, want bool) {
 		t.Helper()
-		if _, days := s.DaysKept(t.Context()); days != want || s.PrunesStepLogs() != want || s.Effective().Confirmed != want ||
+		if _, days := s.DaysKept(t.Context()); days != want || s.PrunesStepLogs(t.Context()) != want || s.Effective().Confirmed != want ||
 			s.Effective().Confirmed != want || s.Now().SupervisedDefault == want || isClosed(s.WhenStarted()) != want {
 			t.Errorf("%s: days %v, prunes %v, confirmed %v, shown %v, supervised %v, told %v; want %v for all but supervised",
-				when, days, s.PrunesStepLogs(), s.Effective().Confirmed, s.Effective().Confirmed, s.Now().SupervisedDefault, isClosed(s.WhenStarted()), want)
+				when, days, s.PrunesStepLogs(t.Context()), s.Effective().Confirmed, s.Effective().Confirmed, s.Now().SupervisedDefault, isClosed(s.WhenStarted()), want)
 		}
 	}
 	check("with data from before", s, false)

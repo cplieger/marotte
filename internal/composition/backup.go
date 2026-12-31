@@ -115,12 +115,14 @@ type chatBackups struct {
 	*backup.Backups
 	// on reads the switch in Settings.
 	on func(context.Context) bool
+	// mayGo reports whether an old backup may go for a new one now.
+	mayGo func(context.Context) bool
 	// zone is the time zone of the hour, nil for the clock of the container.
 	zone func() *time.Location
 }
 
-func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool, zone func() *time.Location, keyID func() string) (*chatBackups, error) {
-	c := &chatBackups{on: on, zone: zone}
+func newChatBackups(db *store.DB, chats *chat.Store, on, mayGo func(context.Context) bool, zone func() *time.Location, keyID func() string) (*chatBackups, error) {
+	c := &chatBackups{on: on, mayGo: mayGo, zone: zone}
 	var err error
 	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, keyID)
 	return c, err
@@ -139,7 +141,7 @@ func (c *chatBackups) run(ctx context.Context) {
 
 // hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
 func (c *chatBackups) hour(ctx context.Context) int {
-	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
+	if err := c.SetKeep(store.BackupsKept(c.on(ctx), c.mayGo(ctx))); err != nil {
 		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
 	}
 	return backupHour

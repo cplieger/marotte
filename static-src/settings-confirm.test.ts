@@ -3,6 +3,7 @@ import indexHtml from "../static/index.html?raw";
 import type * as Tabs from "./tabs.js";
 import type * as PageLine from "./page-line.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
+import { adoptEngineStatus } from "./engine-status.js";
 import { adoptSettings, patchSettings } from "./persist.js";
 import { initSettingsConfirm } from "./settings-confirm.js";
 
@@ -113,13 +114,27 @@ afterEach(() => {
 it("shows what waits for a yes, and sends the yes for exactly that", async () => {
   expect(asked()[0]).toBeNull();
   const waiting = { confirmed: false, settings_epoch: 1 };
-  adoptSettings(settingsPayload({ ...waiting, settings_revision: 1, settings_readable: false }));
+  adoptSettings(settingsPayload({ ...waiting, settings_revision: 1, settings_fault: "unread" }));
   expect(asked()).toEqual([expect.stringContaining("cannot read its settings")]);
 
   adoptSettings(settingsPayload({ ...waiting, settings_revision: 2 }));
   await vi.waitFor(() => {
     expect(asked()[0]).toContain(
       "Until you do, it deletes nothing by age, trusts no folder, and starts no agent.",
+    );
+  });
+  adoptEngineStatus({
+    version: { boot_ms: 1, seq: 1 },
+    since: "2026-10-16T00:00:00Z",
+    state: "ready",
+    busy: { turns: [], runs: [], jobs: [] },
+    restart: { pending: false, reasons: [] },
+    unavailable: false,
+    untrusted: false,
+  });
+  await vi.waitFor(() => {
+    expect(asked()[0]).toContain(
+      "Until you do, it deletes nothing by age, trusts no folder, and starts nothing by itself.",
     );
   });
   press("Open settings");
@@ -158,4 +173,19 @@ it("shows what waits for a yes, and sends the yes for exactly that", async () =>
     expect(asked()[0]).toBeNull();
   });
   expect(sent.filter((c) => c === "POST /api/settings/confirm")).toHaveLength(2);
+});
+
+it.each([
+  ["unsaved", "cannot save its settings, as when the disk is full"],
+  ["shut", "Until marotte starts again"],
+] as const)("says what is wrong while the settings are %s", (fault, words) => {
+  adoptSettings(
+    settingsPayload({
+      confirmed: false,
+      settings_epoch: 1,
+      settings_revision: fault === "shut" ? 21 : 20,
+      settings_fault: fault,
+    }),
+  );
+  expect(asked()).toEqual([expect.stringContaining(words)]);
 });

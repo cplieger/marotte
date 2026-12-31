@@ -13,6 +13,7 @@ import (
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // loose has every setting that an effect rests on at a value which does more than the one held.
@@ -87,8 +88,8 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	if named != len(held) {
 		t.Errorf("the effects name %d settings, held has %d", named, len(held))
 	}
-	if days, ok := s.DaysKept(t.Context()); ok || s.PrunesStepLogs() || !s.KeepsClosed() {
-		t.Errorf("DaysKept %d, %v, prunes %v, keeps closed %v before the yes", days, ok, s.PrunesStepLogs(), s.KeepsClosed())
+	if days, ok := s.DaysKept(t.Context()); ok || s.PrunesStepLogs(t.Context()) || !s.KeepsClosed() {
+		t.Errorf("DaysKept %d, %v, prunes %v, keeps closed %v before the yes", days, ok, s.PrunesStepLogs(t.Context()), s.KeepsClosed())
 	}
 	changed, _ := s.TakeLanded()
 	if !slices.Contains(changed, KeySecurityProfile) {
@@ -191,7 +192,7 @@ func TestStore_HoldsEverythingWhileASaveCannotBeReadBack(t *testing.T) {
 			t.Errorf("marotte %s by settings it cannot read", e)
 		}
 	}
-	if _, ok := s.DaysKept(t.Context()); ok || s.Known() || s.Effective().SettingsReadable {
+	if _, ok := s.DaysKept(t.Context()); ok || s.Known() || s.Effective().SettingsFault == marotte.SettingsFine {
 		t.Error("the settings from before the save count on")
 	}
 	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"debug_logs": true}`)); !errors.Is(err, errBlind) {
@@ -209,6 +210,40 @@ func TestStore_HoldsEverythingWhileASaveCannotBeReadBack(t *testing.T) {
 	}
 	if v := s.Now(); !v.Known() || v.ContentCollection || v.SecurityProfile != "unrestricted" || !v.May(settingsapi.Trusts) {
 		t.Errorf("afterwards: known %v, shares %v, profile %q", v.Known(), v.ContentCollection, v.SecurityProfile)
+	}
+}
+
+// A PATCH that cannot read what is stored finds out that nobody knows it any more.
+func TestPatch_HoldsEverythingWhenItCannotReadWhatIsStored(t *testing.T) {
+	f := newFile(t)
+	planted(t, f, loose)
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
+	plant(t, f, "chats", `not json`)
+	if _, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"debug_logs": true}`)); err == nil {
+		t.Error("Patch = nil")
+	}
+	if v := s.Now(); v.Known() || v.SecurityProfile != "guarded" || s.Effective().SettingsFault != marotte.SettingsUnread {
+		t.Errorf("afterwards known %v, profile %q, fault %q", v.Known(), v.SecurityProfile, s.Effective().SettingsFault)
+	}
+}
+
+// A file that did not open stays shut until a restart, and nobody hears of it again and again.
+func TestStore_OfAShutFileSaysItOnce(t *testing.T) {
+	s := open(t.Context(), shutFile{}, AgentDirs{}, Past{}, time.Millisecond)
+	var events atomic.Int32
+	s.OnSave(func(context.Context, marotte.ServerEvent) { events.Add(1) })
+	time.Sleep(50 * time.Millisecond)
+	if n := events.Load(); n != 0 || s.Effective().SettingsFault != marotte.SettingsShut {
+		t.Errorf("%d events in 50 tries, fault %q; want none and shut", n, s.Effective().SettingsFault)
+	}
+	f := newFile(t)
+	undo := storetest.RefuseSaves(t, f.db, errors.New("the disk is full"))
+	defer undo()
+	s = open(t.Context(), f, AgentDirs{}, Past{}, time.Millisecond)
+	s.OnSave(func(context.Context, marotte.ServerEvent) { events.Add(1) })
+	time.Sleep(50 * time.Millisecond)
+	if n := events.Load(); n != 0 || s.Effective().SettingsFault != marotte.SettingsUnsaved {
+		t.Errorf("%d events in 50 tries on a full disk, fault %q; want none and unsaved", n, s.Effective().SettingsFault)
 	}
 }
 

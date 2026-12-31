@@ -26,7 +26,7 @@ func (s *retentionStores) byAge(ctx context.Context) bool {
 }
 
 func (s *retentionStores) prunesStepLogs(set *settings.Store) func(context.Context) bool {
-	return func(ctx context.Context) bool { return s.byAge(ctx) && set.PrunesStepLogs() }
+	return func(ctx context.Context) bool { return s.byAge(ctx) && set.PrunesStepLogs(ctx) }
 }
 
 // wireRetention builds the retention scheduler with every hook it runs with.

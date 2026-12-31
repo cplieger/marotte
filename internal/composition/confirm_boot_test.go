@@ -323,6 +323,41 @@ func TestBuild_AsksAgainOverChatsThatComeBack(t *testing.T) {
 	}
 }
 
+// The settings alone can come back too, with the yes that somebody gave to them long ago.
+func TestBuild_AsksAgainOverSettingsThatComeBack(t *testing.T) {
+	cfg := oldInstallation(t)
+	app := runApp(t, cfg)
+	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": -1}`, true)
+	app.confirm(t)
+	app.stop()
+	storeCommand(t, cfg.ConfigDir, "backup")
+	list := strings.Fields(storeCommand(t, cfg.ConfigDir, "backups"))
+	at := slices.IndexFunc(list, func(word string) bool {
+		return strings.HasPrefix(word, "marotte-") && !strings.HasPrefix(word, "marotte-chats-")
+	})
+	app = runApp(t, cfg)
+	app.ask(t, http.MethodPatch, "/api/settings", `{"chat_retention_days": 60}`, true)
+	app.stop()
+	aDayLater(t, cfg)
+	storeCommand(t, cfg.ConfigDir, "restore", list[at])
+	app = runApp(t, cfg)
+	app.confirm(t)
+	app.stop()
+	for id, days := range map[marotte.ChatID]int{old20: 70, old40: 90} {
+		testsupport.ChatSQL(t, cfg.ConfigDir, `update chats set used_at = ?1, updated_at = ?1 where id = ?2`, time.Now().AddDate(0, 0, -days).UnixMilli(), string(id))
+	}
+	storeCommand(t, cfg.ConfigDir, "back")
+
+	app = runApp(t, cfg)
+	app.passes(t)
+	if got := chatIDs(t, cfg); len(got) != 2 {
+		t.Errorf("chats after store back = %v, want both", got)
+	}
+	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
+		t.Errorf("GET = %d, confirmed %v; want to be asked over the settings that came back", status, confirmed)
+	}
+}
+
 // Also where that could not be written down, as on a full disk.
 func TestStoreMadeAt_IsNowForChatsFromElsewhere(t *testing.T) {
 	db := testsupport.ChatDB(t, t.TempDir())

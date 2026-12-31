@@ -272,8 +272,8 @@ func machineMemory() uint64 {
 
 // CommandMemoryMiB is the limit in force on each process of an agent command, 0 for none.
 func (v *Values) CommandMemoryMiB() int {
-	if v.AgentCommandMemoryMiB != nil {
-		return *v.AgentCommandMemoryMiB
+	if n := v.AgentCommandMemoryMiB; n != nil && n.Valid {
+		return n.V
 	}
 	return defaultCommandMemoryMiB()
 }

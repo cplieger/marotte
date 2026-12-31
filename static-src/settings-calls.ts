@@ -74,14 +74,15 @@ export function decodeSection(data: unknown): Section {
   return { value: data["value"], tag: data["tag"] };
 }
 
-/** What a save deletes a day after it: how many, and since when the oldest is unused. */
+/** What a save deletes a day after it: how many, null when nobody could count them, and since when the oldest is
+ *  unused. */
 export interface Loss {
-  readonly count: number;
+  readonly count: number | null;
   readonly oldestAt: number | null;
 }
 
-/** What saving `value` as the chats' section would delete, count 0 for nothing, or null when nobody could count. */
-export async function lossOf(value: Values): Promise<Loss | null> {
+/** What saving `value` as the chats' section would delete, count 0 for nothing. */
+export async function lossOf(value: Values): Promise<Loss> {
   // The server reads each chat for it.
   const r = await apiPostTypedOrError(
     "/api/settings/chats/check",
@@ -90,7 +91,7 @@ export async function lossOf(value: Values): Promise<Loss | null> {
     undefined,
     60_000,
   );
-  return r.data;
+  return r.data ?? { count: null, oldestAt: null };
 }
 
 function decodeLoss(data: unknown): Loss {
@@ -103,13 +104,16 @@ function decodeLoss(data: unknown): Loss {
   return lossIn(lost);
 }
 
+/** The count in the list of the sections where the server could not count (internal/settings uncounted). */
+const UNCOUNTED = 2_147_483_647;
+
 function lossIn(l: Record<string, unknown>): Loss {
   const count = l["count"];
   const at = Date.parse(String(l["oldest_at"]));
   if (typeof count !== "number") {
     throw new Error("a loss without a number");
   }
-  return { count, oldestAt: Number.isNaN(at) ? null : at };
+  return { count: count === UNCOUNTED ? null : count, oldestAt: Number.isNaN(at) ? null : at };
 }
 
 export interface Change {

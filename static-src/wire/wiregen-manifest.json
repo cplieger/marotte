@@ -13565,6 +13565,66 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFault"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbSettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFault"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFine"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsShut"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsUnread"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsUnsaved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "SettingsUpdatedPayload"
       },
       "ts": {

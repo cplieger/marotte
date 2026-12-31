@@ -138,6 +138,10 @@ func (s *Store) CountsLosses(count func(ctx context.Context, days int) (settings
 	s.losses = count
 }
 
+// uncounted stands in the list of the sections where something goes and nobody could count it: the library has no word
+// for that.
+const uncounted = math.MaxInt32
+
 func (s *Store) lost(ctx context.Context, _ sqlitestore.Queryer, now marotte.ChatSettings, field string) (settingsapi.Loss, error) {
 	s.mu.Lock()
 	count := s.losses
@@ -148,23 +152,19 @@ func (s *Store) lost(ctx context.Context, _ sqlitestore.Queryer, now marotte.Cha
 	lost, err := count(ctx, now.ChatRetentionDays)
 	if err != nil && !s.Now().May(settingsapi.Deletes) { // the list with it is what a person says yes to
 		slog.Warn("settings: what Days kept will delete after the confirmation could not be counted", "error", err)
-		return settingsapi.Loss{}, nil
+		return settingsapi.Loss{Count: uncounted}, nil
 	}
 	return lost, err
 }
 
-// shortens names Days kept when a save makes it fewer.
+// shortens names Days kept when more goes by it after a save than before: at -1 nothing does, at 0 finished workflows
+// alone, for a chat goes at its close then, and those that were closed before lie there still.
 func shortens(was, now marotte.ChatSettings) []string {
-	days := func(n int) int {
-		if n < 0 {
-			return math.MaxInt
-		}
-		return n
+	before, after := was.ChatRetentionDays, now.ChatRetentionDays
+	if after < 0 || after == before || before > 0 && after > before {
+		return nil
 	}
-	if days(now.ChatRetentionDays) < days(was.ChatRetentionDays) {
-		return []string{KeyChatRetentionDays}
-	}
-	return nil
+	return []string{KeyChatRetentionDays}
 }
 
 // moved are the remembered things that a file of settings has. The others belong to this installation.
