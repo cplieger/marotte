@@ -2,7 +2,6 @@ package composition
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -31,8 +30,11 @@ func countsLosses(chats *chat.Store, runs *kirosession.Reaper, runsThatGo func(c
 
 func loseChats(ctx context.Context, chats *chat.Store, runs *kirosession.Reaper, cutoff time.Time, lost *settingsapi.Loss) error {
 	ids, err := chats.ChatIDs(ctx)
-	unfinished, failed := runs.UnfinishedParents(cutoff)
-	if err = errors.Join(err, failed); err != nil {
+	if err != nil {
+		return err
+	}
+	unfinished, err := runs.UnfinishedParents(cutoff)
+	if err != nil {
 		return err
 	}
 	for _, id := range ids {
