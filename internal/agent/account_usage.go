@@ -47,8 +47,10 @@ type kasUsageData struct {
 	UsageBreakdowns   []kasUsageBreakdown `json:"usageBreakdowns"`
 	BonusCredits      []kasBonusCredits   `json:"bonusCredits"`
 	AddOnCredits      []kasAddOnCredits   `json:"addOnCredits"`
-	IsEnterprise      bool                `json:"isEnterprise"`
-	OveragesEnabled   bool                `json:"overagesEnabled"`
+	// OverageCapable is nil where KAS does not say it.
+	OverageCapable  *bool `json:"overageCapable"`
+	IsEnterprise    bool  `json:"isEnterprise"`
+	OveragesEnabled bool  `json:"overagesEnabled"`
 }
 
 type kasUsageBreakdown struct {
@@ -94,7 +96,8 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 		}
 		return nil, errors.New(msg)
 	}
-	out := &marotte.AccountUsage{FetchedAt: time.Now().UTC().Format(time.RFC3339)}
+	now := time.Now()
+	out := &marotte.AccountUsage{FetchedAt: now.UTC().Format(time.RFC3339)}
 	if r.Data == nil {
 		out.Note = strings.TrimSpace(r.Message)
 		out.Breakdowns = []marotte.AccountUsageBreakdown{}
@@ -104,6 +107,7 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 	out.BillingCycleReset = knownOrEmpty(r.Data.BillingCycleReset)
 	out.IsEnterprise = r.Data.IsEnterprise
 	out.OveragesEnabled = r.Data.OveragesEnabled
+	out.NoOverages = r.Data.OverageCapable != nil && !*r.Data.OverageCapable && !r.Data.OveragesEnabled
 	out.Breakdowns = make([]marotte.AccountUsageBreakdown, 0, len(r.Data.UsageBreakdowns))
 	for _, b := range r.Data.UsageBreakdowns {
 		out.Breakdowns = append(out.Breakdowns, marotte.AccountUsageBreakdown{
@@ -122,9 +126,16 @@ func parseAccountUsage(raw json.RawMessage) (*marotte.AccountUsage, error) {
 		out.Extras = append(out.Extras, marotte.AccountExtra{Name: b.Name, Used: b.Used, Total: b.Total, Ends: inDays(b.DaysUntilExpiry)})
 	}
 	for _, b := range r.Data.AddOnCredits {
-		out.Extras = append(out.Extras, marotte.AccountExtra{Used: b.Used, Total: b.Total, Ends: b.ExpiresAt})
+		out.Extras = append(out.Extras, marotte.AccountExtra{Used: b.Used, Total: b.Total, Ends: b.ExpiresAt, Ended: packEnded(b.ExpiresAt, now)})
 	}
 	return out, nil
+}
+
+// packEnded reports whether the day a bought pack expires on is over, everywhere on earth: KAS names no time zone and
+// goes on listing such a pack. A day it cannot read ends nothing.
+func packEnded(day string, now time.Time) bool {
+	d, err := time.Parse("Jan 02, 2006", day)
+	return err == nil && now.After(d.Add(36*time.Hour))
 }
 
 // inDays is a bonus's end. KAS sends 0 both for none and for less than a day (extractBonuses), so 0 says nothing.

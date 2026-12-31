@@ -335,6 +335,8 @@ export interface AccountExtra {
   ends?: string;
   used: number;
   total: number;
+  /** Ended: Kiro still lists it, and none of it can be used. */
+  ended?: boolean;
 }
 
 /**
@@ -371,6 +373,8 @@ export interface AccountUsage {
    * emits a required field.
    */
   overages_enabled: boolean;
+  /** NoOverages: the plan cannot have any. */
+  no_overages?: boolean;
   /**
    * Stale is true when this snapshot was served from the last-known
    * cache because a fresh fetch failed (the engine not running, rate limit).

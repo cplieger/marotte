@@ -49,6 +49,15 @@ export function askHead(question: string): AskHead {
   return { body, text };
 }
 
+/** Clamp the question of a card that is back on the page: the dock released it in `swap`. */
+export function reclampAsk(card: HTMLElement): void {
+  const text = card.querySelector<HTMLElement>(".dock-ask-question");
+  const more = card.querySelector<HTMLButtonElement>(".dock-ask-more");
+  if (text !== null && more !== null) {
+    attachClamp(text, more, { lines: CLAMP_LINES });
+  }
+}
+
 /** The row naming the sub-agent that asked, undefined when the chat's own agent did. */
 export function askedBySubagent(s: AskSubagent | undefined): HTMLElement | undefined {
   if (s === undefined) {

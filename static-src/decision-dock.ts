@@ -1,7 +1,7 @@
 // A bottom-bar region rather than a modal, so the transcript a decision is about stays readable; focus is not
 // trapped. The queue is per-chat, so a second ask never overwrites the first.
 
-import { el, signal, effect, touch } from "@cplieger/reactive";
+import { batch, el, signal, effect, touch } from "@cplieger/reactive";
 import { announce } from "./legacy-ui/announce.js";
 import { activeSession, messagesVersionOf } from "./store.js";
 import { BUS_USER_INPUT_ANSWERED, emitBus } from "./bus.js";
@@ -10,10 +10,10 @@ import { forceReflow } from "./dom.js";
 import { buildPermissionCard, refreshPermissionCard, type PermissionAnswer } from "./permission.js";
 import { buildElicitationCard } from "./elicitation.js";
 import { buildUserInputCard } from "./user-input.js";
-import { followBand } from "./dock-ask.js";
+import { followBand, reclampAsk } from "./dock-ask.js";
+import { giveBackComposerText } from "./composer-state.js";
 import { info } from "./toast.js";
 import { named, noticeSubject } from "./notice-subject.js";
-import { join } from "@cplieger/keyenc";
 import { nodePathKey } from "./run-node-key.js";
 import { allRunAsks, type RunAskAddress, type RunAsks } from "./run-asks.js";
 import type {
@@ -70,10 +70,11 @@ type Decision = PermissionDecision | ElicitationDecision | UserInputDecision;
 export type AnswerOutcome = "answered" | "superseded" | "withdrawn" | "failed";
 
 /**
- * Request decisions this surface answered and the server has not yet settled: their cards stay on screen, inert,
- * because only the server knows whether the answer reached the agent.
+ * Request decisions this surface answered and the server has not yet settled, each with the text it answered an agent's
+ * question with, "" for any other answer: their cards stay on screen, inert, because only the server knows whether the
+ * answer reached the agent.
  */
-const answering = new WeakSet<Decision>();
+const answering = new WeakMap<Decision, string>();
 
 /** Per-chat FIFO of unanswered decisions. */
 const queues = new Map<string, Decision[]>();
@@ -108,9 +109,11 @@ interface BoxState {
 interface DockHost {
   el: HTMLElement;
   match: (d: Decision) => boolean;
-  renderedKey: string;
-  /** The card `renderedKey` names, which an answer in flight makes inert. */
+  shown: Decision | null;
+  /** The card of `shown`, which an answer in flight makes inert. */
   card: HTMLElement | null;
+  /** Each decision's card, kept while the decision waits off the page, with what was typed and ticked in it. */
+  cards: WeakMap<Decision, HTMLElement>;
   /** When `card` came, and when a person last pressed in the dock, on the page's clock. */
   shownAt: number;
   pressedAt: number;
@@ -212,8 +215,9 @@ function addHost(hostEl: HTMLElement, match: (d: Decision) => boolean): void {
   const h: DockHost = {
     el: hostEl,
     match,
-    renderedKey: "",
+    shown: null,
     card: null,
+    cards: new WeakMap(),
     shownAt: 0,
     pressedAt: 0,
     composerShown: true,
@@ -348,14 +352,46 @@ export function dropDecisions(chatID: string): void {
   bump();
 }
 
-/** Drop every decision of every chat, one with no row here included; the snapshot that calls it re-offers what is
- *  still open. */
-export function dropAllDecisions(): void {
-  if (queues.size === 0) {
+/**
+ * Replace every decision of every chat, one with no row here included, by those `offer` pushes: the server's set of
+ * what is still open, after a gap in the stream. One it offers again keeps its card and the words in it, answerable
+ * even when an answer was on its way; one it does not is over.
+ */
+export function reofferDecisions(offer: () => void): void {
+  batch(() => {
+    const before = [...queues.values()].flat();
+    queues.clear();
+    offer();
+    for (const d of before) {
+      const q = queues.get(d.chatID);
+      // By its words too: a marotte that started anew counts its asks from one again.
+      const same = JSON.stringify(d.payload);
+      const i = q?.findIndex((o) => o.kind === d.kind && JSON.stringify(o.payload) === same) ?? -1;
+      if (q === undefined || i < 0) {
+        giveBackTyped(d);
+        continue;
+      }
+      q[i] = d;
+      answering.delete(d);
+      paintAnswering(d);
+    }
+    bump();
+  });
+}
+
+/** Hands what a person typed into the agent's question, and what never reached the agent, to the chat's draft once the
+ *  question is over. */
+function giveBackTyped(d: Decision, delivered = ""): void {
+  if (d.kind !== "user_input") {
     return;
   }
-  queues.clear();
-  bump();
+  for (const h of hosts) {
+    const text = h.cards.get(d)?.querySelector("textarea")?.value.trim() ?? "";
+    if (text !== "" && text !== delivered) {
+      giveBackComposerText(d.chatID, text);
+      return;
+    }
+  }
 }
 
 /**
@@ -368,21 +404,32 @@ export function dropRunRequests(workflowID: string): void {
     return;
   }
   let dropped = false;
-  for (const [chatID, q] of queues) {
-    const rest = q.filter((d) => d.runID !== workflowID);
-    if (rest.length === q.length) {
-      continue;
-    }
-    dropped = true;
-    if (rest.length === 0) {
-      queues.delete(chatID);
-    } else {
-      queues.set(chatID, rest);
-    }
+  for (const chatID of [...queues.keys()]) {
+    dropped = keepOnly(chatID, (d) => d.runID !== workflowID) || dropped;
   }
   if (dropped) {
     bump();
   }
+}
+
+/** Ends every decision of the chat that `keep` does not name, and reports whether there was one. */
+function keepOnly(chatID: string, keep: (d: Decision) => boolean): boolean {
+  const q = queues.get(chatID) ?? [];
+  const rest = q.filter(keep);
+  if (rest.length === q.length) {
+    return false;
+  }
+  if (rest.length === 0) {
+    queues.delete(chatID);
+  } else {
+    queues.set(chatID, rest);
+  }
+  for (const d of q) {
+    if (!rest.includes(d)) {
+      giveBackTyped(d);
+    }
+  }
+  return true;
 }
 
 /**
@@ -392,24 +439,12 @@ export function dropRunRequests(workflowID: string): void {
  * So is an app view's elicitation, which its card's calls own: its `decision_settled` ends it.
  */
 export function dropTurnDecisions(chatID: string): void {
-  const q = queues.get(chatID);
-  if (q === undefined) {
-    return;
+  const outlives = (d: Decision): boolean =>
+    (d.runID !== undefined && d.runID !== "") ||
+    (d.kind === "elicitation" && d.payload.from_app_view === true);
+  if (keepOnly(chatID, outlives)) {
+    bump();
   }
-  const rest = q.filter(
-    (d) =>
-      (d.runID !== undefined && d.runID !== "") ||
-      (d.kind === "elicitation" && d.payload.from_app_view === true),
-  );
-  if (rest.length === q.length) {
-    return;
-  }
-  if (rest.length === 0) {
-    queues.delete(chatID);
-  } else {
-    queues.set(chatID, rest);
-  }
-  bump();
 }
 
 /**
@@ -505,7 +540,7 @@ function requestLabel(d: Decision): string {
 
 /**
  * Retire a decision another surface answered (`decision_settled`) without calling submit, and say who answered it
- * when the card was on screen (`renderedKey`). Returns the settled ask's run id ("" for a chat's own), or undefined
+ * when the card was on screen (`shown`). Returns the settled ask's run id ("" for a chat's own), or undefined
  * when none was queued here.
  */
 export function collapseSettledDecision(
@@ -523,12 +558,14 @@ export function collapseSettledDecision(
   if (q.length === 0) {
     queues.delete(chatID);
   }
-  const key = decisionKey(chatID, kind, String(requestID));
   // This surface's own answer, delivered: nothing to explain. An end or a withdrawal still says why.
   const ownAnswer = settled !== undefined && answering.has(settled) && settledBy === "user";
-  if (!ownAnswer && hosts.some((h) => h.renderedKey === key)) {
+  if (!ownAnswer && hosts.some((h) => h.shown === settled)) {
     // The toast announces itself into the shared live region; a second announce() would read it twice.
     info(named(noticeSubject(chatID), settledMessage(kind, settledBy)));
+  }
+  if (settled !== undefined) {
+    giveBackTyped(settled, ownAnswer ? answering.get(settled) : "");
   }
   bump();
   // The settle frame names the chat, the banner was tagged by the run; the queue is where that attribution survives.
@@ -598,12 +635,13 @@ function answerRequest(
   d: Decision,
   send: () => Promise<AnswerOutcome>,
   onAnswered?: () => void,
+  text = "",
 ): void {
   if (!isQueued(d) || answering.has(d)) {
     // A double answer on one request id is worse than a dropped click.
     return;
   }
-  answering.add(d);
+  answering.set(d, text);
   paintAnswering(d);
   void send().then((outcome) => {
     switch (outcome) {
@@ -611,6 +649,9 @@ function answerRequest(
         onAnswered?.();
         return;
       case "superseded":
+        if (isQueued(d)) {
+          giveBackTyped(d);
+        }
         unqueue(d);
         bump();
         return;
@@ -628,9 +669,8 @@ function answerRequest(
 
 /** Every host showing d's card makes it inert while its answer is in flight, and live again after. */
 function paintAnswering(d: Decision): void {
-  const key = decisionKey(d.chatID, d.kind, decisionIdentity(d));
   for (const h of hosts) {
-    if (h.renderedKey === key && h.card !== null) {
+    if (h.shown === d && h.card !== null) {
       markAnswering(h.card, answering.has(d));
     }
   }
@@ -654,23 +694,13 @@ function matching(h: DockHost): Decision[] {
   return out;
 }
 
-/** Within-kind identity: the server's int64 ask id (`request_id`). */
-function decisionIdentity(d: Decision): string {
-  return String(d.requestID);
-}
-
-/** keyenc rather than a template join: a chat id is arbitrary text, and a separator inside it would merge two keys. */
-function decisionKey(chatID: string, kind: Decision["kind"], identity: string): string {
-  return join(chatID, kind, identity);
-}
-
 function renderHost(h: DockHost): void {
   const mine = matching(h);
   const head = mine[0];
 
   if (head === undefined) {
     // Cleared when `leaving` starts, so a second empty render does not restart the exit.
-    if (h.renderedKey !== "") {
+    if (h.shown !== null) {
       swap(h, undefined, []);
     }
     return;
@@ -683,9 +713,8 @@ function renderHost(h: DockHost): void {
 
   // A rebuild would discard the user's typing, so the same decision only re-states what can move in place. MUST NOT
   // start a phase.
-  const key = decisionKey(head.chatID, head.kind, decisionIdentity(head));
   const rest = mine.slice(1);
-  if (key === h.renderedKey) {
+  if (head === h.shown) {
     if (head.kind === "permission" && h.card !== null) {
       refreshPermissionCard(h.card);
     }
@@ -706,8 +735,7 @@ function renderHost(h: DockHost): void {
 function swap(h: DockHost, head: Decision | undefined, rest: readonly Decision[]): void {
   // Measured first, before `endPhase` or any write, so it reads the live height and rapid answers morph from it.
   const from = measure(h);
-  const phase: Phase =
-    head === undefined ? "leaving" : h.renderedKey === "" ? "entering" : "advancing";
+  const phase: Phase = head === undefined ? "leaving" : h.shown === null ? "entering" : "advancing";
 
   // Idempotent: at most one timer and one outgoing element per host.
   endPhase(h);
@@ -722,7 +750,7 @@ function swap(h: DockHost, head: Decision | undefined, rest: readonly Decision[]
     if (head === undefined) {
       h.el.replaceChildren();
       h.el.classList.add("hidden");
-      h.renderedKey = "";
+      h.shown = null;
       h.card = null;
     } else {
       show(h, head, rest);
@@ -736,7 +764,7 @@ function swap(h: DockHost, head: Decision | undefined, rest: readonly Decision[]
   if (head === undefined) {
     // `.hidden` lands in `finishPhase`, after the collapse; adding it here makes the exit unanimatable.
     h.el.replaceChildren();
-    h.renderedKey = "";
+    h.shown = null;
     h.card = null;
   } else {
     show(h, head, rest);
@@ -761,16 +789,22 @@ function swap(h: DockHost, head: Decision | undefined, rest: readonly Decision[]
 
 /** Identical on both paths, so `announce()` fires once per new head with the card in the DOM and never opacity-0. */
 function show(h: DockHost, head: Decision, rest: readonly Decision[]): void {
-  const card = buildCard(head);
-  if (answering.has(head)) {
-    markAnswering(card, true);
-  }
+  const kept = h.cards.get(head);
+  const card = kept ?? buildCard(head);
+  h.cards.set(head, card);
+  markAnswering(card, answering.has(head));
   h.card = card;
   h.shownAt = performance.now();
   h.cardScrolls = false;
   h.el.replaceChildren(card, depthRow());
   h.el.classList.remove("hidden");
-  h.renderedKey = decisionKey(head.chatID, head.kind, decisionIdentity(head));
+  if (kept !== undefined) {
+    reclampAsk(card);
+    if (head.kind === "permission") {
+      refreshPermissionCard(card);
+    }
+  }
+  h.shown = head;
   paintRest(h, rest);
   announce(announcementFor(head));
   h.composerShown = true;
@@ -1093,6 +1127,7 @@ function buildCard(d: Decision): HTMLElement {
                 emitBus(BUS_USER_INPUT_ANSWERED, { chatID: d.chatID, answer });
               }
             : undefined,
+          answer,
         );
       });
     default:
