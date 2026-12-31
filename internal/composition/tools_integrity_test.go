@@ -216,7 +216,7 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 	}
 }
 
-const writableFolderMsg = "another account can write to this directory"
+const writableFolderMsg = "tools.folder.writable_by_others"
 
 // Who else can write to the folders is the operator's decision: the engine starts, warns once a tree and names the
 // folder, and the rights stay as they are.

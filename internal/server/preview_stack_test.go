@@ -126,7 +126,7 @@ func TestPreviewStack_AccessLogOmitsTheToken(t *testing.T) {
 	}
 	serveStack(h, http.MethodGet, g.URL, "")
 	tok := strings.TrimSuffix(strings.TrimPrefix(g.Base, preview.PathPrefix), "/")
-	if !strings.Contains(buf.String(), "msg=http") {
+	if !strings.Contains(buf.String(), "msg=httpserver.request.answered") {
 		t.Fatalf("no access-log line captured: %s", buf)
 	}
 	if strings.Contains(buf.String(), tok) {

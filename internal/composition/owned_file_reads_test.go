@@ -1058,7 +1058,7 @@ func testToolsJSONCells(t *testing.T) {
 		fx.tools.tick(t.Context())
 		assertWaits(t, fx.tools, "tools.json on disk is invalid")
 		assertInventory(t, engine, []string{"a", "b"})
-		if n := len(loggedAs(t, fx.logs, brokenManifestMsg)); n != 1 {
+		if n := len(loggedAs(t, fx.logs, brokenEditMsg)); n != 1 {
 			t.Errorf("records of the broken tools.json after tick 3 = %d, want 1", n)
 		}
 	})
