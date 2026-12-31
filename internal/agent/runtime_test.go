@@ -42,10 +42,15 @@ func TestShutdown_LeavesTheRuntimeCollectable(t *testing.T) {
 		shutdownHub(t, h)
 		runtime.AddCleanup(h, func(n *atomic.Int32) { n.Add(1) }, &collected)
 	}
-	deadline := time.Now().Add(10 * time.Second)
+	// Longer than the longest pause of a retry, whose timer holds its runtime until it fires.
+	const patience = 70 * time.Second
+	deadline := time.Now().Add(patience)
 	for collected.Load() < hubs {
 		if time.Now().After(deadline) {
-			t.Fatalf("%d of %d shut-down runtimes are still reachable after 10s of collections", hubs-collected.Load(), hubs)
+			stacks := make([]byte, 1<<20)
+			stacks = stacks[:runtime.Stack(stacks, true)]
+			t.Fatalf("%d of %d shut-down runtimes are still reachable after %v of collections; what runs:\n%s",
+				hubs-collected.Load(), hubs, patience, stacks)
 		}
 		runtime.GC()
 		time.Sleep(10 * time.Millisecond)

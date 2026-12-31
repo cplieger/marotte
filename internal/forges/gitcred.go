@@ -3,6 +3,9 @@ package forges
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -45,19 +48,17 @@ type helperAnswer struct {
 }
 
 // RunCredentialHelper answers one git credential-helper invocation, args being
-// everything after [HelperCommand]: --config-dir <dir>, --socket <path> and
-// git's action. It passes git's question to the marotte that listens at the
-// socket, which alone may renew a token. When none answers it writes one line to
-// diag and exits 0, so git's later helpers and prompting still run. dir only says
-// whose registration it is (ownsHelperValue). It returns the process exit code.
+// everything after [HelperCommand]: --socket <path> and git's action. It passes
+// git's question to the marotte that listens at the socket, which alone may renew
+// a token. When none answers it writes one line to diag and exits 0, so git's
+// later helpers and prompting still run. It returns the process exit code.
 func RunCredentialHelper(ctx context.Context, args []string, in io.Reader, out, diag io.Writer) int {
 	flags := flag.NewFlagSet(HelperCommand, flag.ContinueOnError)
 	// The flag package's own refusal quotes the unknown flag or the refused value.
 	flags.SetOutput(io.Discard)
-	flags.String("config-dir", "", "the config directory of the marotte that runs")
 	socket := flags.String("socket", "", "where that marotte listens for its own user")
 	if err := flags.Parse(args); err != nil || *socket == "" || flags.NArg() != 1 {
-		_, _ = fmt.Fprintf(diag, "usage: marotte %s --config-dir <dir> --socket <path> <get|store|erase>\n", HelperCommand)
+		_, _ = fmt.Fprintf(diag, "usage: marotte %s --socket <path> <get|store|erase>\n", HelperCommand)
 		return 2
 	}
 	ctx, cancel := context.WithTimeout(ctx, helperBudget)
@@ -197,47 +198,52 @@ func resolvedExecutable() (string, error) {
 	return filepath.EvalSymlinks(p)
 }
 
-// helperValue is the credential.<url>.helper value that runs bin as the helper of the marotte over configDir. Git
+// helperValue is the credential.<url>.helper value that runs bin as the helper that asks at socket. Git
 // runs a value through the shell only when it passes is_absolute_path, so the leading slash stays
 // outside the quotes: a value starting with a quote is taken as a helper name and run as git
 // credential-'<path>', which never reaches bin.
-func helperValue(bin, configDir, socket string) (string, error) {
+func helperValue(bin, socket string) (string, error) {
 	if !filepath.IsAbs(bin) {
 		return "", fmt.Errorf("forges: helper binary path %q is not absolute", bin)
 	}
-	dir, err := filepath.Abs(configDir)
-	if err != nil {
-		return "", err
-	}
-	return "/" + shellQuote(bin[1:]) + helperArgs(dir) + " --socket " + shellQuote(socket), nil
-}
-
-func helperArgs(absConfigDir string) string {
-	return " " + HelperCommand + " --config-dir " + shellQuote(absConfigDir)
+	return "/" + shellQuote(bin[1:]) + " " + HelperCommand + " --socket " + shellQuote(socket), nil
 }
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// ownsHelperValue reports whether value is a helper this config directory's
-// Marotte registered, from any binary location.
-func ownsHelperValue(value, configDir string) bool {
-	dir, err := filepath.Abs(configDir)
-	if err != nil {
-		return false
-	}
-	_, rest, ours := strings.Cut(value, helperArgs(dir))
-	return strings.HasPrefix(value, "/") && ours && (rest == "" || rest[0] == ' ')
+// helperEntry is one helper in git's global config, in git's order. url is empty for one that serves every site.
+type helperEntry struct{ url, value string }
+
+// ownMark, behind a site's address, begins the place of every marotte's helper: to git the same site, since "x/.." goes
+// away, and in the file a key nobody else writes. So marotte rewrites no entry of a person's.
+const ownMark = "/marotte-"
+
+// ownPrefix is ownMark and this config folder's own sign, so two marottes of one user leave each other's entries alone.
+func (m *Manager) ownPrefix() string {
+	sum := sha256.Sum256([]byte(m.configDir))
+	return ownMark + hex.EncodeToString(sum[:4]) + "-"
+}
+
+// newPlace is a url for origin's helper that the file has never had. git adds a value to a section that is there, also to
+// one that a comment has kept when its values went, and only a new one stands at the end.
+func (m *Manager) newPlace(origin string) string {
+	return origin + m.ownPrefix() + rand.Text()[:8] + "/.."
+}
+
+// ownSite is the site that place is this marotte's for.
+func (m *Manager) ownSite(place string) (origin string, ours bool) {
+	origin, _, ours = strings.Cut(place, m.ownPrefix())
+	return origin, ours
 }
 
 // reconcileGit makes git's credential helper registrations follow the usable
-// connections: for each one's origin "" then this binary's helper after any
-// foreign entries, and for every other origin no value this config directory
-// owns. It does nothing while no row can be used, when no row's usability
-// is known and a reconcile would strip every helper. A git config failure is
-// logged and retried by the next keeper pass, and is silent once ctx has
-// ended, when the caller left rather than git failing.
+// connections: one for each, and none of this marotte's for any other site. It does
+// nothing while no row can be used, when no row's usability is known and a
+// reconcile would strip every helper. A git config failure is logged and retried
+// by the next keeper pass, and is silent once ctx has ended, when the caller left
+// rather than git failing.
 func (m *Manager) reconcileGit(ctx context.Context) {
 	// The origins are read under gitMu: a reconcile that waited holding an
 	// older read would undo the reconcile of the change that superseded it.
@@ -257,17 +263,26 @@ func (m *Manager) reconcileGit(ctx context.Context) {
 		slog.Warn("forges: cannot build the git credential helper value", "error", err)
 		return
 	}
-	owned := func(v string) bool { return ownsHelperValue(v, m.configDir) }
+	// stays are the sites whose entries of before are left: they are as they should be, or no new one could be written.
+	stays := map[string]bool{}
 	for origin := range wanted {
-		if err := reconcileHelper(ctx, origin, have[origin], want, owned); err != nil {
+		if m.registered(have, origin, want) {
+			stays[origin] = true
+			continue
+		}
+		if err := register(ctx, m.newPlace(origin), want); err != nil {
+			stays[origin] = true
 			warnGit(ctx, "forges: git credential helper not registered", "origin", origin, "error", err)
 		}
 	}
-	for origin, values := range have {
-		if wanted[origin] || !slices.ContainsFunc(values, owned) {
+	gone := map[string]bool{}
+	for _, h := range have {
+		origin, ours := m.ownSite(h.url)
+		if !ours || stays[origin] || gone[h.url] {
 			continue
 		}
-		if err := reconcileHelper(ctx, origin, values, "", owned); err != nil {
+		gone[h.url] = true
+		if _, err := runGitConfig(ctx, "--unset-all", helperKey(h.url)); err != nil {
 			warnGit(ctx, "forges: git credential helper not removed", "origin", origin, "error", err)
 		}
 	}
@@ -299,72 +314,50 @@ func (m *Manager) currentHelperValue() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return helperValue(bin, m.configDir, m.socket)
+	return helperValue(bin, m.socket)
 }
 
-// Git consults helpers in order and an empty value resets the list, so a connected origin gets ""
-// then want after whatever precedes it; every owned value goes with the empty value before it, and
-// want empty removes the pair.
-func reconcileHelper(ctx context.Context, origin string, have []string, want string, owned func(string) bool) error {
-	key := "credential." + origin + ".helper"
-	next := withoutOwned(have, owned)
-	if want != "" {
-		next = append(next, "", want)
+// registered reports whether marotte's helper for origin stands as it should: once, behind an empty value, which makes git
+// forget the helpers before it, and with nobody else's after it, since git gives each helper of its list the token to
+// keep. Whom another one serves is git's to say, so any counts but those of another marotte.
+func (m *Manager) registered(have []helperEntry, origin, want string) bool {
+	var own []string
+	for _, h := range have {
+		if site, ours := m.ownSite(h.url); ours && site == origin {
+			own = append(own, h.value)
+		} else if own != nil && !strings.Contains(h.url, ownMark) {
+			return false
+		}
 	}
-	if slices.Equal(have, next) {
-		return nil
-	}
-	return writeHelperValues(ctx, key, len(have) > 0, next)
+	return slices.Equal(own, []string{"", want})
 }
 
-// withoutOwned drops every owned value and the empty value directly before it.
-func withoutOwned(have []string, owned func(string) bool) []string {
-	next := make([]string, 0, len(have)+2)
-	for _, v := range have {
-		if !owned(v) {
-			next = append(next, v)
-			continue
-		}
-		if n := len(next); n > 0 && next[n-1] == "" {
-			next = next[:n-1]
-		}
-	}
-	return next
-}
-
-func writeHelperValues(ctx context.Context, key string, exists bool, values []string) error {
-	if exists {
-		if _, err := runGitConfig(ctx, "--unset-all", key); err != nil {
-			return err
-		}
-	}
-	for _, v := range values {
-		if _, err := runGitConfig(ctx, "--add", key, v); err != nil {
+func register(ctx context.Context, place, want string) error {
+	for _, v := range []string{"", want} {
+		if _, err := runGitConfig(ctx, "--add", helperKey(place), v); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// registeredHelpers is every credential.<url>.helper value in git's global
-// config, by url, in git's order, from one read.
-func registeredHelpers(ctx context.Context) (map[string][]string, error) {
-	out, err := runGitConfig(ctx, "-z", "--get-regexp", `^credential\..*\.helper$`)
+func helperKey(place string) string { return "credential." + place + ".helper" }
+
+// registeredHelpers is every credential helper in git's global config, in git's order, from one read.
+func registeredHelpers(ctx context.Context) ([]helperEntry, error) {
+	out, err := runGitConfig(ctx, "-z", "--get-regexp", `^credential\.(.*\.)?helper$`)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return map[string][]string{}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	have := map[string][]string{}
-	for entry := range strings.SplitSeq(string(out), "\x00") {
+	var have []helperEntry
+	for entry := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		key, value, _ := strings.Cut(entry, "\n")
-		rest, prefixed := strings.CutPrefix(key, "credential.")
-		origin, suffixed := strings.CutSuffix(rest, ".helper")
-		if prefixed && suffixed && origin != "" {
-			have[origin] = append(have[origin], value)
-		}
+		site := strings.TrimSuffix(strings.TrimPrefix(key, "credential."), "helper")
+		have = append(have, helperEntry{strings.TrimSuffix(site, "."), value})
 	}
 	return have, nil
 }

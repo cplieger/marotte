@@ -148,7 +148,7 @@ func (f *fakeSite) ReadRun(_ context.Context, _ forgeapi.RepoRef, run forgeapi.R
 	return forgeapi.Run{}, &forgeapi.Error{Kind: forgeapi.KindNotFound}
 }
 
-func (f *fakeSite) ResolveOwner(_ context.Context, login string) (forgeapi.Owner, error) {
+func (*fakeSite) ResolveOwner(_ context.Context, login string) (forgeapi.Owner, error) {
 	if login != "octocat" {
 		return forgeapi.Owner{}, &forgeapi.Error{Code: forgeapi.CodeOwnerUnresolved, Message: "no such owner"}
 	}

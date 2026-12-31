@@ -431,6 +431,18 @@ func (l *runList) liveLen() int {
 	return n
 }
 
+// taking reports id as a row that a take joined and whose turn is not open yet.
+func (l *runList) taking(id string) *runEntry {
+	for _, e := range l.entries {
+		if e.turnID == "" {
+			if i := slices.IndexFunc(e.joined, func(j *runEntry) bool { return j.id == id }); i >= 0 {
+				return e.joined[i]
+			}
+		}
+	}
+	return nil
+}
+
 func (l *runList) find(id string) (int, *runEntry) {
 	for i, e := range l.entries {
 		if e.id == id {
@@ -501,6 +513,29 @@ func (l *runList) project() []marotte.RunEntry {
 	return out
 }
 
+// kept is the list as the record and the page have it: the rows a take joined stand behind their lead until its turn is
+// open, since until then nothing else holds their words. project, without them, is what decides the next delivery.
+func (l *runList) kept() []marotte.RunEntry {
+	out := make([]marotte.RunEntry, 0, len(l.entries))
+	for _, e := range l.entries {
+		out = append(out, e.withJoined()...)
+	}
+	return out
+}
+
+// withJoined is e and, while its turn is not open, the rows it joined, which start with it.
+func (e *runEntry) withJoined() []marotte.RunEntry {
+	out := []marotte.RunEntry{e.project()}
+	if e.turnID == "" {
+		for _, j := range e.joined {
+			row := j.project()
+			row.State, row.Joined = e.state, true
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
 // putBack moves a taken entry back paused by pausedBy to the front of the pending entries with a clean head, the rows
 // its prompt joined behind it: a waiting submitter is answered queued (with the composer settle it still owes).
 func (l *runList) putBack(e *runEntry, pausedBy uint64) {
@@ -557,7 +592,7 @@ func (l *runList) requeueUnsent(e *runEntry, by uint64) {
 		l.doorsBehindUsers()
 		return
 	}
-	row := *e.row
+	row := promptOf(e)
 	row.ID = "m-" + newMessageID()
 	unsent := &runEntry{
 		id: row.ID, kind: marotte.RunKindRow, origin: e.origin, row: &row, state: marotte.RunPaused, pausedBy: by,
@@ -1196,7 +1231,7 @@ func (l *runList) doorOnto(have, e *runEntry, f *orderFacts, big bool) (doorPlac
 	case waiting && big && (staysPaused || turnRuns(l.project())):
 		return doorTooBig, true
 	case waiting:
-		have.row.Text = e.row.Text
+		have.row.Text, have.row.Parts = e.row.Text, nil
 		l.touch()
 		if retake {
 			have.failedLaunch = false
@@ -2220,12 +2255,7 @@ func (l *runList) endLife() (next, steers []marotte.RunEntry, lost []string) {
 			e.launch.finish("", marotte.ErrChatClosedDuringCall, false, false)
 			continue
 		}
-		keep = append(keep, e.project())
-		if e.turnID == "" {
-			for _, j := range e.joined {
-				keep = append(keep, j.project())
-			}
-		}
+		keep = append(keep, e.withJoined()...)
 	}
 	for _, turn := range slices.Sorted(maps.Keys(l.attentionCarriers)) {
 		lost = append(lost, l.attentionCarriers[turn]...)
