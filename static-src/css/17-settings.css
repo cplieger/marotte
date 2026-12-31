@@ -1914,6 +1914,16 @@ select.native-rule-effect:focus-visible {
 .native-explain-summary {
   cursor: pointer;
 }
+
+[id="settings-export"] {
+  text-decoration: none;
+}
+
+[id="settings-changes-list"] {
+  margin-block: 0;
+  padding: 0;
+  list-style: none;
+}
 [id="native-explain-result"]:empty {
   display: none;
 }

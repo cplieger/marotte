@@ -383,6 +383,11 @@
   overflow-wrap: anywhere;
 }
 
+.uip-ask > .uip-ask-details {
+  margin-block: var(--sp-3) 0;
+  font-size: var(--fs-sm);
+}
+
 /* A question whose title says everything has no body. */
 .uip-ask-msg:empty {
   display: none;
