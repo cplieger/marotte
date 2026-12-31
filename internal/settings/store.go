@@ -98,7 +98,7 @@ func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
 			slog.Warn("settings: what was here before this start could not be saved", "error", begun)
 		}
 	}
-	if s.why != nil || next.confirmed {
+	if s.why == nil && next.confirmed {
 		close(s.whenConfirmed)
 	}
 	if bad := next.rejected(); len(bad) > 0 {

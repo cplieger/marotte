@@ -220,7 +220,7 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   [
     "workspace_trust_unknown",
-    "marotte cannot tell which Workspace trust you chose: what you saved cannot be read, or it is neither Trusted nor Untrusted. Choose Workspace trust in Settings again. If that cannot be saved, marotte's log says why.",
+    "marotte cannot tell which Workspace trust you chose: what is saved is neither Trusted nor Untrusted. Choose Workspace trust in Settings again.",
   ],
 ]);
 

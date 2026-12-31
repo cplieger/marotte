@@ -47,8 +47,8 @@ var errTrustSuperseded = errors.New("engine start superseded: workspace trust mo
 
 // errTrustUnknown fails a start whose workspace trust nobody knows; trusted would be a guess that loads
 // repository content the owner may have turned off.
-var errTrustUnknown = errors.New("the agent engine waits: the settings cannot be read, or the stored workspace_trust is " +
-	"neither trusted nor untrusted, so marotte does not know which Workspace trust to start with")
+var errTrustUnknown = errors.New("the agent engine waits: the stored workspace_trust is neither trusted nor untrusted, so " +
+	"marotte does not know which Workspace trust to start with")
 
 // exitCauseTrustUnknown is the EngineExit.Cause of a start errTrustUnknown failed; the down banner words its remedy.
 const exitCauseTrustUnknown = "workspace_trust_unknown"

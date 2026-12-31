@@ -87,6 +87,5 @@ func (s *Store) Confirmed() bool { return s.Known() && s.now.Load().confirmed }
 // confirmation.
 func (s *Store) StartsSupervised() bool { return !s.Confirmed() || s.Now().SupervisedDefault }
 
-// WhenConfirmed is closed once the settings are confirmed, and when they could not be read: then there is nothing to
-// confirm, and each reader asks Known.
+// WhenConfirmed is closed once the settings are confirmed, so never while they cannot be read.
 func (s *Store) WhenConfirmed() <-chan struct{} { return s.whenConfirmed }

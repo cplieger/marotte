@@ -384,6 +384,9 @@ func TestStore_ThatCouldNotBeReadHasTheDefaultsAndSavesNothing(t *testing.T) {
 			if s.Now().DebugLogs {
 				t.Error("a patch that failed is in force")
 			}
+			if isClosed(s.WhenConfirmed()) {
+				t.Error("what waits for the confirmation begins")
+			}
 		})
 	}
 }
