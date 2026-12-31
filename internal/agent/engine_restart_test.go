@@ -782,6 +782,9 @@ func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
 	if status, answer := testsupport.CallSettings(t, set, true, http.MethodPost, "import", "", body); status != http.StatusOK || h.coord.turnsBlocked() != "nobody has confirmed the settings yet" {
 		t.Errorf("import = %d %v; then a Bot is held by %q, want by the missing confirmation", status, answer, h.coord.turnsBlocked())
 	}
+	if !h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown {
+		t.Error("an engine starts by the trust of the file before a person confirmed it")
+	}
 	testsupport.Confirm(t, set)
 	if why := h.coord.turnsBlocked(); why == "nobody has confirmed the settings yet" {
 		t.Errorf("after the second confirmation a Bot is held by %q", why)

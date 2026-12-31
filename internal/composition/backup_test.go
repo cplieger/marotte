@@ -379,6 +379,17 @@ func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *cha
 
 // The nightly backup holds what the Bots remember at that moment, and the switch turns it off without a complaint about
 // a missing one.
+func TestNightlyBackup_WaitsForTheConfirmation(t *testing.T) {
+	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{HasData: true})
+	if nightlyBackup(set)(t.Context()) {
+		t.Error("a nightly backup takes the place of an old one before a person confirmed the settings")
+	}
+	testsupport.Confirm(t, set)
+	if !nightlyBackup(set)(t.Context()) {
+		t.Error("none is made after it")
+	}
+}
+
 func TestZoneOf_IsTheOneInTheSettings(t *testing.T) {
 	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{})
 	if got := zoneOf(set)(); got != time.Local {
