@@ -218,13 +218,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	tabStore := openTabStore(ctx, db, set.Now().HistoryWindow())
 	approvalStore := specapproval.NewStore(db.Setup())
 	lockedSettings := new(lateLockSink)
-	static, err := fs.Sub(staticFS, "static")
+	static, build, err := servedBundle(staticFS)
 	if err != nil {
 		return nil, err
-	}
-	build, err := buildstamp.Read(static)
-	if err != nil {
-		return nil, fmt.Errorf("bundle build stamp: %w", err)
 	}
 	// Before the deny list: the SSH directory it protects is the one the gate opened.
 	home := os.Getenv("HOME")
@@ -303,18 +299,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return steering.MCPSnapshot{Servers: h.MCPSnapshot()}
 	})
 	h.SetMCPOnChange(func() { regenerateSteering(appCtx, steer.Generate) })
-	steer.SetMemoryOn(func() bool {
-		m := h.Config().DeviceMemory()
-		return m != nil && m.Mode != marotte.DeviceMemoryOff
-	})
+	steer.SetMemoryOn(deviceMemoryOn(h))
 	healer := &kasHealer{heal: mcpStore.HealKASConfig, afterHeal: h.SyncPowers, every: kasHealInterval}
-	h.SetPreSessionOpen(func(ctx context.Context) error {
-		if rErr := renderForTrust(ctx, steer); rErr != nil {
-			return rErr
-		}
-		healer.healOnce(ctx, "session_open")
-		return nil
-	})
+	h.SetPreSessionOpen(beforeSessionOpen(steer, healer))
 	stopKASHeal := runBackground(appCtx, "kas mcp config heal", healer.run)
 	h.SetChatSteering(steer.ChatDocs)
 
@@ -322,7 +309,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.RegisterGit(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, func(context.Context) bool { return set.Confirmed() && set.Now().NightlyBackup }, db.Keys().ID)
+	backups, err := newChatBackups(db, chatStore, nightlyBackup(set), db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -376,9 +363,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
 	purgeScheduler.Start(appCtx)
-	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
-		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && set.PrunesStepLogs() })
-	})
+	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) { h.RunStepLogPrune(ctx, stores.prunesStepLogs(set)) })
 
 	previewSigner, err := preview.NewSigner()
 	if err != nil {
@@ -488,6 +473,34 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		sshHosts:              sshSvc,
 		sshDir:                sshDir,
 	}, nil
+}
+
+// servedBundle is the page's files and the stamp of their build.
+func servedBundle(staticFS fs.FS) (static fs.FS, build string, err error) {
+	if static, err = fs.Sub(staticFS, "static"); err != nil {
+		return nil, "", err
+	}
+	if build, err = buildstamp.Read(static); err != nil {
+		return nil, "", fmt.Errorf("bundle build stamp: %w", err)
+	}
+	return static, build, nil
+}
+
+func deviceMemoryOn(h *agent.Runtime) func() bool {
+	return func() bool {
+		m := h.Config().DeviceMemory()
+		return m != nil && m.Mode != marotte.DeviceMemoryOff
+	}
+}
+
+func beforeSessionOpen(steer *steering.Generator, healer *kasHealer) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := renderForTrust(ctx, steer); err != nil {
+			return err
+		}
+		healer.healOnce(ctx, "session_open")
+		return nil
+	}
 }
 
 // openSettings opens the settings, which a person has to confirm when something here is older than they are or came with

@@ -85,25 +85,7 @@ func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
 	s := &Store{file: f, dirs: dirs, epoch: uint64(max(time.Now().UnixMilli(), 0)), whenConfirmed: make(chan struct{})}
 	begun := f.Save(ctx, past.begin)
 	next := newState()
-	s.why = f.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
-		if next.confirmed, err = Confirmed(ctx, tx); err != nil {
-			return err
-		}
-		for _, sec := range sections {
-			if err := sec.load(ctx, tx, next); err != nil {
-				return err
-			}
-		}
-		type row struct{ name, value string }
-		rows, err := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (r row, err error) {
-			err = rs.Scan(&r.name, &r.value)
-			return r, err
-		}, `select name, value from remembered`)
-		for _, r := range rows {
-			next.remembered[r.name] = json.RawMessage(r.value)
-		}
-		return err
-	})
+	s.why = f.Read(ctx, next.load)
 	if s.why == nil && past.Unasked {
 		s.why = begun // else an old confirmation would count for the new chats
 	}
@@ -111,8 +93,10 @@ func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
 		slog.Error("the settings could not be read: marotte runs on the defaults, the agent engine waits and nothing is deleted by age", "error", s.why)
 		next = newState()
 	} else if !next.confirmed {
-		slog.Warn("nobody has confirmed the settings yet: until somebody does on marotte's page, nothing is deleted by age or number, no content is shared and no agent starts",
-			"begin_error", begun)
+		slog.Warn("nobody has confirmed the settings yet: until somebody does on marotte's page, nothing is deleted by age or number, no content is shared and no agent starts")
+		if begun != nil {
+			slog.Warn("settings: what was here before this start could not be saved", "error", begun)
+		}
 	}
 	if s.why != nil || next.confirmed {
 		close(s.whenConfirmed)
@@ -122,6 +106,26 @@ func Open(ctx context.Context, f file, dirs AgentDirs, past Past) *Store {
 	}
 	s.now.Store(next)
 	return s
+}
+
+func (st *state) load(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+	if st.confirmed, err = Confirmed(ctx, tx); err != nil {
+		return err
+	}
+	for _, sec := range sections {
+		if failed := sec.load(ctx, tx, st); failed != nil {
+			return failed
+		}
+	}
+	type row struct{ name, value string }
+	rows, err := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (r row, err error) {
+		err = rs.Scan(&r.name, &r.value)
+		return r, err
+	}, `select name, value from remembered`)
+	for _, r := range rows {
+		st.remembered[r.name] = json.RawMessage(r.value)
+	}
+	return err
 }
 
 // InMemory begins with the defaults and keeps a change until the process ends: what a test runs on, and what the agent and

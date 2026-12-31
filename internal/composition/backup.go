@@ -115,6 +115,12 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 	return c, err
 }
 
+// nightlyBackup is the switch in Settings. A new backup takes the place of an old one, so none is made before a person
+// confirmed the settings.
+func nightlyBackup(set *settings.Store) func(context.Context) bool {
+	return func(context.Context) bool { return set.Confirmed() && set.Now().NightlyBackup }
+}
+
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
 	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), nil })

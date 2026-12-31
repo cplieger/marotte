@@ -25,6 +25,10 @@ func (s *retentionStores) byAge(ctx context.Context) bool {
 	return s.removes && !s.clock.waits(ctx, time.Now())
 }
 
+func (s *retentionStores) prunesStepLogs(set *settings.Store) func(context.Context) bool {
+	return func(ctx context.Context) bool { return s.byAge(ctx) && set.PrunesStepLogs() }
+}
+
 // wireRetention builds the retention scheduler with every hook it runs with.
 func wireRetention(appCtx context.Context, set *settings.Store, chatStore *chat.Store, h *agent.Runtime, stores *retentionStores) *archive.PurgeScheduler {
 	runs := func(ctx context.Context) agent.RunRetention {

@@ -179,8 +179,8 @@ func TestBuild_WhoHasToConfirm(t *testing.T) {
 		_, yes := app.ask(t, http.MethodGet, "/api/settings", "", true)
 		return yes
 	}
-	if !confirmed(cfg) || !confirmed(cfg) {
-		t.Error("a new installation is asked")
+	if first, next := confirmed(cfg), confirmed(cfg); !first || !next {
+		t.Errorf("a new installation is asked: confirmed %v at its first start, %v at the next", first, next)
 	}
 
 	storeCommand(t, cfg.ConfigDir, "backup")
