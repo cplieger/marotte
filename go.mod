@@ -7,7 +7,7 @@ require (
 	github.com/cplieger/go/httpcache/v2 v2.0.0-dev.3 // indirect
 	github.com/cplieger/go/httpwire v1.0.0-dev.129 // indirect
 	github.com/cplieger/go/proxyrule v1.0.0-dev.5 // indirect
-	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.38 // indirect
+	github.com/cplieger/go/scheduler/v3 v3.0.0-dev.39 // indirect
 	github.com/cplieger/go/textfold v1.0.0-dev.2 // indirect
 	github.com/cplieger/go/unpack v1.0.0-dev.4 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
