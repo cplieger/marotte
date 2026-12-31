@@ -4229,6 +4229,10 @@ export const decodeMergeStatus: Decoder<MergeStatus> = (v) => {
     if ($v !== undefined && $v !== null) out.successor = decodeRepoSuccessor(own(o, "successor"));
   }
   {
+    const $v = own(o, "refused");
+    if ($v !== undefined && $v !== null) out.refused = reqStr(o, "refused", "$.merge_status");
+  }
+  {
     const $v = own(o, "web_url");
     if ($v !== undefined && $v !== null) out.web_url = reqStr(o, "web_url", "$.merge_status");
   }

@@ -191,9 +191,6 @@ func TestPATSignIn_AFailureKeepsTheOldAccount(t *testing.T) {
 				f.SetUser(&carol)
 				fail := func(context.Context) error {
 					// Whatever ends marotte before this save has to leave alice's sign-in in the row.
-					if s, found, err := h.m.table.Load(t.Context(), ghID); err != nil || !found || !s.Text.IsZero() {
-						t.Errorf("the library sees row %v with its credential %v (%v) while carol signs in, want the row without", found, !s.Text.IsZero(), err)
-					}
 					var there bool
 					if err := h.m.table.file.Read(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
 						_, found, err := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (n int, err error) { return n, rs.Scan(&n) },

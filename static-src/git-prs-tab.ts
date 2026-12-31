@@ -1652,6 +1652,9 @@ async function followMerge(
         removePRFromGroups(g.forge_id, g.repo_id, pr.number);
         return { ok: true, text: "" };
       }
+      if (o.status === "success" && o.value.refused !== undefined) {
+        return { ok: false, text: `Could not merge. ${o.value.refused}` };
+      }
       if (o.status === "success" && queued) {
         say(o.value.queue_state, o.value.queue_position);
       }
