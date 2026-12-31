@@ -8,11 +8,14 @@ import { patchSettings, settingsAsShown } from "./persist.js";
 import { applyGeneralPanel, initGeneralPanelControls } from "./settings.js";
 import type * as Persist from "./persist.js";
 
+const m = vi.hoisted(() => ({ agrees: vi.fn(() => Promise.resolve(true)) }));
 vi.mock("./persist.js", async (importOriginal) => ({
   ...(await importOriginal<typeof Persist>()),
   patchSettings: vi.fn(() => Promise.resolve({ outcome: "saved" })),
   settingsAsShown: vi.fn(() => null),
 }));
+
+vi.mock("./settings-fewer-days.js", () => ({ agreesToFewerDays: m.agrees }));
 
 const host = document.createElement("div");
 
@@ -59,19 +62,21 @@ beforeEach(() => {
 /** What the last change saved. */
 const saved = (): unknown => vi.mocked(patchSettings).mock.lastCall?.[0];
 
-function keepForever(on: boolean): void {
+async function keepForever(on: boolean): Promise<void> {
   forever().checked = on;
   change(forever());
   if (on) {
     stored(-1);
+  } else {
+    await Promise.resolve(); // the question before fewer days
   }
 }
 
 describe("Days kept", () => {
   // First, while the page has met no number of days.
-  it("starts at the most days it offers when Keep forever goes off", () => {
+  it("starts at the most days it offers when Keep forever goes off", async () => {
     stored(-1);
-    keepForever(false);
+    await keepForever(false);
     expect(saved()).toEqual({ chat_retention_days: 90 });
     expect(days().value).toBe("90");
   });
@@ -87,38 +92,56 @@ describe("Days kept", () => {
     },
   );
 
-  it.each([0, 30])("saves %i", (n) => {
+  it.each([0, 30])("saves %i, and asks before fewer", async (n) => {
     stored(14);
+    m.agrees.mockClear();
     days().value = String(n);
     change(days());
+    await Promise.resolve();
     expect(saved()).toEqual({ chat_retention_days: n });
+    expect(m.agrees.mock.calls).toEqual(n < 14 ? [[n]] : []);
   });
 
-  it("goes back to the days before Keep forever, whatever the box holds", () => {
+  it("saves nothing without the person's yes, and shows the days of before", async () => {
     stored(14);
-    keepForever(true);
+    m.agrees.mockResolvedValue(false);
+    days().value = "3";
+    change(days());
+    await vi.waitFor(() => {
+      expect(days().value).toBe("14");
+    });
+    stored(-1);
+    await keepForever(false);
+    expect(forever().checked).toBe(true);
+    expect(patchSettings).not.toHaveBeenCalled();
+    m.agrees.mockResolvedValue(true);
+  });
+
+  it("goes back to the days before Keep forever, whatever the box holds", async () => {
+    stored(14);
+    await keepForever(true);
     days().value = "";
-    keepForever(false);
+    await keepForever(false);
     expect(saved()).toEqual({ chat_retention_days: 14 });
     expect(days().value).toBe("14");
   });
 
-  it("goes back to the days another device chose while the box was in use", () => {
+  it("goes back to the days another device chose while the box was in use", async () => {
     stored(0);
     days().focus();
     stored(30);
     days().blur();
-    keepForever(true);
-    keepForever(false);
+    await keepForever(true);
+    await keepForever(false);
     expect(saved()).toEqual({ chat_retention_days: 30 });
   });
 
-  it("goes back to the days typed right before Keep forever", () => {
+  it("goes back to the days typed right before Keep forever", async () => {
     stored(14);
     days().value = "60";
     change(days());
-    keepForever(true);
-    keepForever(false);
+    await keepForever(true);
+    await keepForever(false);
     expect(saved()).toEqual({ chat_retention_days: 60 });
   });
 });

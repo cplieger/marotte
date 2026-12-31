@@ -90,6 +90,9 @@ vi.mock("./persist.js", () => ({
 }));
 // Feature modules settings.ts wires in initUI — inert stubs so the import graph loads without side
 // effects (initUI is never called here).
+vi.mock("./settings-fewer-days.js", () => ({
+  agreesToFewerDays: () => Promise.resolve(true),
+}));
 vi.mock("./modals.js", () => ({
   initAllModals: undefined,
 }));
@@ -412,9 +415,10 @@ describe("the chat-retention row", () => {
     return document.getElementById("chat-retention-forever") as HTMLInputElement;
   }
 
-  function toggleForever(checked: boolean): void {
+  async function toggleForever(checked: boolean): Promise<void> {
     foreverInput().checked = checked;
     foreverInput().dispatchEvent(new Event("change"));
+    await Promise.resolve(); // the question before fewer days
   }
 
   beforeEach(() => {
@@ -449,7 +453,7 @@ describe("the chat-retention row", () => {
     expect(foreverInput().checked).toBe(true);
     expect(daysRow().classList.contains("hidden")).toBe(true);
 
-    toggleForever(false);
+    await toggleForever(false);
     expect(patchSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -464,7 +468,7 @@ describe("the chat-retention row", () => {
     );
     expect(foreverInput().checked, "the write not yet committed").toBe(true);
 
-    toggleForever(false);
+    await toggleForever(false);
     expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 14 }, expect.anything());
   });
 
@@ -482,11 +486,11 @@ describe("the chat-retention row", () => {
     const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 30 }));
 
-    toggleForever(true);
+    await toggleForever(true);
     expect(daysRow().classList.contains("hidden")).toBe(true);
     expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: -1 }, expect.anything());
 
-    toggleForever(false);
+    await toggleForever(false);
     expect(daysRow().classList.contains("hidden")).toBe(false);
     expect(daysInput().value).toBe("30");
     expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 30 }, expect.anything());
@@ -497,7 +501,7 @@ describe("the chat-retention row", () => {
     initRetention(settingsPayload({ chat_retention_days: 30 }));
     vi.mocked(patchSettings).mockImplementationOnce(failAndRollBack);
 
-    toggleForever(true);
+    await toggleForever(true);
 
     await vi.waitFor(() => {
       expect(daysRow().classList.contains("hidden")).toBe(false);

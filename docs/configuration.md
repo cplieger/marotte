@@ -292,7 +292,21 @@ Files you attach to a message, by drag and drop, paste or the composer's **Chat 
 
 ## Confirming the settings
 
-After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, shares no content with AWS, and starts no agent and no Bot. **Open settings** leads to **Days kept**, **Workspace trust** and **Share content with AWS for service improvement**, which are the ones to check first. Only the page can confirm, a program cannot. A new installation is not asked.
+After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
+
+After an [import](#settings-as-a-file) marotte asks the same about what the file changed, and holds back only that. An agent engine that runs already goes on.
+
+## Fewer days kept
+
+When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. After the save it deletes nothing by age for 24 hours, and until then you can set it back. That also holds for a change by a program or by an import. With **0** a chat you close is deleted at once, as its button says.
+
+## Settings as a file
+
+**Settings as a file** on the **General** tab in **Settings** saves the settings you have changed as one file, and takes such a file in. Before an import, marotte lists what would change and asks. It takes in all of the file or, when one value does not fit, nothing. A setting you never changed is not in the file, and an import leaves it as it is. No password, key or sign-in is in the file, nor are custom instructions, MCP servers, permission rules, Bots and chats. The version of marotte that wrote it takes it in, and so does every newer one.
+
+**What changed** below it lists the last ten changes: when, which settings, and whether marotte's page or a program made them.
+
+A script can save the file with `curl -o marotte-settings.json http://<host>:<port>/api/settings/export`. Only the page can import one.
 
 ## Backups of the chats
 

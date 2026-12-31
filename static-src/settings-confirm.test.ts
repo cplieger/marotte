@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import indexHtml from "../static/index.html?raw";
 import type * as Tabs from "./tabs.js";
 import type * as PageLine from "./page-line.js";
 import { settingsPayload } from "./__test-helpers__/settings.js";
@@ -15,6 +16,19 @@ vi.mock("./tabs.js", async (importOriginal) => ({
   openSettingsView: m.openSettingsView,
 }));
 
+const host = document.createElement("div");
+host.append(
+  ...[
+    ...new DOMParser()
+      .parseFromString(indexHtml, "text/html")
+      .querySelectorAll("[data-settings-panel]"),
+  ].map((p) => document.importNode(p, true)),
+);
+document.body.append(host);
+afterAll(() => {
+  host.remove();
+});
+
 type Asked = [text: string | null, buttons?: { label: string; onClick: () => void }[]];
 const asked = (): Asked => m.setStanding.mock.lastCall as Asked;
 const press = (label: string): void => {
@@ -22,22 +36,59 @@ const press = (label: string): void => {
     ?.find((b) => b.label === label)
     ?.onClick();
 };
+const dialog = (): HTMLDialogElement | null =>
+  document.querySelector<HTMLDialogElement>("dialog.uip-ask[open]");
+const button = (name: string): void => {
+  dialog()?.querySelector<HTMLButtonElement>(`.uip-ask-${name}`)?.click();
+};
 
-/** Each call sent, and the default profile the server has. */
+/** Each call sent, with the tag it goes by, and what the server holds. */
 const sent: string[] = [];
-let profile = "delegated";
+let days = 7;
+
+function answer(call: string, init: RequestInit | undefined): Response {
+  switch (call) {
+    case "GET /api/settings/sections":
+      return Response.json({
+        tag: `t${String(days)}`,
+        waits: ["deletes", "trusts"],
+        sections: [
+          { name: "chats", effects: [{ effect: "deletes", fields: ["chat_retention_days"] }] },
+          { name: "app", effects: [{ effect: "shares", fields: ["content_collection_enabled"] }] },
+          {
+            name: "security",
+            effects: [
+              {
+                effect: "trusts",
+                fields: ["workspace_trust", "additional_directories", "security_profile"],
+              },
+            ],
+          },
+        ],
+      });
+    case "GET /api/settings/chats":
+      return Response.json({ value: { chat_retention_days: days }, tag: "a" });
+    case "GET /api/settings/security":
+      return Response.json({
+        value: { workspace_trust: "untrusted", additional_directories: [], security_profile: "" },
+        tag: "b",
+      });
+    case "GET /api/permissions/profile":
+      return Response.json({ profiles: [], default: "delegated", saved_grants: false });
+    case "POST /api/settings/confirm":
+      return new Headers(init?.headers).get("If-Match") === `"t${String(days)}"`
+        ? new Response(null, { status: 204 })
+        : Response.json({ code: "stale_version", message: "others now" }, { status: 412 });
+    default:
+      return Response.json(settingsPayload({ settings_epoch: 1, settings_revision: 9 }));
+  }
+}
 
 beforeEach(() => {
   vi.spyOn(globalThis, "fetch").mockImplementation((path, init) => {
     const call = `${init?.method ?? "GET"} ${new URL(String(path), location.href).pathname}`;
     sent.push(call);
-    return Promise.resolve(
-      Response.json(
-        call === "POST /api/settings/confirm"
-          ? settingsPayload({ settings_epoch: 1, settings_revision: 9 })
-          : { profiles: [], default: profile, saved_grants: false },
-      ),
-    );
+    return Promise.resolve(answer(call, init));
   });
   initSettingsConfirm();
 });
@@ -45,7 +96,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("asks with the values that will be in force, until a person says yes", async () => {
+it("shows what waits for a yes, and sends the yes for exactly that", async () => {
   expect(asked()[0]).toBeNull();
   const waiting = { confirmed: false, settings_epoch: 1 };
   adoptSettings(settingsPayload({ ...waiting, settings_revision: 1, settings_readable: false }));
@@ -54,31 +105,35 @@ it("asks with the values that will be in force, until a person says yes", async 
   adoptSettings(settingsPayload({ ...waiting, settings_revision: 2 }));
   await vi.waitFor(() => {
     expect(asked()[0]).toContain(
-      "Days kept (7), Prune old workflow logs (on), Workspace trust (Trusted), the security profile for new chats (Approve for me), and Share content with AWS (on)",
-    );
-  });
-  profile = "guarded";
-  adoptSettings(
-    settingsPayload({
-      ...waiting,
-      settings_revision: 3,
-      chat_retention_days: -1,
-      prune_step_logs: false,
-      workspace_trust: "untrusted",
-      content_collection_enabled: false,
-    }),
-  );
-  await vi.waitFor(() => {
-    expect(asked()[0]).toContain(
-      "Days kept (forever), Prune old workflow logs (off), Workspace trust (Untrusted), the security profile for new chats (Guarded), and Share content with AWS (off)",
+      "Until you do, it deletes nothing by age and trusts no folder and starts no agent.",
     );
   });
   press("Open settings");
   expect(m.openSettingsView).toHaveBeenCalledWith("general");
 
-  press("These are right");
+  press("Look at them");
+  await vi.waitFor(() => {
+    expect(dialog()?.querySelector("dl")?.innerText.split("\n")).toEqual([
+      "Days kept",
+      "7 days",
+      "Workspace trust",
+      "Untrusted",
+      "Additional directories",
+      "none",
+      "Security profile for new chats",
+      "Approve for me",
+    ]);
+  });
+  days = 30; // somewhere else, while the question is open
+  button("ok");
+  await vi.waitFor(() => {
+    expect(dialog()?.innerText).toContain("has just changed, so look at them again");
+    expect(dialog()?.innerText).toContain("30 days");
+  });
+  expect(asked()[0]).not.toBeNull();
+  button("ok");
   await vi.waitFor(() => {
     expect(asked()[0]).toBeNull();
   });
-  expect(sent).toContain("POST /api/settings/confirm");
+  expect(sent.filter((c) => c.startsWith("POST"))).toHaveLength(2);
 });

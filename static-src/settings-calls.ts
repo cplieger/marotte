@@ -1,0 +1,111 @@
+// What this page reads of the calls below /api/settings/ (storewire/settingsapi), checked by hand: their types are the
+// library's, not marotte's wire.
+
+import { apiGet, apiPostTypedOrError } from "./api-client.js";
+
+export type Values = Readonly<Record<string, unknown>>;
+
+/** What marotte holds back until a person has confirmed the settings, by its cause. */
+export type Effect = "deletes" | "trusts" | "shares" | "starts";
+
+export interface SectionList {
+  /** What a yes is about. The values are read after it. */
+  readonly tag: string;
+  readonly waits: readonly Effect[];
+  /** The settings behind each effect. */
+  readonly rests: readonly { effect: Effect; section: string; fields: readonly string[] }[];
+}
+
+const EFFECTS: readonly Effect[] = ["deletes", "trusts", "shares", "starts"];
+
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function listOf(v: unknown): readonly unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+function textsOf(v: unknown): string[] {
+  return listOf(v).filter((x) => typeof x === "string");
+}
+
+export function decodeSections(data: unknown): SectionList {
+  if (!isRecord(data) || typeof data["tag"] !== "string") {
+    throw new Error("no list of sections");
+  }
+  const waits = textsOf(data["waits"]);
+  const rests = listOf(data["sections"])
+    .filter(isRecord)
+    .flatMap((s) =>
+      listOf(s["effects"])
+        .filter(isRecord)
+        .map((e) => ({
+          effect: EFFECTS.find((known) => known === e["effect"]),
+          section: String(s["name"]),
+          fields: textsOf(e["fields"]),
+        })),
+    )
+    .flatMap((r) => (r.effect === undefined ? [] : [{ ...r, effect: r.effect }]));
+  return { tag: data["tag"], waits: EFFECTS.filter((e) => waits.includes(e)), rests };
+}
+
+/** The values of a section, or null when they cannot be read. */
+export async function readSection(name: string): Promise<Values | null> {
+  const answer: unknown = await apiGet(`/api/settings/${encodeURIComponent(name)}`);
+  return isRecord(answer) && isRecord(answer["value"]) ? answer["value"] : null;
+}
+
+/** What a save deletes a day after it: how many, and since when the oldest is unused. */
+export interface Loss {
+  readonly count: number;
+  readonly oldestAt: number | null;
+}
+
+/** What saving `value` as the chats' section would delete, count 0 for nothing, or null when nobody could count. */
+export async function lossOf(value: Values): Promise<Loss | null> {
+  // The server reads each chat for it.
+  const r = await apiPostTypedOrError(
+    "/api/settings/chats/check",
+    { value },
+    decodeLoss,
+    undefined,
+    60_000,
+  );
+  return r.data;
+}
+
+function decodeLoss(data: unknown): Loss {
+  const lost = listOf(isRecord(data) ? data["warnings"] : null)
+    .filter(isRecord)
+    .find((w) => w["code"] === "save_deletes");
+  if (lost === undefined) {
+    return { count: 0, oldestAt: null };
+  }
+  const count = lost["count"];
+  const at = Date.parse(String(lost["oldest_at"]));
+  if (typeof count !== "number") {
+    throw new Error("a loss without a number");
+  }
+  return { count, oldestAt: Number.isNaN(at) ? null : at };
+}
+
+export interface Change {
+  readonly at: number;
+  readonly by: string;
+  readonly fields: readonly string[];
+}
+
+/** The last changes, the newest first, or null when they cannot be read. */
+export async function readChanges(): Promise<readonly Change[] | null> {
+  const answer: unknown = await apiGet("/api/settings/changes?limit=10");
+  return isRecord(answer)
+    ? listOf(answer["items"])
+        .filter(isRecord)
+        .map((c) => ({
+          at: Date.parse(String(c["at"])),
+          by: String(c["by"]),
+          fields: textsOf(c["fields"]),
+        }))
+    : null;
+}

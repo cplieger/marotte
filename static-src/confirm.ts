@@ -33,6 +33,8 @@ export interface Confirmation {
   /** The cancel button's text. Default "Cancel". */
   readonly cancelLabel?: string;
   readonly variant?: "destructive" | "normal";
+  /** Facts under the body, as a list of labels and values. */
+  readonly details?: readonly { label: string; value: string }[];
 }
 
 /** Show a confirmation dialog. Resolves true if the user confirms and false on cancel / Escape / backdrop click,
@@ -45,6 +47,7 @@ export async function confirm(q: Confirmation): Promise<boolean> {
     confirmLabel: q.confirmLabel ?? "Confirm",
     ...(q.cancelLabel === undefined ? {} : { cancelLabel: q.cancelLabel }),
     variant: q.variant ?? "normal",
+    ...(q.details === undefined ? {} : { details: q.details }),
   });
   await asksClosed();
   return yes;

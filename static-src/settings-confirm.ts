@@ -1,50 +1,105 @@
-// The line that asks a person to look at the settings once, after an update or a restore: until somebody says yes,
-// marotte deletes nothing by age and starts no agent (internal/settings Begin).
+// The line that asks a person to look at the settings once, after an update, a restore or a file: until somebody says
+// yes, marotte holds back what they would delete, trust, share or start (internal/settings).
 
 import { effect } from "@cplieger/reactive";
-import { confirmSettings } from "./actions/settings.js";
+import { confirmSettings, readSettingSections } from "./actions/settings.js";
 import { apiGetTyped } from "./api-client.js";
+import { confirm } from "./confirm.js";
 import { setStanding } from "./page-line.js";
-import { adoptWriteAnswer, shownSettingsSignal } from "./persist.js";
-import { profileLabel } from "./security-profiles.js";
+import { flushWrites } from "./pending-writes.js";
+import { refreshSettings, shownSettingsSignal } from "./persist.js";
+import { readSection, type Effect, type SectionList, type Values } from "./settings-calls.js";
+import { settingLabel, settingText } from "./settings-words.js";
 import { openSettingsView } from "./tabs.js";
+import * as toast from "./toast.js";
 import { decodeSecurityProfileView } from "./wire/decoders.gen.js";
 import type { EffectiveSettings } from "./wire/types.gen.js";
 
 const UNREADABLE =
   "marotte cannot read its settings and goes by its standard ones. It deletes nothing by age, starts no agent and saves no setting until it can. Its log says why.";
 
-function question(s: EffectiveSettings, profile: string): string {
-  const onOff = (on: boolean): string => (on ? "on" : "off");
-  const days = s.chat_retention_days < 0 ? "forever" : String(s.chat_retention_days);
-  const looks = [
-    `Days kept (${days})`,
-    `Prune old workflow logs (${onOff(s.prune_step_logs)})`,
-    `Workspace trust (${s.workspace_trust === "untrusted" ? "Untrusted" : "Trusted"})`,
-    `the security profile for new chats (${profile === "" ? "unknown" : profileLabel(profile)})`,
-    `Share content with AWS (${onOff(s.content_collection_enabled)})`,
-  ];
-  const list = new Intl.ListFormat("en-US", { type: "conjunction" }).format(looks);
-  return `Nobody has confirmed marotte's settings since an update or a restore. Until you do, it deletes nothing by age and starts no agent. Look at ${list}.`;
+const HELD: Readonly<Record<Effect, string>> = {
+  deletes: "deletes nothing by age",
+  trusts: "trusts no folder and starts no agent",
+  shares: "shares nothing with AWS",
+  starts: "lets no Bot act",
+};
+
+function held(waits: readonly Effect[]): string {
+  return new Intl.ListFormat("en-US", { type: "conjunction" }).format(waits.map((e) => HELD[e]));
 }
 
-async function sayYes(): Promise<void> {
-  const answer = await confirmSettings.dispatch(undefined);
-  if (answer !== null) {
-    adoptWriteAnswer(answer);
+/** Each setting behind what waits, with its value, or null when one cannot be read. */
+async function rowsOf(list: SectionList): Promise<{ label: string; value: string }[] | null> {
+  const rests = list.rests.filter((r) => list.waits.includes(r.effect));
+  const names = [...new Set(rests.map((r) => r.section))];
+  const [view, ...sections] = await Promise.all([
+    apiGetTyped("/api/permissions/profile", decodeSecurityProfileView),
+    ...names.map(readSection),
+  ]);
+  const values = new Map<string, Values | null>(names.map((n, i) => [n, sections[i] ?? null]));
+  if (view === null || sections.includes(null)) {
+    return null;
+  }
+  return rests.flatMap(({ section, fields }) =>
+    fields.map((key) => {
+      // An empty profile is the server's own choice, which the view names.
+      const value = key === "security_profile" ? view.default : values.get(section)?.[key];
+      return { label: settingLabel(key), value: settingText(key, value) };
+    }),
+  );
+}
+
+/** Show what a yes is about and send it for exactly that: when a setting changed meanwhile, show it again. */
+async function look(): Promise<void> {
+  let note = "";
+  for (;;) {
+    flushWrites();
+    const list = await readSettingSections.dispatch(undefined);
+    if (list === null) {
+      return; // the action says why
+    }
+    const details = await rowsOf(list);
+    if (details === null) {
+      toast.error("Could not read the settings. Try again.");
+      return;
+    }
+    const yes = await confirm({
+      title: "Are these settings right?",
+      body: `${note}Until you say so, marotte ${held(list.waits)}. To change one, open Settings first.`,
+      details,
+      confirmLabel: "These are right",
+      cancelLabel: "Not yet",
+    });
+    if (!yes) {
+      return;
+    }
+    const sent = await confirmSettings.dispatch({ tag: list.tag }, { silent: true }).outcome;
+    if (sent.status === "success") {
+      void refreshSettings();
+      return;
+    }
+    if (sent.status !== "error" || sent.error.code !== "stale_version") {
+      toast.error("Could not confirm the settings. Try again.");
+      return;
+    }
+    note = "A setting has just changed, so look at them again. ";
   }
 }
 
-/** The settings leave the profile out, so it is read beside them. */
 async function ask(s: EffectiveSettings): Promise<void> {
-  const view = await apiGetTyped("/api/permissions/profile", decodeSecurityProfileView);
+  const list = await readSettingSections.dispatch(undefined, { silent: true });
   if (shownSettingsSignal.peek() !== s) {
     return; // a newer one asks
   }
-  setStanding(question(s, view?.default ?? ""), [
-    { label: "Open settings", onClick: () => void openSettingsView("general") },
-    { label: "These are right", onClick: () => void sayYes() },
-  ]);
+  const what = list === null ? held(["deletes", "trusts", "shares", "starts"]) : held(list.waits);
+  setStanding(
+    `Nobody has confirmed marotte's settings since an update, a restore or an import. Until you do, it ${what}.`,
+    [
+      { label: "Look at them", onClick: () => void look() },
+      { label: "Open settings", onClick: () => void openSettingsView("general") },
+    ],
+  );
 }
 
 export function initSettingsConfirm(): void {

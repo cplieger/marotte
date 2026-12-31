@@ -7,6 +7,7 @@ import { serverSentence } from "./server-sentence.js";
 import { decodeEffectiveSettings } from "../wire/decoders.gen.js";
 import type { EffectiveSettings } from "../wire/types.gen.js";
 import type { IdentityVerdict } from "../identity.js";
+import { decodeSections, type SectionList } from "../settings-calls.js";
 import { paintSettingLocks, writeSwitch } from "../governance.js";
 
 /** PUT the whole global-instructions document, guarded by the GET's validator, answering the
@@ -102,16 +103,42 @@ export const restartEngine = apiAction<void, true>({
   success: false,
 });
 
-/** Say that the settings are right as they are (EffectiveSettings.confirmed); answers them. */
+/** Which settings a yes is about, read after every save sent before it. */
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
-export const confirmSettings = apiAction<void, EffectiveSettings>({
+export const readSettingSections = apiAction<void, SectionList>({
+  name: "settings.sections",
+  effect: "read",
+  scope: "settings",
+  request: () => ({ method: "GET", path: "/api/settings/sections" }),
+  decode: decodeSections,
+  error: (_args, err) => serverSentence(err, "Could not read the settings"),
+});
+
+/** Say that the settings are right as they were at `tag`; the code stale_version says that they are others now. */
+export const confirmSettings = apiAction<{ tag: string }, true>({
   name: "settings.confirm",
   effect: "write",
   scope: "settings",
-  request: () => ({ method: "POST", path: "/api/settings/confirm" }),
-  decode: (data) => decodeEffectiveSettings(data),
+  request: ({ tag }) => ({
+    method: "POST",
+    path: "/api/settings/confirm",
+    headers: { "If-Match": `"${tag}"` },
+  }),
+  // The 204 has no body; settings_updated carries what follows.
+  decode: () => true,
   error: (_args, err) => serverSentence(err, "Could not confirm the settings"),
   success: false,
+});
+
+/** Take in a file of settings, all of it or nothing. */
+export const importSettings = apiAction<{ file: unknown }, true>({
+  name: "settings.import",
+  effect: "write",
+  scope: "settings",
+  request: ({ file }) => ({ method: "POST", path: "/api/settings/import", body: file }),
+  decode: () => true,
+  error: (_args, err) => serverSentence(err, "Could not import the settings"),
+  success: "The settings of the file are saved.",
 });
 
 /** Write the engine heap limit on its own, so the server's refusal, which names the bounds this container allows,
