@@ -91,14 +91,13 @@ got=$(
 
 # The boot stops on that refusal, before anything acts on a folder.
 BLOCK=$(extract_range '^if ! load_boot_paths \/app\/marotte; then$' '^fi$') || exit 1
-[ "$(grep -c . "$BLOCK")" -eq 4 ] || {
-  printf 'harness error: the hand-off block is not the four lines expected:\n%s\n' "$(cat "$BLOCK")" >&2
+[ "$(grep -c . "$BLOCK")" -eq 3 ] || {
+  printf 'harness error: the hand-off block is not the three lines expected:\n%s\n' "$(cat "$BLOCK")" >&2
   exit 1
 }
 rc=0
 (
   load_boot_paths() { return 1; }
-  sleep() { return 0; }
   . "$BLOCK"
   exit 0
 ) >/dev/null 2>&1 || rc=$?
