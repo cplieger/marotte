@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/wiregen/v2"
+	"github.com/cplieger/go/wiregen/v3"
 )
 
 // A tool card's title and loaded list are served at read time by marotte.ToolCard, never stored, so every
