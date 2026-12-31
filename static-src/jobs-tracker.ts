@@ -27,8 +27,16 @@ import { spinnerEl } from "./spinner.js";
 import { watchActiveId } from "./store.js";
 import { formatElapsed } from "./strings.js";
 import { trackerFold } from "./tracker-fold.js";
-import { decodeBackgroundJobOutput, decodeBackgroundJobsView } from "./wire/decoders.gen.js";
-import type { BackgroundJobOutput, BackgroundJobPayload } from "./wire/types.gen.js";
+import {
+  decodeBackgroundJobOutput,
+  decodeBackgroundJobStop,
+  decodeBackgroundJobsView,
+} from "./wire/decoders.gen.js";
+import type {
+  BackgroundJobOutput,
+  BackgroundJobPayload,
+  BackgroundJobStop,
+} from "./wire/types.gen.js";
 import { isSegment, seg } from "./path-segment.js";
 
 /** The lines an open output reads, the most kiro-cli serves. */
@@ -42,11 +50,14 @@ const FOLLOW_MS = 1_000;
 
 const UNREAD = "kiro-cli did not read the job's output.";
 
-// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for an action with no result
-const stopJob = apiAction<{ chatID: string; jobID: string }, void>({
+const UNCONFIRMED =
+  "The end is not confirmed, part of it may still be running. Press Stop to try again.";
+
+const stopJob = apiAction<{ chatID: string; jobID: string }, BackgroundJobStop>({
   name: "jobs.stop",
   effect: "write",
   request: ({ chatID, jobID }) => ({ method: "POST", path: jobPath(chatID, jobID, "cancel") }),
+  decode: decodeBackgroundJobStop,
   error: false,
 });
 
@@ -173,11 +184,14 @@ export function mountJobsTracker(): void {
       st.message = "";
       paint();
       void stopJob.dispatch({ chatID: shownChat, jobID: job.id }).outcome.then((o) => {
-        if (o.status !== "error") {
+        if (o.status === "error") {
+          st.message = saidOr(o.error, "Could not stop the job");
+        } else if (o.status === "success" && o.value.unconfirmed) {
+          st.message = UNCONFIRMED;
+        } else {
           return;
         }
         st.stopping = false;
-        st.message = saidOr(o.error, "Could not stop the job");
         paint();
       });
     });

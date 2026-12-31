@@ -39,7 +39,7 @@ func Details(err error) string {
 		return ""
 	}
 	raw := d.ErrorData()
-	if len(raw) == 0 {
+	if len(raw) == 0 || slices.Contains(saysNothing, string(raw)) {
 		return ""
 	}
 	// A typed KAS error's data is a machine envelope; its prose is in message.
@@ -128,6 +128,9 @@ func jsonEscaped(s string) string {
 	return quoted[1 : len(quoted)-1]
 }
 
+// saysNothing is the data KAS sends with an error it has no words for.
+var saysNothing = []string{`{}`, `[]`, `null`, `""`, `{"details":""}`}
+
 func rawText(err error) string {
 	if err == nil {
 		return ""
@@ -136,10 +139,13 @@ func rawText(err error) string {
 	if text == "" {
 		text = err.Error()
 		if d, ok := errors.AsType[detailer](err); ok {
-			if _, mapped := mappedOf(d.ErrorData()); mapped {
+			if _, mapped := mappedOf(d.ErrorData()); mapped || slices.Contains(saysNothing, string(d.ErrorData())) {
 				text = d.Error()
 			}
 		}
+	}
+	if before, bare := strings.CutSuffix(text, "Internal error"); bare {
+		return before + "kiro-cli reported an internal error and gave no reason."
 	}
 	return text
 }

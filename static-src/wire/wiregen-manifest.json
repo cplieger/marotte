@@ -3505,6 +3505,36 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BackgroundJobStop"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbBackgroundJobStop"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BackgroundJobStop"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeBackgroundJobStop"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BackgroundJobStop"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "BackgroundJobStop"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "BackgroundJobTimedOut"
       },
       "ts": {
