@@ -10,7 +10,7 @@ import (
 func TestRuleMetrics_EveryLabelValueIsOnThePageBeforeItsFirstEvent(t *testing.T) {
 	body := scrape().Body.String()
 	var want []string
-	for _, trigger := range []string{"every", "at", "run_concluded", "pr_opened", "forge_reconnect", "manual"} {
+	for _, trigger := range []string{"every", "at", "run_concluded", "pr_opened", "pr_labeled", "issue_opened", "issue_labeled", "release_published", "forge_reconnect", "manual"} {
 		for _, outcome := range []string{"fired", "skipped"} {
 			want = append(want, `marotte_rule_evaluations_total{outcome="`+outcome+`",trigger="`+trigger+`"} `)
 		}
@@ -18,7 +18,7 @@ func TestRuleMetrics_EveryLabelValueIsOnThePageBeforeItsFirstEvent(t *testing.T)
 	for _, outcome := range []string{"delivered", "retry", "failed", "dropped"} {
 		want = append(want, `marotte_rule_deliveries_total{outcome="`+outcome+`"} `)
 	}
-	want = append(want, "marotte_rule_queue_events ", "marotte_rule_engine_write_failing ", "marotte_rule_engine_deadline_timestamp_seconds ",
+	want = append(want, "marotte_rule_queue_events ", "marotte_rule_engine_write_failing ", "marotte_rule_looks_failing ", "marotte_rule_engine_deadline_timestamp_seconds ",
 		"marotte_rule_engine_last_success_timestamp_seconds ")
 	for _, series := range want {
 		if !strings.Contains(body, "\n"+series) {

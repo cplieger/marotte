@@ -212,6 +212,10 @@ describe("an event item", () => {
         options: [
           "A workflow or pipeline finishes",
           "A pull request opens",
+          "A pull request gets a label",
+          "An issue opens",
+          "An issue gets a label",
+          "A release comes out",
           "An account has to sign in again",
         ],
       },
@@ -713,7 +717,10 @@ describe("an event a look at a git site finds", () => {
     });
   });
 
-  describe("a pull request that opens", () => {
+  describe.each([
+    ["a pull request", "pr_opened"],
+    ["an issue", "issue_opened"],
+  ] as const)("%s that opens", (_name, kind) => {
     const PR: GitTrigger = {
       connection: HUB.id,
       repo: "octocat/hello",
@@ -721,14 +728,14 @@ describe("an event a look at a git site finds", () => {
       minutes: 5,
     };
     const pr = (over: GitTrigger = {}): void => {
-      mount(checkIn({ triggers: [watching("pr_opened", { ...PR, ...over })] }), [HUB, TEA, LAB]);
+      mount(checkIn({ triggers: [watching(kind, { ...PR, ...over })] }), [HUB, TEA, LAB]);
     };
 
     it("starts with the login of its account", () => {
       mount(checkIn(), [HUB]);
-      pick(list("What happens"), "pr_opened");
+      pick(list("What happens"), kind);
       expect(last().triggers).toEqual([
-        watching("pr_opened", { connection: HUB.id, authors: ["octocat"], minutes: 5 }),
+        watching(kind, { connection: HUB.id, authors: ["octocat"], minutes: 5 }),
       ]);
       expect(named()).toEqual([
         "Account",
@@ -771,7 +778,7 @@ describe("an event a look at a git site finds", () => {
 
     it("draws a stored owner as one", () => {
       const { repo: _repo, ...rest } = PR;
-      mount(checkIn({ triggers: [watching("pr_opened", { ...rest, owner: "octocat" })] }), [HUB]);
+      mount(checkIn({ triggers: [watching(kind, { ...rest, owner: "octocat" })] }), [HUB]);
       expect(list("Watch").value).toBe("owner");
       expect(box("Owner").value).toBe("octocat");
     });
@@ -796,6 +803,113 @@ describe("an event a look at a git site finds", () => {
       type(box("Owner"), "a b");
       expect(error("owner", "Use the name")).toBe(box("Owner"));
       expect(described(box("Owner"))).toContain("Use the name");
+    });
+  });
+
+  describe.each([
+    [
+      "a pull request",
+      "pr_labeled",
+      "pr_opened",
+      "Whoever may put a label on it there can wake the Bot.",
+    ],
+    [
+      "an issue",
+      "issue_labeled",
+      "issue_opened",
+      "Whoever may put a label on it there can wake the Bot, and so can an issue form that sets this label.",
+    ],
+  ] as const)("%s that gets a label", (_name, kind, opened, help) => {
+    const LABELED: GitTrigger = {
+      connection: HUB.id,
+      repo: "octocat/hello",
+      label: "docs",
+      minutes: 5,
+    };
+    const labeled = (): void => {
+      mount(checkIn({ triggers: [watching(kind, LABELED)] }), [HUB, TEA]);
+    };
+
+    it("starts on the first account that can be used, with no label and no login", () => {
+      mount(checkIn(), [{ ...TEA, status: "reconnect" }, HUB]);
+      pick(list("What happens"), kind);
+      expect(last().triggers).toEqual([watching(kind, { connection: HUB.id, minutes: 5 })]);
+      expect(named()).toEqual(["Account", "Watch", "Repository", "Label", "Look every", "At most"]);
+      expect(box("Label").required).toBe(true);
+      expect(described(box("Label"))[0]).toBe(help);
+    });
+
+    it("writes the label and nothing else, and leaves an emptied one out", () => {
+      labeled();
+      type(box("Label"), " good first issue ");
+      expect(git()).toEqual({ ...LABELED, label: "good first issue" });
+      type(box("Label"), " ");
+      expect(git()).not.toHaveProperty("label");
+    });
+
+    it("keeps its label while the account and what it watches change", () => {
+      labeled();
+      pick(list("Account"), TEA.id);
+      pick(list("Watch"), "owner");
+      type(box("Owner"), "ada");
+      expect(git()).toEqual({ connection: TEA.id, owner: "ada", label: "docs", minutes: 5 });
+    });
+
+    it("shows a server's refusal at the label, until it is changed", () => {
+      labeled();
+      expect(error("label", "Name the label")).toBe(box("Label"));
+      expect(described(box("Label"))).toContain("Name the label");
+      type(box("Label"), "bug");
+      expect(described(box("Label"))).not.toContain("Name the label");
+    });
+
+    it("keeps no label once it waits for one that opens", () => {
+      labeled();
+      pick(list("What happens"), opened);
+      expect(last().triggers).toEqual([
+        watching(opened, { connection: HUB.id, authors: ["octocat"], minutes: 5 }),
+      ]);
+      expect(named()).not.toContain("Label");
+    });
+  });
+
+  describe("a release that comes out", () => {
+    const EARLY = "Also early versions";
+    const RELEASE: GitTrigger = { connection: HUB.id, repo: "octocat/hello", minutes: 5 };
+
+    it("starts on the first account that can be used, without early versions", () => {
+      mount(checkIn(), [{ ...TEA, status: "reconnect" }, HUB]);
+      pick(list("What happens"), "release_published");
+      expect(last().triggers).toEqual([
+        watching("release_published", { connection: HUB.id, minutes: 5 }),
+      ]);
+      expect(named()).toEqual(["Account", "Repository", EARLY, "Look every", "At most"]);
+      expect(box(EARLY).checked).toBe(false);
+      expect(described(box(EARLY))[0]).toBe(
+        "A release marked as a prerelease. Without this, one counts on the day it becomes the version itself.",
+      );
+    });
+
+    it("asks for no early versions at GitLab, which marks none", () => {
+      mount(
+        checkIn({ triggers: [watching("release_published", { ...RELEASE, prereleases: true })] }),
+        [HUB, LAB],
+      );
+      pick(list("Account"), LAB.id);
+      expect(git()).toEqual({ ...RELEASE, connection: LAB.id });
+      expect(named()).not.toContain(EARLY);
+      expect(document.body.textContent).toContain("GitLab does not mark early versions");
+      pick(list("Account"), HUB.id);
+      expect(box(EARLY).checked).toBe(false);
+    });
+
+    it("writes the early versions only while ticked", () => {
+      mount(checkIn({ triggers: [watching("release_published", RELEASE)] }), [HUB]);
+      box(EARLY).click();
+      expect(git()).toEqual({ ...RELEASE, prereleases: true });
+      expect(box(EARLY).checked).toBe(true);
+      box(EARLY).click();
+      expect(git()).toEqual(RELEASE);
     });
   });
 });

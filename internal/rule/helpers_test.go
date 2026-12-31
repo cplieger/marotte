@@ -41,6 +41,14 @@ func prTrigger(id string, edit func(*GitTrigger)) Trigger {
 	}, edit)
 }
 
+func labelTrigger(id string, kind TriggerKind, edit func(*GitTrigger)) Trigger {
+	return gitTrigger(id, kind, GitTrigger{Connection: "github:github.com", Repo: "octocat/hello", Label: "docs", Minutes: 5}, edit)
+}
+
+func releaseTrigger(id string, edit func(*GitTrigger)) Trigger {
+	return gitTrigger(id, KindReleasePublished, GitTrigger{Connection: "github:github.com", Repo: "octocat/hello", Minutes: 5}, edit)
+}
+
 func runTrigger(id string, edit func(*GitTrigger)) Trigger {
 	return gitTrigger(id, KindRunConcluded, GitTrigger{
 		Connection: "github:github.com", Repo: "octocat/hello", Results: []RunResult{ResultFailure}, Minutes: 5,

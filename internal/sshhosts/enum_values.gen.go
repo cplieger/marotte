@@ -26,7 +26,7 @@ func (ProblemCode) Values() []string {
 }
 
 func (Reason) Values() []string {
-	return strings.Split("alias_taken,hand_written,unknown_alias,jump_in_use,host_moved,remove_unverified,key_exists,key_storage_unsupported,key_write_failed,key_write_uncertain,key_unusable,config_unreadable,overridden,config_unsupported,config_too_large,config_changed,config_conflict,include_missing,config_write_failed,ssh_unavailable,resolve_failed,key_moved,state_moved,target_moved,not_pinned,config_mismatch,ssh_dir_moved,config_changed_during_check,lookup_incomplete", ",")
+	return strings.Split("alias_taken,hand_written,unknown_alias,jump_in_use,host_moved,remove_unverified,key_exists,key_storage_unsupported,key_write_failed,key_write_uncertain,key_unusable,config_unreadable,overridden,config_unsupported,config_too_large,config_changed,config_conflict,include_missing,config_write_failed,ssh_unavailable,ssh_off,resolve_failed,key_moved,state_moved,target_moved,not_pinned,config_mismatch,ssh_dir_moved,config_changed_during_check,lookup_incomplete", ",")
 }
 
 func (ScanState) Values() []string {

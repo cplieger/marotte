@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -43,14 +41,17 @@ var (
 	errNoTime      = errors.New("this site does not say when a run began. Gitea does from version 28 on")
 	errTooManyOpen = fmt.Errorf("more than %d runs there have not ended, which is more than marotte can follow. Name a workflow file or a branch", maxOpen)
 	// errTooMuch is a list that ends before it reaches the last look, or a note over maxNoteBytes.
-	errTooMuch = errors.New("more happens there within an hour than marotte can go through")
+	errTooMuch = errors.New("there is more than marotte can go through at once. Watch less there, such as one repository, one branch or a label that fewer have")
 )
 
 // Site is what a look asks of a git site.
 type Site interface {
 	BudgetState() forgeapi.BudgetState
+	ListIssues(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Issue], error)
+	ListMyIssues(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Issue], error)
 	ListMyPRs(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error)
 	ListPRs(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error)
+	ListReleases(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Release], error)
 	ListRuns(ctx context.Context, repo forgeapi.RepoRef, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error)
 	PoolOf(variant string) (pool string, ok bool)
 	ReadPR(ctx context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, opts ...forgeapi.ReadOption) (forgeapi.PullRequest, error)
@@ -72,8 +73,12 @@ type note struct {
 	Person string `json:"person"`
 	// Seen are the ones made at or after From that a look has met, with when each was made.
 	Seen map[string]int64 `json:"seen,omitempty"`
+	// Has are the open pull requests or issues that had the label, or the releases there were (releaseKey).
+	Has []string `json:"has,omitempty"`
 	// Open are the runs that had not ended.
 	Open []int64 `json:"open,omitempty"`
+	// Whole says that Has are all releases there were, not only the newest.
+	Whole bool `json:"whole,omitempty"`
 	// At is where the next look's list begins.
 	At int64 `json:"at"`
 	// From is At of the look before: one that a look missed, as when it changed and moved to a page already read, is
@@ -126,10 +131,13 @@ func once(ctx context.Context, a *Account, spec *rule.Spec, t *rule.Trigger, las
 	}
 	l.newest = l.last.At
 	l.next = note{Person: a.Person, Seen: map[string]int64{}}
-	if t.Kind == rule.KindPROpened {
-		err = l.pullRequests(ctx, spec, t)
-	} else {
+	switch t.Kind {
+	case rule.KindRunConcluded:
 		err = l.runs(ctx, spec, t)
+	case rule.KindReleasePublished:
+		err = l.releases(ctx, spec, t)
+	default:
+		err = l.items(ctx, spec, t)
 	}
 	if err != nil {
 		return rule.Found{}, l.first, err
@@ -162,6 +170,7 @@ func (l *look) leave(from int64) json.RawMessage {
 		}
 	}
 	slices.Sort(l.next.Open)
+	slices.Sort(l.next.Has)
 	out, _ := json.Marshal(&l.next) // strings and numbers always marshal
 	return out
 }
@@ -258,205 +267,5 @@ func cut(p *forgeapi.Partial) error {
 		return errBudget
 	default:
 		return errCut
-	}
-}
-
-func (l *look) pullRequests(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error {
-	opts := []forgeapi.ListOption{
-		forgeapi.WithState(forgeapi.ListStateAll), forgeapi.WithUpdatedSince(time.Unix(l.last.At, 0)),
-		forgeapi.WithMergeState(false), forgeapi.WithReviews(false),
-	}
-	list, variant := l.site.ListMyPRs, "ListMyPRs:owner"
-	if l.git.Repo == "" {
-		// GitHub answers an owner it does not know with an empty list.
-		if err := l.afford("ResolveOwner"); err != nil {
-			return err
-		}
-		if _, err := l.site.ResolveOwner(ctx, l.git.Owner); err != nil {
-			return err
-		}
-		opts = append(opts, forgeapi.WithOwner(l.git.Owner))
-	} else {
-		repo, err := forgeapi.RepoAt(l.account.Family, l.git.Repo)
-		if err != nil {
-			return err
-		}
-		variant = "ListPRs"
-		list = func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.PullRequest], error) {
-			return l.site.ListPRs(ctx, repo, opts...)
-		}
-	}
-	return walk(ctx, l, variant, list, func(pr *forgeapi.PullRequest) (bool, error) {
-		return false, l.pullRequest(ctx, spec, t, pr)
-	}, opts...)
-}
-
-func (l *look) pullRequest(ctx context.Context, spec *rule.Spec, t *rule.Trigger, pr *forgeapi.PullRequest) error {
-	key := strconv.FormatInt(pr.RepoForgeID, 10) + "#" + strconv.Itoa(pr.Ref.Number)
-	if l.again(key) {
-		return nil
-	}
-	l.saw(pr.UpdatedAt)
-	made := pr.CreatedAt.Unix()
-	author := l.login(pr)
-	if !l.fresh(key, made) || !slices.ContainsFunc(l.git.Authors, func(a string) bool { return strings.EqualFold(a, author) }) {
-		return nil
-	}
-	if pr.SourceBranch == "" {
-		// The list of an owner's pull requests names no branches at Gitea and Forgejo.
-		if err := l.afford("ReadPR"); err != nil {
-			return err
-		}
-		whole, err := l.site.ReadPR(ctx, pr.Repo, pr.Ref)
-		if err != nil {
-			return err
-		}
-		pr = &whole
-	}
-	ev := rule.PROpened{
-		RepoID: pr.RepoForgeID, Repo: cmp.Or(pr.Repo.DisplayPath, pr.Repo.Selector, l.git.Repo), URL: pr.WebURL, Title: pr.Title, Author: author, AuthorKind: pr.AuthorKind.String(),
-		SourceBranch: pr.SourceBranch, TargetBranch: pr.TargetBranch, Number: pr.Ref.Number, Draft: pr.Draft,
-		Labels: make([]string, len(pr.Labels)),
-	}
-	for i := range pr.Labels {
-		ev.Labels[i] = pr.Labels[i].Name
-	}
-	l.found = append(l.found, happening{at: made, event: func() rule.QueuedEvent {
-		return rule.PROpenedEvent(*spec, *t, l.account.Forge, &ev, l.now)
-	}})
-	return nil
-}
-
-// login is pr's author as the site shows it. GitHub's lists leave out the "[bot]" of an App, and without it an App and
-// the person of that name are one login.
-func (l *look) login(pr *forgeapi.PullRequest) string {
-	const mark = "[bot]"
-	if l.account.Family == forgeapi.FamilyGitHub && pr.AuthorKind == forgeapi.AccountKindBot && !strings.HasSuffix(pr.Author, mark) {
-		return pr.Author + mark
-	}
-	return pr.Author
-}
-
-func (l *look) runs(ctx context.Context, spec *rule.Spec, t *rule.Trigger) error {
-	repo, err := forgeapi.RepoAt(l.account.Family, l.git.Repo)
-	if err != nil {
-		return err
-	}
-	var opts []forgeapi.ListOption
-	if l.git.Workflow != "" {
-		opts = append(opts, forgeapi.WithWorkflow(l.git.Workflow))
-	}
-	if l.git.Branch != "" {
-		opts = append(opts, forgeapi.WithBranch(l.git.Branch))
-	}
-	list := func(ctx context.Context, opts ...forgeapi.ListOption) (forgeapi.Page[forgeapi.Run], error) {
-		return l.site.ListRuns(ctx, repo, opts...)
-	}
-	if l.first {
-		// One that began long before the rule can lie behind any number of newer ones.
-		for _, state := range []forgeapi.RunState{forgeapi.RunInProgress, forgeapi.RunQueued} {
-			failed := walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
-				return false, l.run(spec, t, r)
-			}, append(slices.Clip(opts), forgeapi.WithRunState(state))...)
-			if failed != nil {
-				return failed
-			}
-		}
-	}
-	err = walk(ctx, l, "ListRuns", list, func(r *forgeapi.Run) (bool, error) {
-		if r.CreatedAt.IsZero() {
-			return false, errNoTime
-		}
-		// The list comes newest first.
-		return r.CreatedAt.Unix() < l.last.From, l.run(spec, t, r)
-	}, opts...)
-	if err != nil {
-		return err
-	}
-	return l.unlisted(ctx, spec, t, repo)
-}
-
-// unlisted asks for each run that had not ended and that the list did not name.
-func (l *look) unlisted(ctx context.Context, spec *rule.Spec, t *rule.Trigger, repo forgeapi.RepoRef) error {
-	for _, id := range l.last.Open {
-		if l.met[strconv.FormatInt(id, 10)] {
-			continue
-		}
-		if err := l.afford("ReadRun"); err != nil {
-			return err
-		}
-		r, err := l.site.ReadRun(ctx, repo, forgeapi.RunRef{ID: id})
-		if gone(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := l.run(spec, t, &r); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// gone reports a run that was deleted.
-func gone(err error) bool {
-	fe, ok := errors.AsType[*forgeapi.Error](err)
-	return ok && fe.Kind == forgeapi.KindNotFound
-}
-
-func (l *look) run(spec *rule.Spec, t *rule.Trigger, r *forgeapi.Run) error {
-	key := strconv.FormatInt(r.Ref.ID, 10)
-	if l.again(key) || (!l.git.Outsiders && !trusted(r.Trigger)) {
-		return nil
-	}
-	made := r.CreatedAt.Unix()
-	l.saw(r.CreatedAt)
-	if r.State != forgeapi.RunCompleted {
-		if len(l.next.Open) == maxOpen {
-			return errTooManyOpen
-		}
-		l.next.Open = append(l.next.Open, r.Ref.ID)
-		return nil
-	}
-	fresh := l.fresh(key, made)
-	result := resultOf(r.Conclusion)
-	if (!fresh && !slices.Contains(l.last.Open, r.Ref.ID)) || !slices.Contains(l.git.Results, result) {
-		return nil
-	}
-	ev := rule.RunConcluded{
-		Repo: l.git.Repo, URL: r.WebURL, Title: r.Title, Branch: r.Branch, Workflow: r.WorkflowPath, WorkflowName: r.Name,
-		RunTrigger: r.Trigger.String(), HeadSHA: r.HeadSHA, Result: result, ID: r.Ref.ID, Attempt: r.StartedAt,
-	}
-	if ev.Attempt.IsZero() {
-		// GitLab's list does not say when a pipeline started, and an ended one changes no more.
-		ev.Attempt = r.UpdatedAt
-	}
-	l.found = append(l.found, happening{at: made, event: func() rule.QueuedEvent {
-		return rule.RunConcludedEvent(*spec, *t, l.account.Forge, &ev, l.now)
-	}})
-	return nil
-}
-
-func resultOf(c forgeapi.CheckState) rule.RunResult {
-	switch c {
-	case forgeapi.CheckPassing:
-		return rule.ResultSuccess
-	case forgeapi.CheckFailing:
-		return rule.ResultFailure
-	case forgeapi.CheckCancelled:
-		return rule.ResultCancelled
-	default:
-		return rule.ResultSkipped
-	}
-}
-
-// trusted reports a run that no pull request or comment started, whose text can be a stranger's.
-func trusted(t forgeapi.RunTrigger) bool {
-	switch t {
-	case forgeapi.TriggerPush, forgeapi.TriggerSchedule, forgeapi.TriggerManual:
-		return true
-	default:
-		return false
 	}
 }

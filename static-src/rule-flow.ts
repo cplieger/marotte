@@ -79,9 +79,13 @@ const unitFor = (m: number): Unit =>
 
 type MinutesBounds = Pick<RuleParam, "min" | "max"> | undefined;
 
+/** What the catalogue says of the field `name` of a kind, undefined for a kind that takes none. */
+const paramOf = (cat: RuleCatalog, kind: TriggerKind, name: string): RuleParam | undefined =>
+  cat.kinds.find((k) => k.kind === kind)?.params.find((p) => p.name === name);
+
 /** The catalogue's bounds of an every trigger's interval. */
 export function everyBounds(cat: RuleCatalog): MinutesBounds {
-  return cat.kinds.find((k) => k.kind === "every")?.params.find((p) => p.name === "minutes");
+  return paramOf(cat, "every", "minutes");
 }
 
 /** What a field that holds m minutes, null for none, has to say, "" for a duration within its bounds. */
@@ -102,6 +106,7 @@ const TRIGGER_FIELDS: ReadonlyMap<string, { readonly error: string; readonly con
     ["git.connection", { error: "account", control: "account" }],
     ["git.repo", { error: "repo", control: "repo" }],
     ["git.owner", { error: "owner", control: "owner" }],
+    ["git.label", { error: "label", control: "label" }],
     ["git.authors", { error: "authors", control: "authors" }],
     ["git.results", { error: "results", control: "results-failure" }],
     ["git.workflow", { error: "workflow", control: "workflow" }],
@@ -138,8 +143,6 @@ const RESULT_LABELS: Readonly<Record<RunResult, string>> = {
   skipped: "Skipped",
 };
 
-/** The kinds that look at a git site on one account of it. */
-const LOOKS: ReadonlySet<TriggerKind> = new Set(["run_concluded", "pr_opened"]);
 const LOOK_MINUTES = 5;
 
 const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
@@ -193,6 +196,10 @@ function defaultTrigger(kind: TriggerKind, id: string, cat: RuleCatalog): RuleTr
     case "run_concluded":
       return { id, kind, git: { results: ["failure"], minutes: LOOK_MINUTES }, limits };
     case "pr_opened":
+    case "pr_labeled":
+    case "issue_opened":
+    case "issue_labeled":
+    case "release_published":
       return { id, kind, git: { minutes: LOOK_MINUTES }, limits };
   }
 }
@@ -634,6 +641,12 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
 
   // ---- event items --------------------------------------------------------------------------
 
+  const takes = (kind: TriggerKind, name: string): boolean =>
+    paramOf(cat, kind, name) !== undefined;
+
+  /** Whether a kind looks at a git site, which it does on one account of it. */
+  const looks = (kind: TriggerKind): boolean => takes(kind, "repo");
+
   const kindSelect = (n: FlowEvent): HTMLElement => {
     const families = [...new Set(cat.kinds.map((k) => k.group))];
     return el(
@@ -645,7 +658,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
           units.delete(n.id);
           ownerNext.delete(n.id);
           releaseNode(n.id);
-          if (LOOKS.has(kind)) {
+          if (looks(kind)) {
             accountNext.add(n.id);
           }
           setTrigger(n.id, (t) => defaultTrigger(kind, t.id, cat));
@@ -735,7 +748,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
-  /** `t` on the account `id`. One whose pull requests count only of the account it leaves counts those of this one. */
+  /** `t` on the account `id`. Where only the login of the account it leaves counts, the login of this one does. */
   const onAccount = (t: RuleTrigger, id: string): RuleTrigger => {
     const git = t.git ?? {};
     const loginOf = (of: string | undefined): string[] => {
@@ -748,8 +761,8 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       ...t,
       git: withGit(git, {
         connection: id,
-        ...(atGitLab(id) ? { workflow: "" } : {}),
-        ...(t.kind === "pr_opened" && own ? { authors: loginOf(id) } : {}),
+        ...(atGitLab(id) ? { workflow: "", prereleases: false } : {}),
+        ...(takes(t.kind, "authors") && own ? { authors: loginOf(id) } : {}),
       }),
     };
   };
@@ -760,7 +773,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     for (const id of first === undefined ? [] : accountNext) {
       accountNext.delete(id);
       setTrigger(id, (t) =>
-        LOOKS.has(t.kind) && t.git?.connection === undefined ? onAccount(t, first?.id ?? "") : t,
+        looks(t.kind) && t.git?.connection === undefined ? onAccount(t, first?.id ?? "") : t,
       );
     }
   }
@@ -773,7 +786,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     });
     const missing = watched !== "" && !connected.some(([id]) => id === watched);
     const kept = accountSite(watched) + (accounts === null ? "" : " (not connected)");
-    const none = LOOKS.has(n.trigger.kind)
+    const none = looks(n.trigger.kind)
       ? watched === ""
         ? [["", "Pick an account"] as const]
         : []
@@ -821,7 +834,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
 
   const gitText = (
     n: FlowEvent,
-    part: "repo" | "owner" | "workflow" | "branch",
+    part: "repo" | "owner" | "label" | "workflow" | "branch",
     name: string,
     attrs: Record<string, unknown> = {},
     help = "",
@@ -922,12 +935,9 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
-  const lookParam = (n: FlowEvent, name: string): RuleParam | undefined =>
-    cat.kinds.find((k) => k.kind === n.trigger.kind)?.params.find((p) => p.name === name);
-
   const resultsField = (n: FlowEvent, chosen: readonly RunResult[]): HTMLElement[] => {
     const key = `${n.id}-results`;
-    const order = (lookParam(n, "results")?.choices ?? []) as RunResult[];
+    const order = (paramOf(cat, n.trigger.kind, "results")?.choices ?? []) as RunResult[];
     return [
       el(
         "div",
@@ -953,26 +963,22 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
-  const outsidersField = (n: FlowEvent, on: boolean): HTMLElement => {
-    const helpId = fieldId(n.id, "outsiders-help");
+  const gitTick = (
+    n: FlowEvent,
+    part: "outsiders" | "prereleases",
+    name: string,
+    help: string,
+  ): HTMLElement => {
+    const helpId = fieldId(n.id, `${part}-help`);
     const input = el("input", {
       type: "checkbox",
-      checked: on,
+      checked: n.trigger.git?.[part] === true,
       "aria-describedby": helpId,
       onchange: (e: Event) => {
-        setGit(n.id, { outsiders: (e.currentTarget as HTMLInputElement).checked });
+        setGit(n.id, { [part]: (e.currentTarget as HTMLInputElement).checked });
       },
     });
-    return el(
-      "div",
-      { className: "rule-flow-choice" },
-      option(
-        input,
-        "Also runs that an outsider can start",
-        helpId,
-        "A pull request or a comment of anybody can start such a run, and what they wrote reaches the Bot.",
-      ),
-    );
+    return el("div", { className: "rule-flow-choice" }, option(input, name, helpId, help));
   };
 
   /** A whole number between `min` and `max`, `unit` after it; the rule is held back while it shows another one. */
@@ -1013,7 +1019,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   };
 
   const lookMinutes = (n: FlowEvent, git: GitTrigger): HTMLElement[] => {
-    const { min = 1, max = Infinity } = lookParam(n, "minutes") ?? {};
+    const { min = 1, max = Infinity } = paramOf(cat, n.trigger.kind, "minutes") ?? {};
     return wholeNumber(
       n,
       "minutes",
@@ -1028,12 +1034,29 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   };
 
   const gitFields = (n: FlowEvent, git: GitTrigger): HTMLElement[] => {
-    if (n.trigger.kind === "run_concluded") {
-      return [
-        ...accountField(n),
-        ...repoField(n),
-        ...resultsField(n, git.results ?? []),
-        ...(atGitLab(git.connection ?? "")
+    const { kind } = n.trigger;
+    const where = (name: string, fields: () => HTMLElement[]): HTMLElement[] =>
+      takes(kind, name) ? fields() : [];
+    return [
+      ...accountField(n),
+      ...where("repo", () =>
+        takes(kind, "owner") ? placeFields(n, watchesOwner(n)) : repoField(n),
+      ),
+      ...where("authors", () => authorsField(n, git)),
+      ...where("label", () =>
+        gitText(
+          n,
+          "label",
+          "Label",
+          { required: true },
+          kind === "issue_labeled"
+            ? "Whoever may put a label on it there can wake the Bot, and so can an issue form that sets this label."
+            : "Whoever may put a label on it there can wake the Bot.",
+        ),
+      ),
+      ...where("results", () => resultsField(n, git.results ?? [])),
+      ...where("workflow", () =>
+        atGitLab(git.connection ?? "")
           ? []
           : gitText(
               n,
@@ -1041,21 +1064,33 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
               "Workflow file",
               {},
               "Such as build.yaml. Empty means every workflow.",
-            )),
-        ...gitText(n, "branch", "Branch", {}, "Empty means every branch."),
-        outsidersField(n, git.outsiders === true),
-        ...lookMinutes(n, git),
-      ];
-    }
-    if (n.trigger.kind === "pr_opened") {
-      return [
-        ...accountField(n),
-        ...placeFields(n, watchesOwner(n)),
-        ...authorsField(n, git),
-        ...lookMinutes(n, git),
-      ];
-    }
-    return accountField(n);
+            ),
+      ),
+      ...where("branch", () => gitText(n, "branch", "Branch", {}, "Empty means every branch.")),
+      ...where("outsiders", () => [
+        gitTick(
+          n,
+          "outsiders",
+          "Also runs that an outsider can start",
+          "A pull request or a comment of anybody can start such a run, and what they wrote reaches the Bot.",
+        ),
+      ]),
+      ...where("prereleases", () => [
+        atGitLab(git.connection ?? "")
+          ? el(
+              "p",
+              { className: "section-hint" },
+              "GitLab does not mark early versions, so every release counts.",
+            )
+          : gitTick(
+              n,
+              "prereleases",
+              "Also early versions",
+              "A release marked as a prerelease. Without this, one counts on the day it becomes the version itself.",
+            ),
+      ]),
+      ...where("minutes", () => lookMinutes(n, git)),
+    ];
   };
 
   const perHour = (n: FlowEvent, limits: TriggerLimits): HTMLElement[] =>

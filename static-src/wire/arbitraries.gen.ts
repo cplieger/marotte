@@ -80,7 +80,7 @@ export const arbSSHCheckCode: fc.Arbitrary<SSHCheckCode> = fc.constantFrom("ok",
 export const arbSSHKeyStatus: fc.Arbitrary<SSHKeyStatus> = fc.constantFrom("usable", "missing", "mismatched", "unreadable");
 export const arbSSHMappingState: fc.Arbitrary<SSHMappingState> = fc.constantFrom("verified", "overridden", "unverified");
 export const arbSSHProblemCode: fc.Arbitrary<SSHProblemCode> = fc.constantFrom("config_unreadable", "managed_block_skipped", "recovery_needed", "key_storage_unsupported", "displaced_full", "config_backup");
-export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "config_mismatch", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete");
+export const arbSSHRefusalCode: fc.Arbitrary<SSHRefusalCode> = fc.constantFrom("alias_taken", "hand_written", "unknown_alias", "jump_in_use", "host_moved", "remove_unverified", "key_exists", "key_storage_unsupported", "key_write_failed", "key_write_uncertain", "key_unusable", "config_unreadable", "overridden", "config_unsupported", "config_too_large", "config_changed", "config_conflict", "include_missing", "config_write_failed", "ssh_unavailable", "ssh_off", "resolve_failed", "key_moved", "state_moved", "target_moved", "not_pinned", "config_mismatch", "ssh_dir_moved", "config_changed_during_check", "lookup_incomplete");
 export const arbSSHScanState: fc.Arbitrary<SSHScanState> = fc.constantFrom("new", "pinned", "changed", "revoked", "unreachable");
 export const arbSSHVerificationReason: fc.Arbitrary<SSHVerificationReason> = fc.constantFrom("interference", "unreadable", "unevaluated");
 export const arbSSHVerificationState: fc.Arbitrary<SSHVerificationState> = fc.constantFrom("verified", "unverified");
@@ -103,7 +103,7 @@ export const arbTabKind: fc.Arbitrary<TabKind> = fc.constantFrom("chat", "editor
 export const arbToolKind: fc.Arbitrary<ToolKind> = fc.constantFrom("execute", "shell", "read", "search", "fetch", "edit", "think", "hook", "steering", "write", "delete", "move", "command", "browser", "switch_mode", "mcp", "other");
 export const arbToolStatus: fc.Arbitrary<ToolStatus> = fc.constantFrom("pending", "in_progress", "completed", "failed", "aborted");
 export const arbTransport: fc.Arbitrary<Transport> = fc.constantFrom("stdio", "http", "sse", "registry");
-export const arbTriggerKind: fc.Arbitrary<TriggerKind> = fc.constantFrom("every", "at", "pr_opened", "run_concluded", "forge_reconnect");
+export const arbTriggerKind: fc.Arbitrary<TriggerKind> = fc.constantFrom("every", "at", "pr_opened", "pr_labeled", "issue_opened", "issue_labeled", "run_concluded", "release_published", "forge_reconnect");
 export const arbTurnOpenSourceName: fc.Arbitrary<TurnOpenSourceName> = fc.constantFrom("prompt", "wire_turn_start", "empty_retry", "event", "revert", "workflow_step");
 export const arbTurnOutcome: fc.Arbitrary<TurnOutcome> = fc.constantFrom("running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty");
 export const arbTurnRevertCause: fc.Arbitrary<TurnRevertCause> = fc.constantFrom("rewind");
@@ -2051,10 +2051,12 @@ const arbModel = fc.letrec<{
       owner: fc.string({ unit: "binary" }),
       workflow: fc.string({ unit: "binary" }),
       branch: fc.string({ unit: "binary" }),
+      label: fc.string({ unit: "binary" }),
       authors: fc.array(fc.string({ unit: "binary" }), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       results: fc.array(arbRunResult, { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
       minutes: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       outsiders: fc.boolean(),
+      prereleases: fc.boolean(),
     },
     { requiredKeys: [] },
   ),

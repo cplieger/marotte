@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -503,5 +504,19 @@ func TestHTTPKeyPublishRefusals(t *testing.T) {
 				t.Errorf("refusal %s names a path", rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestOff_EveryRouteSaysWhy(t *testing.T) {
+	mux := http.NewServeMux()
+	Off{Err: &dirError{Reason: ReasonDirRemote, Detail: "~/.ssh is on a network filesystem (nfs)"}}.RegisterRoutes(mux)
+	for _, target := range []string{"GET /api/ssh", "POST /api/ssh/keys", "POST /api/ssh/hosts", "DELETE /api/ssh/hosts/web1", "POST /api/ssh/hosts/web1/scan"} {
+		method, path, _ := strings.Cut(target, " ")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody))
+		want := Refusal{Code: "ssh_off", Error: "SSH hosts are off: ~/.ssh is on a network filesystem (nfs). marotte looks again when it starts."}
+		if got := decodeAs[Refusal](t, rec); rec.Code != http.StatusNotFound || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %d %+v, want 404 %+v", target, rec.Code, got, want)
+		}
 	}
 }

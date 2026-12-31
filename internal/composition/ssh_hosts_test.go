@@ -88,7 +88,7 @@ func TestShutdownClosesTheSSHHostsServiceAndReleasesTheLock(t *testing.T) {
 		t.Fatalf("OpenDir: %v", err)
 	}
 	steer := steering.New(steering.Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
-	_, svc := wireSSHHosts(context.WithoutCancel(t.Context()), sshDir, nil, &recordingHub{}, steer)
+	_, svc := wireSSHHosts(context.WithoutCancel(t.Context()), sshDir, nil, nil, &recordingHub{}, steer)
 	if svc == nil {
 		_ = sshDir.Close()
 		t.Fatal("wireSSHHosts returned no service")

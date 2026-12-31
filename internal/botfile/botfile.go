@@ -22,7 +22,7 @@ import (
 // The file's format name and the version this build writes and reads in full.
 const (
 	Format      = "marotte-bot"
-	fileVersion = "1.2"
+	fileVersion = "1.3"
 )
 
 // MaxFileBytes bounds a Bot file: Encode never writes more for a Bot bot_save accepts (TestMaxFileBytes).
