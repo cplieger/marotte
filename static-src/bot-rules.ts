@@ -43,7 +43,7 @@ interface RulesHost {
   /** A control at `path` ("rule:<id>/trigger:<id>/at.time") shows a value its rule cannot hold, or null once it
    *  holds one again. */
   invalid(path: string, message: string | null): void;
-  /** An import's notices on each rule, by rule id, shown on its card. */
+  /** What each rule's card says under its header, a line each, by rule id. */
   readonly notices: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -606,9 +606,9 @@ export function buildRulesBlock(): RulesBlock {
     c.title.textContent = label;
     c.more.setAttribute("aria-label", `More for ${label}`);
     c.enabled.checked = r.spec.enabled;
-    const notice = (h.notices.get(r.id) ?? []).join(" ");
-    c.notice.textContent = notice;
-    c.notice.hidden = notice === "";
+    const notices = h.notices.get(r.id) ?? [];
+    c.notice.replaceChildren(...notices.flatMap((n, i) => (i === 0 ? [n] : [el("br"), n])));
+    c.notice.hidden = notices.length === 0;
     const on = open.has(c.key);
     c.head.setAttribute("aria-expanded", String(on));
     if (!isSliding(c.root)) {

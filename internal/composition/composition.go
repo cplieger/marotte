@@ -263,6 +263,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
+	h.SetGitLook(forgesManager.Look)
 	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.

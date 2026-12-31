@@ -5,6 +5,7 @@ package ruleengine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -56,6 +57,9 @@ type Deps struct {
 	// Accounts answers the accounts at git sites, and false while they cannot be read, when no rule is compared with
 	// them; nil always answers false.
 	Accounts func() ([]rule.Account, bool)
+	// Look looks at a git site for the trigger t of spec, whose Cursor is last. Its error is a sentence for the rule's
+	// card. nil makes no look.
+	Look func(ctx context.Context, spec *rule.Spec, t *rule.Trigger, last json.RawMessage, now time.Time) (rule.Found, error)
 	// Blocked is why every prompt would fail now, "" for no reason; nil answers "".
 	Blocked func() string
 	// NotDelivered tells the user that the rule named ruleName had its prompt dropped after its last try, with the
@@ -74,6 +78,8 @@ type Status struct {
 	WriteFailingSince time.Time
 	// CeilingUntil is when the Bot falls back under BotMaxPerHour, while a prompt waits on it; else zero.
 	CeilingUntil time.Time
+	// Looks are the triggers whose looks at a git site fail, in no order.
+	Looks []LookProblem
 }
 
 // openedPrompt is a rule's event whose prompt opened a turn, as the turn-open tap saw it.
@@ -96,7 +102,7 @@ var (
 )
 
 // Engine is the rule engine. Its taps and commands may be called from any goroutine; Run owns the loop. mu guards
-// dirty, known, opened, depths, ceiling and failingSince; Run's goroutine alone reads and writes every other field.
+// dirty, known, opened, depths, ceiling, looks and failingSince; Run's goroutine alone reads and writes every other field.
 type Engine struct {
 	deps  Deps
 	log   *slog.Logger
@@ -122,10 +128,14 @@ type Engine struct {
 	// accounts are the git accounts as the last pass read them; accountsRead is false when it could not.
 	accounts     []rule.Account
 	accountsRead bool
-	mu           sync.Mutex
-	indexed      bool
-	ready        bool
-	faulting     bool
+	// looks are each chat's looks at git sites, and looking the ones under way, lookSlots of them at once.
+	looks     map[marotte.ChatID]map[lookKey]*siteLook
+	lookSlots chan struct{}
+	looking   sync.WaitGroup
+	mu        sync.Mutex
+	indexed   bool
+	ready     bool
+	faulting  bool
 }
 
 // New builds an engine; Run starts it.
@@ -141,12 +151,14 @@ func New(deps *Deps) *Engine {
 		index: map[marotte.ChatID]bool{}, due: map[marotte.ChatID]time.Time{}, settled: map[marotte.ChatID]bool{},
 		unread:  map[marotte.ChatID]bool{},
 		retryAt: map[marotte.ChatID]map[string]time.Time{}, waiting: map[marotte.ChatID]int{},
+		looks: map[marotte.ChatID]map[lookKey]*siteLook{}, lookSlots: make(chan struct{}, looksAtOnce),
 	}
 }
 
 // Run evaluates and delivers until ctx ends, and answers nil then: what waits stays on disk for the next process.
 // Nothing is evaluated before the store's first scan and the agent engine's first ready.
 func (e *Engine) Run(ctx context.Context) error {
+	defer e.looking.Wait()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -222,7 +234,9 @@ func (e *Engine) TurnClosed(chatID marotte.ChatID, turnID string, _ *marotte.Cal
 func (e *Engine) Status(chatID marotte.ChatID) Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return Status{WriteFailingSince: e.failingSince, CeilingUntil: e.ceiling[chatID]}
+	return Status{
+		WriteFailingSince: e.failingSince, CeilingUntil: e.ceiling[chatID], Looks: e.lookProblemsLocked(chatID),
+	}
 }
 
 func (e *Engine) signal() {
@@ -306,6 +320,7 @@ func (e *Engine) pass(ctx context.Context, now time.Time) bool {
 	// monotonic reading, which never goes back.
 	if now = now.Round(0); now.Before(e.passedAt) {
 		maps.Copy(dirty, e.index)
+		e.forgetLookTimes()
 	}
 	e.passedAt = now
 	if e.readAccounts() {
@@ -380,6 +395,7 @@ func (e *Engine) forget(chatID marotte.ChatID) {
 	delete(e.known, chatID)
 	delete(e.ceiling, chatID)
 	delete(e.opened, chatID)
+	delete(e.looks, chatID)
 	e.mu.Unlock()
 }
 
@@ -400,7 +416,13 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	if err != nil || c == nil {
 		return e.stopped(chatID, err)
 	}
-	if c, err = e.evaluateDue(ctx, chatID, c, now); err != nil || c == nil {
+	found := e.foundBy(chatID)
+	if c, err = e.evaluateDue(ctx, chatID, c, found, now); err != nil || c == nil {
+		return e.stopped(chatID, err)
+	}
+	e.takeFound(chatID, found)
+	e.startLooks(ctx, chatID, c, now)
+	if err = e.tellLooks(ctx, chatID); err != nil {
 		return e.stopped(chatID, err)
 	}
 	deliverAt, err := e.deliver(ctx, chatID, c, now)
@@ -417,7 +439,7 @@ func (e *Engine) process(ctx context.Context, chatID marotte.ChatID, now time.Ti
 	}
 	delete(e.unread, chatID)
 	e.waiting[chatID] = waitingEvents(c)
-	return earliest(deliverAt, e.nextDue(chatID, c, now), nextSettle(c, now)), nil
+	return earliest(deliverAt, e.nextDue(chatID, c, now), e.nextLook(chatID), nextSettle(c, now)), nil
 }
 
 // unreadable marks chatID as one no rule wakes until a pass gets through it, and says so once.

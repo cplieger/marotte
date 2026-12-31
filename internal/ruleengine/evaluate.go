@@ -185,33 +185,56 @@ func evaluate(r *rule.Rule, ev *rule.QueuedEvent, st botState, now time.Time) (o
 
 // look is what one Bot's triggers are compared with at one instant.
 type look struct {
-	now          time.Time
-	accounts     []rule.Account
+	now      time.Time
+	accounts []rule.Account
+	// found are the finished looks at git sites.
+	found        map[lookKey]siteLook
 	turnEnd      int64
 	live         bool
 	accountsRead bool
 }
 
-// happened answers the events t has at l and moves st past them; moved is false when there is nothing to write.
-func (l *look) happened(spec rule.Spec, t rule.Trigger, st *rule.TriggerState) (evs []rule.QueuedEvent, moved bool) {
+// happening is what one trigger has at a look.
+type happening struct {
+	// anew is rule.Found's.
+	anew string
+	evs  []rule.QueuedEvent
+}
+
+// happened answers what r's trigger t has at l and moves st past it; moved is false when there is nothing to write.
+func (l *look) happened(r *rule.Rule, t rule.Trigger, st *rule.TriggerState) (h happening, moved bool) {
+	if t.Look() != nil {
+		s, ok := l.found[lookKey{r.ID, t.ID}]
+		if !ok {
+			return h, false
+		}
+		h.evs, h.anew, moved = s.take(st)
+		if len(h.evs) > 0 {
+			rule.Evaluated(st, l.now)
+		}
+		return h, moved
+	}
 	if t.Kind == rule.KindForgeReconnect {
 		if !l.accountsRead {
-			return nil, false
+			return h, false
 		}
-		return rule.Reconnects(spec, t, st, l.accounts, l.now)
+		h.evs, moved = rule.Reconnects(r.Spec, t, st, l.accounts, l.now)
+		return h, moved
 	}
 	slot, due := rule.DueSlot(t, st, l.turnEnd, l.live, l.now)
 	if !due {
-		return nil, false
+		return h, false
 	}
 	rule.Evaluated(st, l.now)
-	return []rule.QueuedEvent{rule.TimeEvent(spec, t, slot, l.now)}, true
+	h.evs = []rule.QueuedEvent{rule.TimeEvent(r.Spec, t, slot, l.now)}
+	return h, true
 }
 
 // evaluateDue evaluates what happened to every armed trigger of c by now, in one write, and answers the record after
 // it.
-func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (*marotte.Chat, error) {
-	l := look{now: now, accounts: e.accounts, accountsRead: e.accountsRead, live: e.deps.TurnLive(chatID)}
+func (e *Engine) evaluateDue(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, found map[lookKey]siteLook, now time.Time,
+) (*marotte.Chat, error) {
+	l := look{now: now, found: found, accounts: e.accounts, accountsRead: e.accountsRead, live: e.deps.TurnLive(chatID)}
 	if !rulesArmed(c.Bot) || !l.anyDue(c) {
 		return c, nil
 	}
@@ -258,7 +281,7 @@ func (l *look) anyDue(c *marotte.Chat) bool {
 			if !ok || st.ArmedAt == 0 {
 				continue
 			}
-			if _, due := l.happened(r.Spec, t, &st); due {
+			if _, due := l.happened(r, t, &st); due {
 				return true
 			}
 		}
@@ -277,16 +300,19 @@ func (l *look) evaluateRule(r *rule.Rule, bs botState) (out []evaluation, moved 
 		if !ok || st.ArmedAt == 0 {
 			continue
 		}
-		evs, due := l.happened(r.Spec, t, &st)
+		h, due := l.happened(r, t, &st)
 		if !due {
 			continue
 		}
 		moved = true
-		if n := len(evs); n > 0 {
-			st.LastEvent = evs[n-1].Data
+		if n := len(h.evs); n > 0 {
+			st.LastEvent = h.evs[n-1].Data
 		}
 		r.Status.Triggers[t.ID] = st
-		out = append(out, evaluateNew(r, evs, bs, l.now)...)
+		if h.anew != "" {
+			r.Status.LastFailure = mark(r, &rule.QueuedEvent{Trigger: t.ID}, h.anew, l.now)
+		}
+		out = append(out, evaluateNew(r, h.evs, bs, l.now)...)
 	}
 	return out, moved
 }

@@ -339,6 +339,8 @@ type Runtime struct {
 	rules ruleEngine `wiring:"optional"`
 	// gitAccounts answers the accounts at git sites (SetGitAccounts); nil before composition wires it.
 	gitAccounts func() ([]rule.Account, bool) `wiring:"optional"`
+	// gitLook is how a rule looks at a git site.
+	gitLook GitLook `wiring:"optional"`
 	// ruleTests is Test this rule's per-Bot rate limit.
 	ruleTests *keyedrate.Limiter
 	// botImports is Import a Bot file's per-Bot rate limit.

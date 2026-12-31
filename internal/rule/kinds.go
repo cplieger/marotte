@@ -44,9 +44,18 @@ const (
 
 // The keys of a git trigger's phrases, KindEntry's.
 const (
-	phraseAnyAccount = "any"
-	phraseOneAccount = "one"
+	phraseAny    = "any"
+	phraseOne    = "one"
+	phraseRepo   = "repo"
+	phraseOwner  = "owner"
+	phraseBranch = "branch"
 )
+
+// groupGit is the catalogue's group of the kinds on git accounts.
+const groupGit = "Git"
+
+// runResults is every RunResult, in the editor's order.
+var runResults = []RunResult{ResultFailure, ResultSuccess, ResultCancelled, ResultSkipped}
 
 // PacesItself reports whether trigger is one of times, which come again by themselves.
 func (s *Spec) PacesItself(trigger string) bool {
@@ -54,10 +63,13 @@ func (s *Spec) PacesItself(trigger string) bool {
 }
 
 // kindOrder is the catalogue's order of the built kinds, the editor's.
-var kindOrder = []TriggerKind{KindEvery, KindAt, KindForgeReconnect}
+var kindOrder = []TriggerKind{KindEvery, KindAt, KindRunConcluded, KindPROpened, KindForgeReconnect}
 
 // sampleAt is the instant every catalogue sample is stamped with.
 const sampleAt = "2026-11-16T09:00:00+01:00"
+
+// sampleForge is the kind of site of every git sample.
+const sampleForge = "github"
 
 // kinds is every built trigger kind; Validate refuses any other.
 var kinds = map[TriggerKind]kindDef{
@@ -66,7 +78,7 @@ var kinds = map[TriggerKind]kindDef{
 		group: groupTime, label: "Every few minutes or hours",
 		phrases: map[string]string{string(AnchorLast): "every {minutes}", string(AnchorIdle): "{minutes} after the Bot's last turn"},
 		params: []Param{
-			{Name: "minutes", Min: MinEveryMinutes, Max: MaxEveryMinutes},
+			{Name: paramMinutes, Min: MinEveryMinutes, Max: MaxEveryMinutes},
 			{Name: fieldAnchor, Choices: []string{string(AnchorLast), string(AnchorIdle)}},
 		},
 		sample: map[string]any{fieldTriggerName: "every 1 h", fieldDueAt: sampleAt, fieldAnchor: string(AnchorLast)},
@@ -86,16 +98,68 @@ var kinds = map[TriggerKind]kindDef{
 		},
 		sample: map[string]any{fieldTriggerName: "every day at 09:00", fieldDueAt: sampleAt},
 	},
+	KindRunConcluded: {
+		payload: payloadGit, check: checkRunConcluded,
+		fields: []string{
+			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldTitle, fieldBranch, fieldResult, fieldWorkflow,
+			fieldWorkflowName, fieldRunTrigger, fieldRunID, fieldHeadSHA,
+		},
+		group: groupGit, label: "A workflow or pipeline finishes",
+		phrases: map[string]string{
+			phraseAny: "{workflow} {results} in {repo}", phraseBranch: "{workflow} {results} on {branch} in {repo}",
+		},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: "results", Choices: resultNames()},
+			{Name: fieldWorkflow},
+			{Name: fieldBranch},
+			{Name: "outsiders"},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: map[string]any{
+			fieldTriggerName: "weekly.yaml fails on main in octocat/hello",
+			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: "octocat/hello",
+			fieldURL: "https://github.com/octocat/hello/actions/runs/1", fieldTitle: "Weekly", fieldBranch: "main",
+			fieldResult: string(ResultFailure), fieldWorkflow: ".github/workflows/weekly.yaml", fieldWorkflowName: "Weekly",
+			fieldRunTrigger: "schedule", fieldRunID: "1", fieldHeadSHA: "0123456789abcdef0123456789abcdef01234567",
+		},
+	},
+	KindPROpened: {
+		payload: payloadGit, check: checkPROpened, lists: []string{fieldLabels}, numbers: []string{fieldPRNumber},
+		fields: []string{
+			fieldForge, fieldConnection, fieldRepo, fieldURL, fieldPRNumber, fieldTitle, fieldAuthor, fieldAuthorKind,
+			fieldSourceBranch, fieldTargetBranch, fieldDraft, fieldLabels,
+		},
+		group: groupGit, label: "A pull request opens",
+		phrases: map[string]string{
+			phraseRepo: "a pull request opens in {repo}", phraseOwner: "a pull request opens in a repository of {owner}",
+		},
+		params: []Param{
+			{Name: fieldConnection},
+			{Name: fieldRepo},
+			{Name: "owner"},
+			{Name: "authors", Max: maxAuthors},
+			{Name: paramMinutes, Min: minLookMinutes, Max: maxLookMinutes},
+		},
+		sample: map[string]any{
+			fieldTriggerName: "a pull request opens in octocat/hello",
+			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldRepo: "octocat/hello",
+			fieldURL: "https://github.com/octocat/hello/pull/7", fieldPRNumber: 7, fieldTitle: "Update the docs",
+			fieldAuthor: "octocat", fieldAuthorKind: "user", fieldSourceBranch: "docs", fieldTargetBranch: "main",
+			fieldDraft: false, fieldLabels: []string{"docs"},
+		},
+	},
 	KindForgeReconnect: {
 		payload: payloadGit, fields: []string{fieldForge, fieldConnection, fieldAccount}, check: checkGit,
-		group: "Git", label: "An account has to sign in again",
+		group: groupGit, label: "An account has to sign in again",
 		phrases: map[string]string{
-			phraseAnyAccount: "a git account has to sign in again", phraseOneAccount: "the account at {site} has to sign in again",
+			phraseAny: "a git account has to sign in again", phraseOne: "the account at {site} has to sign in again",
 		},
 		params: []Param{{Name: fieldConnection}},
 		sample: map[string]any{
 			fieldTriggerName: "a git account has to sign in again",
-			fieldForge:       "github", fieldConnection: "github:github.com", fieldAccount: "octocat",
+			fieldForge:       sampleForge, fieldConnection: sampleForge + ":github.com", fieldAccount: "octocat",
 		},
 	},
 }
@@ -113,6 +177,24 @@ const (
 	fieldForge       = "forge"
 	fieldConnection  = "connection"
 	fieldAccount     = "account"
+
+	fieldRepo         = "repo"
+	fieldURL          = "url"
+	fieldTitle        = "title"
+	fieldBranch       = "branch"
+	fieldResult       = "result"
+	fieldWorkflow     = "workflow"
+	fieldWorkflowName = "workflow_name"
+	fieldRunTrigger   = "run_trigger"
+	fieldRunID        = "run_id"
+	fieldHeadSHA      = "head_sha"
+	fieldPRNumber     = "pr_number"
+	fieldAuthor       = "author"
+	fieldAuthorKind   = "author_kind"
+	fieldSourceBranch = "source_branch"
+	fieldTargetBranch = "target_branch"
+	fieldDraft        = "draft"
+	fieldLabels       = "labels"
 )
 
 // baseFields are the fields every event carries; baseNumbers are those holding a number.
@@ -121,10 +203,11 @@ var (
 	baseNumbers = []string{fieldLateBy}
 )
 
-// The catalogue's group of the time kinds and the time leaf, and the name of a weekday set's param.
+// The catalogue's group of the time kinds and the time leaf, and the names of a weekday set's and a time's param.
 const (
 	groupTime     = "Time"
 	paramWeekdays = "weekdays"
+	paramMinutes  = "minutes"
 )
 
 // leafDef is one built leaf kind.
@@ -165,7 +248,7 @@ var leafDefs = map[LeafKind]leafDef{
 			phraseIs: "this rule last ran more than {minutes} ago", phraseNot: "this rule ran in the last {minutes}",
 			phraseNever: "this rule has never run",
 		},
-		params: []Param{{Name: "minutes", Min: minLastRanMinutes, Max: maxLastRanMinutes}},
+		params: []Param{{Name: paramMinutes, Min: minLastRanMinutes, Max: maxLastRanMinutes}},
 	},
 	// triggered_by is the flow's, never an item, so it has no group and no phrase: a skip reason never names it.
 	LeafTriggeredBy: {payload: payloadBy},
@@ -204,6 +287,14 @@ func findOp(op FieldOp) (opDef, bool) {
 		}
 	}
 	return opDef{}, false
+}
+
+func resultNames() []string {
+	out := make([]string, len(runResults))
+	for i, r := range runResults {
+		out[i] = string(r)
+	}
+	return out
 }
 
 func opNames() []string {

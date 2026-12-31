@@ -334,12 +334,14 @@ type harness struct {
 	refused atomic.Bool
 	// accounts are the git accounts the engine reads, nil while they cannot be read.
 	accounts atomic.Pointer[[]rule.Account]
+	// sites answers the looks at git sites; it stays over a restart, as a site does.
+	sites *fakeSites
 }
 
 // newHarness opens a store in a fresh directory; seed Bots, then call start.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h := &harness{t: t, dir: t.TempDir(), t0: time.Now()}
+	h := &harness{t: t, dir: t.TempDir(), t0: time.Now(), sites: &fakeSites{}}
 	h.open()
 	h.ready.Store(true)
 	return h
@@ -378,6 +380,7 @@ func (h *harness) start() {
 			// The manager still lists its rows then, none of them as signed out.
 			return accountsWith(), false
 		},
+		Look: h.sites.look,
 		Blocked: func() string {
 			if h.blocked.Load() {
 				return "every turn fails"

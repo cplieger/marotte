@@ -108,6 +108,9 @@ describe("Bot rule wire facts", () => {
         weekdays: "weekdays",
         every_day: "every day",
         last_day: "the last day",
+        workflow: "a workflow",
+        pipeline: "a pipeline",
+        results: { failure: "fails" },
       },
       rule: {
         max_rules: 20,

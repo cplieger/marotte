@@ -103,6 +103,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("reading one listing", () => {
+  it("answers the first page, read once for two callers and not again for a third", async () => {
+    answerRows(forgesList([forgeRow()]));
+    answerPages(() => Promise.resolve(page("acct-1", ["octocat/hello"])));
+    const store = await load();
+    const [a, b] = await Promise.all([
+      store.readListing("github:github.com"),
+      store.readListing("github:github.com"),
+    ]);
+    const c = await store.readListing("github:github.com");
+    expect([a, b, c].map((l) => l?.first.map((r) => r.full_name))).toEqual([
+      ["octocat/hello"],
+      ["octocat/hello"],
+      ["octocat/hello"],
+    ]);
+    expect(repoReads()).toHaveLength(1);
+  });
+
+  it("answers an unread listing for a failed read, and none for an account that cannot be used", async () => {
+    answerRows(forgesList([forgeRow(), forgeRow({ id: "gitea:x", status: "reconnect" })]));
+    answerPages(() => Promise.resolve(null));
+    const store = await load();
+    expect((await store.readListing("github:github.com"))?.unread).toBe(true);
+    expect(await store.readListing("gitea:x")).toBeUndefined();
+    expect(repoReads()).toHaveLength(1);
+  });
+});
+
 describe("reading the rows", () => {
   it("ensureForges reads once, then answers what it holds", async () => {
     answerRows(forgesList([forgeRow({ username: "alice" })]));

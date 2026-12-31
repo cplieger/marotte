@@ -125,7 +125,7 @@ func TestBotSetupRoute_CarriesTheRulesAndTheEngine(t *testing.T) {
 		t.Errorf("rule = %+v, want the record's spec and status %+v", got.Bot.Rules[0], r)
 	}
 	want := marotte.BotEngine{State: marotte.BotEngineWriteFailing, Since: since.UnixMilli(), CeilingUntil: ceiling.UnixMilli()}
-	if got.Engine != want {
+	if !reflect.DeepEqual(got.Engine, want) {
 		t.Errorf("engine = %+v, want %+v", got.Engine, want)
 	}
 

@@ -5,6 +5,9 @@ import { el, patch } from "@cplieger/reactive";
 import { mintTriggerID } from "./bot-editor.js";
 import { confirm } from "./confirm.js";
 import { showContextMenu, type ContextMenuItem } from "./context-menu.js";
+import { listedRepos } from "./forge-auth-repos.js";
+import { usableStatus } from "./forge-auth-status.js";
+import { readListing } from "./forge-store.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CIRCLE_CHECK_UI, ICON_CIRCLE_X_UI, ICON_MORE, ICON_ZAP } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
@@ -24,7 +27,7 @@ import {
   type FlowNode,
   type FlowState,
 } from "./rule-flow-map.js";
-import { accountSite, leafPhrase, triggerPhrase } from "./rule-phrase.js";
+import { accountSite, atGitLab, leafPhrase, triggerPhrase } from "./rule-phrase.js";
 import type {
   AtTrigger,
   CondOp,
@@ -32,6 +35,7 @@ import type {
   EventLeaf,
   FieldOp,
   FieldType,
+  GitTrigger,
   LeafKind,
   RuleCatalog,
   RuleLeaf,
@@ -39,6 +43,7 @@ import type {
   RuleParam,
   RuleSpec,
   RuleTrigger,
+  RunResult,
   TriggerKind,
   TriggerLimits,
 } from "./wire/types.gen.js";
@@ -95,6 +100,13 @@ const TRIGGER_FIELDS: ReadonlyMap<string, { readonly error: string; readonly con
   new Map([
     ["every.minutes", { error: "minutes", control: "number" }],
     ["git.connection", { error: "account", control: "account" }],
+    ["git.repo", { error: "repo", control: "repo" }],
+    ["git.owner", { error: "owner", control: "owner" }],
+    ["git.authors", { error: "authors", control: "authors" }],
+    ["git.results", { error: "results", control: "results-failure" }],
+    ["git.workflow", { error: "workflow", control: "workflow" }],
+    ["git.branch", { error: "branch", control: "branch" }],
+    ["git.minutes", { error: "minutes", control: "minutes" }],
     ["limits.max_per_hour", { error: "per-hour", control: "per-hour" }],
   ]);
 
@@ -119,6 +131,17 @@ const OPERATOR_WORDS: Readonly<Partial<Record<LeafKind, readonly [string, string
   rule_last_ran: ["last ran more than", "ran in the last"],
 };
 
+const RESULT_LABELS: Readonly<Record<RunResult, string>> = {
+  failure: "Failed",
+  success: "Passed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+};
+
+/** The kinds that look at a git site on one account of it. */
+const LOOKS: ReadonlySet<TriggerKind> = new Set(["run_concluded", "pr_opened"]);
+const LOOK_MINUTES = 5;
+
 const capitalize = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const dropFills = (phrase: string): string => phrase.replace(/\s*\{\w+\}/g, "").trim();
 
@@ -137,21 +160,40 @@ function defaultLeaf(kind: LeafKind): RuleLeaf {
   }
 }
 
+/** The entries of `text`, one a line. */
+const linesOf = (text: string): string[] =>
+  text
+    .split("\n")
+    .map((v) => v.trim())
+    .filter((v) => v !== "");
+
+/** `git` with `change` laid over it, holding no field that says nothing. */
+function withGit(git: GitTrigger, change: GitTrigger): GitTrigger {
+  return Object.fromEntries(
+    Object.entries({ ...git, ...change }).filter(
+      ([, v]) => v !== "" && v !== false && !(Array.isArray(v) && v.length === 0),
+    ),
+  );
+}
+
 function defaultTrigger(kind: TriggerKind, id: string, cat: RuleCatalog): RuleTrigger {
+  const l = cat.limits;
+  const limits: TriggerLimits = {
+    hold: "fifo",
+    hold_cap: l.default_hold_cap,
+    max_per_hour: l.default_per_hour,
+  };
   switch (kind) {
     case "every":
       return { id, kind, every: { anchor: "last", minutes: 60 } };
     case "at":
       return { id, kind, at: { days: "daily", time: "09:00" } };
-    case "forge_reconnect": {
-      const l = cat.limits;
-      const limits: TriggerLimits = {
-        hold: "fifo",
-        hold_cap: l.default_hold_cap,
-        max_per_hour: l.default_per_hour,
-      };
+    case "forge_reconnect":
       return { id, kind, git: {}, limits };
-    }
+    case "run_concluded":
+      return { id, kind, git: { results: ["failure"], minutes: LOOK_MINUTES }, limits };
+    case "pr_opened":
+      return { id, kind, git: { minutes: LOOK_MINUTES }, limits };
   }
 }
 
@@ -205,9 +247,16 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
   /** Groups the list made by a drop on a row's centre, until the flow holds them. */
   const made = new Map<string, CondOp>();
   const units = new Map<string, Unit>();
+  /** The nodes that watch an owner whose name is not typed yet, which the rule cannot tell from a repository's. */
+  const ownerNext = new Set<string>();
+  /** The nodes whose new trigger takes the first account that can be used, once there is one. */
+  const accountNext = new Set<string>();
+  /** The repositories the picked accounts list, by connection, from the first use of a field that suggests them. */
+  const repos = new Map<string, readonly string[]>();
   const errors = new Map<string, string>();
   const refusals = new Map<string, string>();
-  /** The text a control shows that the rule cannot hold, by error key, and the node and path it was reported under. */
+  /** The text a control shows that the rule does not hold as typed, by error key, and for one the rule cannot hold the
+   *  node and path it was reported under. */
   const raw = new Map<string, string>();
   const held = new Map<string, { readonly node: string; readonly path: string }>();
   const maxDepth = cat.rule.max_group_depth;
@@ -412,8 +461,8 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     );
   };
 
-  const withError = (control: HTMLElement, key: string): HTMLElement => {
-    control.setAttribute("aria-describedby", `rule-flow-${key}-error`);
+  const withError = (control: HTMLElement, key: string, helpId = ""): HTMLElement => {
+    control.setAttribute("aria-describedby", `${helpId} rule-flow-${key}-error`.trim());
     if (errors.has(key)) {
       control.setAttribute("aria-invalid", "true");
     }
@@ -437,6 +486,34 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       ...choices.map(([v, text]) => el("option", { value: v, selected: v === value }, text)),
     );
 
+  /** What a text control shows and does. It shows the text as typed until it is left: the rule may hold it trimmed or
+   *  split, and a redraw would write that over a space or a new line just typed. */
+  const typing = (
+    key: string,
+    value: string,
+    onset: (text: string) => void,
+  ): Record<string, unknown> => ({
+    value: raw.get(key) ?? value,
+    oninput: (e: Event) => {
+      const text = (e.currentTarget as HTMLInputElement | HTMLTextAreaElement).value;
+      raw.set(key, text);
+      errors.delete(key);
+      onset(text);
+    },
+    onblur: () => {
+      raw.delete(key);
+    },
+  });
+
+  /** A tick or a radio button before its words, `help` under them. */
+  const option = (input: HTMLElement, text: string, helpId: string, help?: string): HTMLElement =>
+    el(
+      "span",
+      { className: "rule-flow-option" },
+      el("label", null, input, text),
+      help === undefined ? null : el("span", { id: helpId, className: "section-hint" }, help),
+    );
+
   const radios = (
     id: string,
     part: string,
@@ -449,27 +526,18 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
       "div",
       { className: "rule-flow-choice", role: "radiogroup", "aria-label": name },
       ...choices.map(([v, text, help]) => {
-        const helpId = help === undefined ? null : fieldId(id, `${part}-${v}-help`);
-        return el(
-          "span",
-          { className: "rule-flow-option" },
-          el(
-            "label",
-            null,
-            el("input", {
-              type: "radio",
-              name: fieldId(id, part),
-              value: v,
-              checked: v === value,
-              "aria-describedby": helpId,
-              onchange: () => {
-                onpick(v);
-              },
-            }),
-            text,
-          ),
-          helpId === null ? null : el("span", { id: helpId, className: "section-hint" }, help),
-        );
+        const helpId = fieldId(id, `${part}-${v}-help`);
+        const input = el("input", {
+          type: "radio",
+          name: fieldId(id, part),
+          value: v,
+          checked: v === value,
+          "aria-describedby": help === undefined ? null : helpId,
+          onchange: () => {
+            onpick(v);
+          },
+        });
+        return option(input, text, helpId, help);
       }),
     );
 
@@ -575,8 +643,13 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         onchange: (e: Event) => {
           const kind = (e.currentTarget as HTMLSelectElement).value as TriggerKind;
           units.delete(n.id);
+          ownerNext.delete(n.id);
           releaseNode(n.id);
+          if (LOOKS.has(kind)) {
+            accountNext.add(n.id);
+          }
           setTrigger(n.id, (t) => defaultTrigger(kind, t.id, cat));
+          takeAccounts();
         },
       },
       ...families.map((group) =>
@@ -662,26 +735,64 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
-  const accountField = (n: FlowEvent, watched: string): HTMLElement[] => {
-    const choices = (accounts ?? []).map((a) => {
+  /** `t` on the account `id`. One whose pull requests count only of the account it leaves counts those of this one. */
+  const onAccount = (t: RuleTrigger, id: string): RuleTrigger => {
+    const git = t.git ?? {};
+    const loginOf = (of: string | undefined): string[] => {
+      const login = accounts?.find((a) => a.id === of)?.username ?? "";
+      return login === "" ? [] : [login];
+    };
+    const authors = git.authors ?? [];
+    const own = authors.length === 0 || authors.join("\n") === loginOf(git.connection).join("\n");
+    return {
+      ...t,
+      git: withGit(git, {
+        connection: id,
+        ...(atGitLab(id) ? { workflow: "" } : {}),
+        ...(t.kind === "pr_opened" && own ? { authors: loginOf(id) } : {}),
+      }),
+    };
+  };
+
+  /** Gives each new trigger that waits for one the first account that can be used. */
+  function takeAccounts(): void {
+    const first = accounts?.find((a) => usableStatus(a.status));
+    for (const id of first === undefined ? [] : accountNext) {
+      accountNext.delete(id);
+      setTrigger(id, (t) =>
+        LOOKS.has(t.kind) && t.git?.connection === undefined ? onAccount(t, first?.id ?? "") : t,
+      );
+    }
+  }
+
+  const accountField = (n: FlowEvent): HTMLElement[] => {
+    const watched = n.trigger.git?.connection ?? "";
+    const connected = (accounts ?? []).map((a) => {
       const who = a.username ?? "";
       return [a.id, who === "" ? a.host : `${who} at ${a.host}`] as const;
     });
-    const missing = watched !== "" && !choices.some(([id]) => id === watched);
+    const missing = watched !== "" && !connected.some(([id]) => id === watched);
     const kept = accountSite(watched) + (accounts === null ? "" : " (not connected)");
+    const none = LOOKS.has(n.trigger.kind)
+      ? watched === ""
+        ? [["", "Pick an account"] as const]
+        : []
+      : [["", "Any account"] as const];
     const key = `${n.id}-account`;
     const control = select(
-      [["", "Any account"], ...choices, ...(missing ? [[watched, kept] as const] : [])],
+      [...none, ...connected, ...(missing ? [[watched, kept] as const] : [])],
       watched,
       (id) => {
-        errors.delete(key);
-        setTrigger(n.id, (t) => ({ ...t, git: id === "" ? {} : { connection: id } }));
+        for (const part of ["account", "authors", "workflow"]) {
+          errors.delete(`${n.id}-${part}`);
+        }
+        setTrigger(n.id, (t) => onAccount(t, id));
       },
     );
     const field = labelled(n.id, "account", "Account", withError(control, key));
     // Drawn anew when the accounts move: `patch` moves an added option out of its template's select, which then picks
     // another one, and that pick is what it copies.
-    field.dataset["col"] = JSON.stringify(choices);
+    field.dataset["col"] = JSON.stringify(connected);
     const hint =
       accounts === null
         ? "The accounts are not read yet"
@@ -695,34 +806,270 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     ];
   };
 
-  const perHour = (n: FlowEvent, limits: TriggerLimits): HTMLElement[] => {
-    const { min_per_hour: min, max_per_hour: max } = cat.limits;
-    const key = `${n.id}-per-hour`;
-    const path = `trigger:${n.trigger.id}/limits.max_per_hour`;
+  const setGit = (id: string, change: GitTrigger): void => {
+    setTrigger(id, (t) => ({ ...t, git: withGit(t.git ?? {}, change) }));
+  };
+
+  /** `field` over its `help`. */
+  const helped = (field: HTMLElement, helpId: string, help: string): HTMLElement =>
+    el(
+      "span",
+      { className: "rule-flow-option" },
+      field,
+      el("span", { id: helpId, className: "section-hint" }, help),
+    );
+
+  const gitText = (
+    n: FlowEvent,
+    part: "repo" | "owner" | "workflow" | "branch",
+    name: string,
+    attrs: Record<string, unknown> = {},
+    help = "",
+  ): HTMLElement[] => {
+    const key = `${n.id}-${part}`;
+    const helpId = help === "" ? "" : fieldId(n.id, `${part}-help`);
+    const input = el("input", {
+      type: "text",
+      className: "rf-input",
+      autocomplete: "off",
+      ...attrs,
+      ...typing(key, n.trigger.git?.[part] ?? "", (text) => {
+        setGit(n.id, { [part]: text.trim() });
+      }),
+    });
+    const field = labelled(n.id, part, name, withError(input, key, helpId));
+    return [help === "" ? field : helped(field, helpId, help), errorLine(key)];
+  };
+
+  /** Reads what the account `id` lists, once. An account that cannot be read leaves its fields plain text. */
+  const readRepos = async (id: string): Promise<void> => {
+    if (id === "" || repos.has(id)) {
+      return;
+    }
+    repos.set(id, []);
+    const listing = await readListing(id);
+    if (listing === undefined || listing.unread) {
+      repos.delete(id);
+      return;
+    }
+    repos.set(
+      id,
+      listedRepos(listing).map((r) => r.full_name),
+    );
+    if (host.contains(bar)) {
+      redraw();
+    }
+  };
+
+  const repoField = (n: FlowEvent): HTMLElement[] => {
+    const id = n.trigger.git?.connection ?? "";
+    const list = fieldId(n.id, "repos");
+    const onfocus = (): void => {
+      void readRepos(id);
+    };
+    return [
+      ...gitText(n, "repo", "Repository", { list, onfocus }),
+      el("datalist", { id: list }, ...(repos.get(id) ?? []).map((r) => el("option", { value: r }))),
+    ];
+  };
+
+  const placeFields = (n: FlowEvent, owner: boolean): HTMLElement[] => {
+    const watch = select(
+      [
+        ["repo", "One repository"],
+        ["owner", "Everything of an owner"],
+      ],
+      owner ? "owner" : "repo",
+      (v) => {
+        errors.delete(`${n.id}-repo`);
+        errors.delete(`${n.id}-owner`);
+        if (v === "owner") {
+          ownerNext.add(n.id);
+        } else {
+          ownerNext.delete(n.id);
+        }
+        setGit(n.id, { repo: "", owner: "" });
+      },
+    );
+    return [
+      labelled(n.id, "watch", "Watch", watch),
+      ...(owner ? gitText(n, "owner", "Owner") : repoField(n)),
+    ];
+  };
+
+  const watchesOwner = (n: FlowEvent): boolean =>
+    n.trigger.git?.owner !== undefined ||
+    (n.trigger.git?.repo === undefined && ownerNext.has(n.id));
+
+  const authorsField = (n: FlowEvent, git: GitTrigger): HTMLElement[] => {
+    const key = `${n.id}-authors`;
+    const helpId = fieldId(n.id, "authors-help");
+    const area = el("textarea", {
+      className: "page-textarea",
+      rows: 3,
+      required: true,
+      ...typing(key, (git.authors ?? []).join("\n"), (text) => {
+        setGit(n.id, { authors: linesOf(text) });
+      }),
+    });
+    return [
+      helped(
+        labelled(n.id, "authors", "By, one login a line", withError(area, key, helpId)),
+        helpId,
+        "Only these accounts can wake the Bot. Name an app by its login, such as renovate[bot].",
+      ),
+      errorLine(key),
+    ];
+  };
+
+  const lookParam = (n: FlowEvent, name: string): RuleParam | undefined =>
+    cat.kinds.find((k) => k.kind === n.trigger.kind)?.params.find((p) => p.name === name);
+
+  const resultsField = (n: FlowEvent, chosen: readonly RunResult[]): HTMLElement[] => {
+    const key = `${n.id}-results`;
+    const order = (lookParam(n, "results")?.choices ?? []) as RunResult[];
+    return [
+      el(
+        "div",
+        { className: "rule-flow-choice", role: "group", "aria-label": "Results" },
+        el("span", { className: "rule-flow-label" }, "Results"),
+        ...order.map((r) => {
+          const input = el("input", {
+            type: "checkbox",
+            id: fieldId(n.id, `results-${r}`),
+            checked: chosen.includes(r),
+            onchange: (e: Event) => {
+              const on = (e.currentTarget as HTMLInputElement).checked;
+              errors.delete(key);
+              setGit(n.id, {
+                results: order.filter((x) => (x === r ? on : chosen.includes(x))),
+              });
+            },
+          });
+          return option(withError(input, key), RESULT_LABELS[r], "");
+        }),
+      ),
+      errorLine(key),
+    ];
+  };
+
+  const outsidersField = (n: FlowEvent, on: boolean): HTMLElement => {
+    const helpId = fieldId(n.id, "outsiders-help");
+    const input = el("input", {
+      type: "checkbox",
+      checked: on,
+      "aria-describedby": helpId,
+      onchange: (e: Event) => {
+        setGit(n.id, { outsiders: (e.currentTarget as HTMLInputElement).checked });
+      },
+    });
+    return el(
+      "div",
+      { className: "rule-flow-choice" },
+      option(
+        input,
+        "Also runs that an outsider can start",
+        helpId,
+        "A pull request or a comment of anybody can start such a run, and what they wrote reaches the Bot.",
+      ),
+    );
+  };
+
+  /** A whole number between `min` and `max`, `unit` after it; the rule is held back while it shows another one. */
+  const wholeNumber = (
+    n: FlowEvent,
+    part: string,
+    path: string,
+    words: { readonly label: string; readonly name: string; readonly unit: string },
+    value: number,
+    { min, max }: { readonly min: number; readonly max: number },
+    onset: (v: number) => void,
+  ): HTMLElement[] => {
+    const key = `${n.id}-${part}`;
     const number = el("input", {
       type: "number",
       className: "rf-input rule-flow-number",
       min: String(min),
       max: String(max),
       inputmode: "numeric",
-      "aria-label": "At most this many an hour",
-      value: raw.get(key) ?? String(limits.max_per_hour),
+      "aria-label": words.name,
+      value: raw.get(key) ?? String(value),
       oninput: (e: Event) => {
         const text = (e.currentTarget as HTMLInputElement).value;
         const v = Number(text);
         if (!Number.isInteger(v) || v < min || v > max) {
-          bad(key, n.id, path, text, `Use ${String(min)} to ${String(max)} an hour`);
+          const message = `Use ${String(min)} to ${String(max)} ${words.unit}`;
+          bad(key, n.id, `trigger:${n.trigger.id}/${path}`, text, message);
           return;
         }
         release(key);
         errors.delete(key);
-        setTrigger(n.id, (t) => ({ ...t, limits: { ...limits, max_per_hour: v } }));
+        onset(v);
       },
     });
-    const field = labelled(n.id, "per-hour", "At most", withError(number, key));
-    field.append(el("span", { className: "rule-flow-label" }, "an hour"));
+    const field = labelled(n.id, part, words.label, withError(number, key));
+    field.append(el("span", { className: "rule-flow-label" }, words.unit));
     return [field, errorLine(key)];
   };
+
+  const lookMinutes = (n: FlowEvent, git: GitTrigger): HTMLElement[] => {
+    const { min = 1, max = Infinity } = lookParam(n, "minutes") ?? {};
+    return wholeNumber(
+      n,
+      "minutes",
+      "git.minutes",
+      { label: "Look every", name: "Look every this many minutes", unit: "minutes" },
+      git.minutes ?? LOOK_MINUTES,
+      { min, max },
+      (minutes) => {
+        setGit(n.id, { minutes });
+      },
+    );
+  };
+
+  const gitFields = (n: FlowEvent, git: GitTrigger): HTMLElement[] => {
+    if (n.trigger.kind === "run_concluded") {
+      return [
+        ...accountField(n),
+        ...repoField(n),
+        ...resultsField(n, git.results ?? []),
+        ...(atGitLab(git.connection ?? "")
+          ? []
+          : gitText(
+              n,
+              "workflow",
+              "Workflow file",
+              {},
+              "Such as build.yaml. Empty means every workflow.",
+            )),
+        ...gitText(n, "branch", "Branch", {}, "Empty means every branch."),
+        outsidersField(n, git.outsiders === true),
+        ...lookMinutes(n, git),
+      ];
+    }
+    if (n.trigger.kind === "pr_opened") {
+      return [
+        ...accountField(n),
+        ...placeFields(n, watchesOwner(n)),
+        ...authorsField(n, git),
+        ...lookMinutes(n, git),
+      ];
+    }
+    return accountField(n);
+  };
+
+  const perHour = (n: FlowEvent, limits: TriggerLimits): HTMLElement[] =>
+    wholeNumber(
+      n,
+      "per-hour",
+      "limits.max_per_hour",
+      { label: "At most", name: "At most this many an hour", unit: "an hour" },
+      limits.max_per_hour,
+      { min: cat.limits.min_per_hour, max: cat.limits.max_per_hour },
+      (v) => {
+        setTrigger(n.id, (t) => ({ ...t, limits: { ...limits, max_per_hour: v } }));
+      },
+    );
 
   const eventItem = (n: FlowEvent): HTMLElement => {
     const t = n.trigger;
@@ -769,7 +1116,7 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     } else if (t.at !== undefined) {
       fields.push(...atFields(n, t.at));
     } else if (t.git !== undefined) {
-      fields.push(...accountField(n, t.git.connection ?? ""));
+      fields.push(...gitFields(n, t.git));
     }
     if (t.limits !== undefined) {
       fields.push(...perHour(n, t.limits));
@@ -935,11 +1282,8 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
             type: "text",
             className: "rf-input",
             autocomplete: "off",
-            value,
             ...(part === "field" ? { list: listId } : {}),
-            oninput: (e: Event) => {
-              onset((e.currentTarget as HTMLInputElement).value);
-            },
+            ...typing(`${n.id}-${part}`, value, onset),
           }),
         );
       return [
@@ -965,14 +1309,9 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
               el("textarea", {
                 className: "page-textarea",
                 rows: 3,
-                value: (ev.values ?? []).join("\n"),
-                oninput: (e: Event) => {
-                  const values = (e.currentTarget as HTMLTextAreaElement).value
-                    .split("\n")
-                    .map((v) => v.trim())
-                    .filter((v) => v !== "");
-                  setEvent({ values });
-                },
+                ...typing(`${n.id}-values`, (ev.values ?? []).join("\n"), (text) => {
+                  setEvent({ values: linesOf(text) });
+                }),
               }),
             )
           : op?.value === true
@@ -1321,6 +1660,10 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         // A field drawn anew loses the focus it had.
         const id = document.activeElement?.id ?? "";
         redraw();
+        if (accountNext.size > 0) {
+          // An edit made while the page draws would draw it again inside itself.
+          queueMicrotask(takeAccounts);
+        }
         if (id !== "" && document.activeElement?.id !== id) {
           q(`#${CSS.escape(id)}`)?.focus();
         }
@@ -1328,23 +1671,29 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
     },
     showError(path: string, error: string): HTMLElement | null {
       const m = /^triggers\[(\d+)\]\.(.+)$/.exec(path);
-      const field = TRIGGER_FIELDS.get(m?.[2] ?? "");
       const t = m === null ? undefined : spec.triggers[Number(m[1])];
       const n = [...nodes.values()].find(
         (x) =>
           x.kind === "event" &&
           (x.trigger === t || (t !== undefined && t.id !== "" && x.trigger.id === t.id)),
       );
-      if (n === undefined || field === undefined) {
+      if (n?.kind !== "event") {
         return null;
       }
-      setError(`${n.id}-${field.error}`, error);
+      // The server asks for a repository where the rule names neither one nor an owner.
+      const noOwner = m?.[2] === "git.repo" && watchesOwner(n);
+      const field = TRIGGER_FIELDS.get(noOwner ? "git.owner" : (m?.[2] ?? ""));
+      if (field === undefined) {
+        return null;
+      }
+      setError(`${n.id}-${field.error}`, noOwner ? "Name the owner to watch" : error);
       return q(`#${CSS.escape(fieldId(n.id, field.control))}`);
     },
     dispose(): void {
       for (const key of [...held.keys()]) {
         release(key);
       }
+      accountNext.clear();
       list.dispose();
       host.replaceChildren();
     },

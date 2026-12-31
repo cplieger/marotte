@@ -7,6 +7,14 @@
       "weekdays": "weekdays",
       "every_day": "every day",
       "last_day": "the last day",
+      "workflow": "a workflow",
+      "pipeline": "a pipeline",
+      "results": {
+        "cancelled": "is cancelled",
+        "failure": "fails",
+        "skipped": "is skipped",
+        "success": "passes"
+      },
       "days": [
         "Sun",
         "Mon",
@@ -112,6 +120,153 @@
           }
         ],
         "time": true
+      },
+      {
+        "phrases": {
+          "any": "{workflow} {results} in {repo}",
+          "branch": "{workflow} {results} on {branch} in {repo}"
+        },
+        "kind": "run_concluded",
+        "group": "Git",
+        "label": "A workflow or pipeline finishes",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "branch": "main",
+          "connection": "github:github.com",
+          "event_id": "run_concluded:sample",
+          "forge": "github",
+          "head_sha": "0123456789abcdef0123456789abcdef01234567",
+          "late_by": 0,
+          "repo": "octocat/hello",
+          "result": "failure",
+          "rule": "Sample",
+          "run_id": "1",
+          "run_trigger": "schedule",
+          "title": "Weekly",
+          "trigger": "run_concluded",
+          "trigger_name": "weekly.yaml fails on main in octocat/hello",
+          "url": "https://github.com/octocat/hello/actions/runs/1",
+          "workflow": ".github/workflows/weekly.yaml",
+          "workflow_name": "Weekly"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "title",
+          "branch",
+          "result",
+          "workflow",
+          "workflow_name",
+          "run_trigger",
+          "run_id",
+          "head_sha"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "results",
+            "choices": [
+              "failure",
+              "success",
+              "cancelled",
+              "skipped"
+            ]
+          },
+          {
+            "name": "workflow"
+          },
+          {
+            "name": "branch"
+          },
+          {
+            "name": "outsiders"
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
+      },
+      {
+        "phrases": {
+          "owner": "a pull request opens in a repository of {owner}",
+          "repo": "a pull request opens in {repo}"
+        },
+        "kind": "pr_opened",
+        "group": "Git",
+        "label": "A pull request opens",
+        "sample": {
+          "at": "2026-11-16T09:00:00+01:00",
+          "author": "octocat",
+          "author_kind": "user",
+          "connection": "github:github.com",
+          "draft": false,
+          "event_id": "pr_opened:sample",
+          "forge": "github",
+          "labels": [
+            "docs"
+          ],
+          "late_by": 0,
+          "pr_number": 7,
+          "repo": "octocat/hello",
+          "rule": "Sample",
+          "source_branch": "docs",
+          "target_branch": "main",
+          "title": "Update the docs",
+          "trigger": "pr_opened",
+          "trigger_name": "a pull request opens in octocat/hello",
+          "url": "https://github.com/octocat/hello/pull/7"
+        },
+        "fields": [
+          "forge",
+          "connection",
+          "repo",
+          "url",
+          "pr_number",
+          "title",
+          "author",
+          "author_kind",
+          "source_branch",
+          "target_branch",
+          "draft",
+          "labels"
+        ],
+        "lists": [
+          "labels"
+        ],
+        "numbers": [
+          "pr_number"
+        ],
+        "params": [
+          {
+            "name": "connection"
+          },
+          {
+            "name": "repo"
+          },
+          {
+            "name": "owner"
+          },
+          {
+            "name": "authors",
+            "max": 50
+          },
+          {
+            "name": "minutes",
+            "min": 2,
+            "max": 60
+          }
+        ],
+        "time": false
       },
       {
         "phrases": {
@@ -665,6 +820,136 @@
       },
       "name": "one git account",
       "phrase": "the account at git.example.com:3000 has to sign in again"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "authors": [
+            "octocat"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "pr_opened"
+      },
+      "name": "a pull request in a repository",
+      "phrase": "a pull request opens in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "owner": "octocat",
+          "authors": [
+            "octocat"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "pr_opened"
+      },
+      "name": "a pull request at an owner",
+      "phrase": "a pull request opens in a repository of octocat"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "results": [
+            "failure"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "run_concluded"
+      },
+      "name": "any run",
+      "phrase": "a workflow fails in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "gitlab:gitlab.com",
+          "repo": "octocat/hello",
+          "results": [
+            "failure"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "run_concluded"
+      },
+      "name": "any run at GitLab",
+      "phrase": "a pipeline fails in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "workflow": "weekly.yaml",
+          "branch": "main",
+          "results": [
+            "success",
+            "failure"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "run_concluded"
+      },
+      "name": "a run of one file on one branch, two results",
+      "phrase": "weekly.yaml fails or passes on main in octocat/hello"
+    },
+    {
+      "trigger": {
+        "limits": {
+          "hold": "",
+          "max_per_hour": 12,
+          "hold_cap": 10
+        },
+        "git": {
+          "connection": "github:github.com",
+          "repo": "octocat/hello",
+          "results": [
+            "cancelled",
+            "skipped"
+          ],
+          "minutes": 5
+        },
+        "id": "t",
+        "kind": "run_concluded"
+      },
+      "name": "a cancelled or skipped run",
+      "phrase": "a workflow is cancelled or is skipped in octocat/hello"
     }
   ],
   "leaves": [

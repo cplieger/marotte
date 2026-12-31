@@ -1,4 +1,4 @@
-version 1.1
+version 1.2
 member format string omitempty=false
 member version string omitempty=false
 member name string omitempty=false
@@ -50,6 +50,14 @@ member rules[].spec.triggers[].at.weekdays []int omitempty=true
 member rules[].spec.triggers[].at.month_day int omitempty=true
 member rules[].spec.triggers[].git *rule.GitTrigger omitempty=true
 member rules[].spec.triggers[].git.connection string omitempty=true
+member rules[].spec.triggers[].git.repo string omitempty=true
+member rules[].spec.triggers[].git.owner string omitempty=true
+member rules[].spec.triggers[].git.workflow string omitempty=true
+member rules[].spec.triggers[].git.branch string omitempty=true
+member rules[].spec.triggers[].git.authors []string omitempty=true
+member rules[].spec.triggers[].git.results []rule.RunResult omitempty=true
+member rules[].spec.triggers[].git.minutes int omitempty=true
+member rules[].spec.triggers[].git.outsiders bool omitempty=true
 member rules[].spec.triggers[].id string omitempty=false
 member rules[].spec.triggers[].kind rule.TriggerKind omitempty=false
 member rules[].spec.enabled bool omitempty=false
@@ -61,6 +69,20 @@ kind at param days choices=daily|weekdays|monthly range=0..0 named=
 kind at param time choices= range=0..0 named=
 kind at param weekdays choices= range=0..6 named=
 kind at param month_day choices= range=1..31 named=last=-1
+kind run_concluded time=false fields=forge,connection,repo,url,title,branch,result,workflow,workflow_name,run_trigger,run_id,head_sha lists= numbers=
+kind run_concluded param connection choices= range=0..0 named=
+kind run_concluded param repo choices= range=0..0 named=
+kind run_concluded param results choices=failure|success|cancelled|skipped range=0..0 named=
+kind run_concluded param workflow choices= range=0..0 named=
+kind run_concluded param branch choices= range=0..0 named=
+kind run_concluded param outsiders choices= range=0..0 named=
+kind run_concluded param minutes choices= range=2..60 named=
+kind pr_opened time=false fields=forge,connection,repo,url,pr_number,title,author,author_kind,source_branch,target_branch,draft,labels lists=labels numbers=pr_number
+kind pr_opened param connection choices= range=0..0 named=
+kind pr_opened param repo choices= range=0..0 named=
+kind pr_opened param owner choices= range=0..0 named=
+kind pr_opened param authors choices= range=0..50 named=
+kind pr_opened param minutes choices= range=2..60 named=
 kind forge_reconnect time=false fields=forge,connection,account lists= numbers=
 kind forge_reconnect param connection choices= range=0..0 named=
 leaf bot_busy

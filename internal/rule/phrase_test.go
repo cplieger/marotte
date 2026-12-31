@@ -57,6 +57,19 @@ func TestTriggerPhrase_ReadsEachTimeTriggerAsTheEditorSaysIt(t *testing.T) {
 		{"the 22nd", monthly(22), "on the 22nd of the month at 18:00"},
 		{"the 23rd", monthly(23), "on the 23rd of the month at 18:00"},
 		{"the 31st", monthly(31), "on the 31st of the month at 18:00"},
+		{"a pull request in a repository", prTrigger("t", nil), "a pull request opens in octocat/hello"},
+		{
+			"a pull request at an owner", prTrigger("t", func(g *GitTrigger) { g.Repo, g.Owner = "", "octocat" }),
+			"a pull request opens in a repository of octocat",
+		},
+		{"any run", runTrigger("t", nil), "a workflow fails in octocat/hello"},
+		{
+			"any run at GitLab", runTrigger("t", func(g *GitTrigger) { g.Connection = "gitlab:gitlab.com" }),
+			"a pipeline fails in octocat/hello",
+		},
+		{"a run of one file on one branch, two results", runTrigger("t", func(g *GitTrigger) {
+			g.Workflow, g.Branch, g.Results = "weekly.yaml", "main", []RunResult{ResultSuccess, ResultFailure}
+		}), "weekly.yaml fails or passes on main in octocat/hello"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -73,7 +86,7 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 	for _, k := range c.Kinds {
 		kinds = append(kinds, k.Kind)
 	}
-	if want := []TriggerKind{KindEvery, KindAt, KindForgeReconnect}; !slices.Equal(kinds, want) {
+	if want := []TriggerKind{KindEvery, KindAt, KindRunConcluded, KindPROpened, KindForgeReconnect}; !slices.Equal(kinds, want) {
 		t.Fatalf("kinds %v, want %v", kinds, want)
 	}
 	every, atKind := c.Kinds[0], c.Kinds[1]
@@ -116,7 +129,7 @@ func TestCatalog_ListsTheBuiltKindsWithTheirBoundsAndPhrases(t *testing.T) {
 		checkParams(t, atKind.Params, wantParams)
 	})
 	t.Run("a git account has to sign in again", func(t *testing.T) {
-		k := c.Kinds[2]
+		k := c.Kinds[4]
 		if k.Group != "Git" || k.Label != "An account has to sign in again" || k.Time {
 			t.Errorf("group %q label %q time %v", k.Group, k.Label, k.Time)
 		}
@@ -236,7 +249,7 @@ func TestCatalog_ListsEachOperatorWithItsNegativeAndFieldTypes(t *testing.T) {
 	wantJSON(t, "ops", NewCatalog().Ops, want)
 }
 
-// The catalogue names the common fields that hold a number, and no built kind adds one.
+// The catalogue names the common fields that hold a number, and those of each kind.
 func TestCatalog_NamesTheNumberFields(t *testing.T) {
 	var c map[string]any
 	raw, err := json.Marshal(NewCatalog())
@@ -249,7 +262,9 @@ func TestCatalog_NamesTheNumberFields(t *testing.T) {
 	wantJSON(t, "common_numbers", c["common_numbers"], `["late_by"]`)
 	for _, k := range c["kinds"].([]any) {
 		entry := k.(map[string]any)
-		if n, has := entry["numbers"]; has {
+		if entry["kind"] == "pr_opened" {
+			wantJSON(t, "pr_opened numbers", entry["numbers"], `["pr_number"]`)
+		} else if n, has := entry["numbers"]; has {
 			t.Errorf("kind %v names numbers %v, want none", entry["kind"], n)
 		}
 	}
@@ -308,6 +323,8 @@ func TestCatalog_PublishesTheBoundsAndTheWords(t *testing.T) {
 		Days:       []string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"},
 		DaysPlural: []string{"Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"},
 		Minute:     "min", Hour: "h", Day: "d", Weekdays: "weekdays", EveryDay: "every day", LastDay: "the last day",
+		Workflow: "a workflow", Pipeline: "a pipeline",
+		Results: map[RunResult]string{"success": "passes", "failure": "fails", "cancelled": "is cancelled", "skipped": "is skipped"},
 	}
 	if !reflect.DeepEqual(c.Words, want) {
 		t.Errorf("words %+v, want %+v", c.Words, want)

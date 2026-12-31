@@ -26,7 +26,6 @@ import {
   type Editor,
   type FieldError,
   type Form,
-  type ImportNotice,
 } from "./bot-editor.js";
 import { buildRulesBlock, type RuleError, type RulesBlock } from "./bot-rules.js";
 import { closeBotSetup, leaveDraft, openBotSetup, watchBotSetupOpen } from "./bot-setup.js";
@@ -59,6 +58,8 @@ import {
 import { shownSettingsSignal } from "./persist.js";
 import { buildPath, type Route } from "./route-path.js";
 import type { GitAccounts } from "./rule-flow.js";
+import { accountSite } from "./rule-phrase.js";
+import { ruleTime } from "./rule-status.js";
 import { _resetRuleCatalogForTest, ensureRuleCatalog, watchRuleCatalog } from "./rule-catalog.js";
 import { pushRoute, replaceRoute } from "./router.js";
 import { getEffortDefaultFor } from "./session-context.js";
@@ -567,7 +568,7 @@ function paint(): void {
     invalid: (path, message) => {
       setInvalid(e, path, message);
     },
-    notices: ruleNotices(e.importNotices),
+    notices: ruleNotices(e),
   });
   const rest = drawFieldErrors(e);
   const lost = e.save.kind === "failed" && e.save.reason === "lost" ? e.save : null;
@@ -606,12 +607,29 @@ function gitAccounts(f: Form): GitAccounts {
   return watched ? (forgeRows()?.forges ?? null) : null;
 }
 
-/** Each imported rule's notices, by rule id. */
-function ruleNotices(notices: readonly ImportNotice[]): Map<string, string[]> {
+/** Each rule's notices by its id: an import's, and the looks at a git site that fail. */
+function ruleNotices(e: Editor): Map<string, string[]> {
   const out = new Map<string, string[]>();
-  for (const n of notices) {
+  const add = (ruleID: string, text: string): void => {
+    out.set(ruleID, [...(out.get(ruleID) ?? []), text]);
+  };
+  for (const n of e.importNotices) {
     if (n.ruleID !== undefined) {
-      out.set(n.ruleID, [...(out.get(n.ruleID) ?? []), n.text]);
+      add(n.ruleID, n.text);
+    }
+  }
+  for (const l of e.setup?.engine.looks ?? []) {
+    // The saved rule's account, since the looks are made by it and not by an unsaved edit.
+    const account = e.base?.rules
+      .find((r) => r.id === l.rule)
+      ?.spec.triggers.find((t) => t.id === l.trigger)?.git?.connection;
+    if (account !== undefined) {
+      const since = ruleTime(l.since, Date.now());
+      const reason = l.reason.replace(/\.$/, "");
+      add(
+        l.rule,
+        `The looks at ${accountSite(account)} fail since ${since}: ${reason}. What happens there meanwhile is told once they work again.`,
+      );
     }
   }
   return out;

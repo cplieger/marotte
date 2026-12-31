@@ -10,7 +10,7 @@ import (
 // fresh copy.
 func NewCatalog() Catalog {
 	w := words
-	w.Days, w.DaysPlural = slices.Clone(words.Days), slices.Clone(words.DaysPlural)
+	w.Days, w.DaysPlural, w.Results = slices.Clone(words.Days), slices.Clone(words.DaysPlural), maps.Clone(words.Results)
 	c := Catalog{
 		Words:  w,
 		Common: slices.Clone(baseFields), CommonNumbers: slices.Clone(baseNumbers),
