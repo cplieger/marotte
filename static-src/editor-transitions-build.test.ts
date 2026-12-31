@@ -50,7 +50,7 @@ import {
 } from "./__test-helpers__/editor-transitions-driver.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo } from "./__test-helpers__/build-skew.js";
+import { connectTo, ensurePageLine, pageLineText } from "./__test-helpers__/build-skew.js";
 import { closeEditorFile } from "./editor-openers.js";
 
 installTransitionHarness();
@@ -60,35 +60,18 @@ const SAVE_FIRST = "marotte was updated. Save your changes, then reload.";
 
 let reloads = 0;
 let visibility: DocumentVisibilityState = "visible";
-let stack: HTMLElement;
 
 function setVisibility(v: DocumentVisibilityState): void {
   visibility = v;
   document.dispatchEvent(new Event("visibilitychange"));
 }
 
-/** The stack banner-stack.ts binds once per document, so it is made once and kept. */
-function bannerStack(): HTMLElement {
-  const held = document.getElementById("banner-stack");
-  if (held !== null) {
-    return held;
-  }
-  const made = document.createElement("div");
-  made.id = "banner-stack";
-  document.body.appendChild(made);
-  return made;
-}
-
-const bannerText = (): string => stack.querySelector(".banner-msg")?.textContent ?? "";
-
 function clickReload(): void {
-  const reload = [...stack.querySelectorAll<HTMLElement>("button, a")].find(
-    (n) => n.textContent === "Reload",
-  );
-  if (reload === undefined) {
-    throw new Error(`the banner offers no Reload: ${stack.innerHTML}`);
+  const button = document.getElementById("page-line-btn");
+  if (button?.textContent !== "Reload") {
+    throw new Error("the page offers no Reload");
   }
-  reload.click();
+  button.click();
 }
 
 async function edited(): Promise<void> {
@@ -102,7 +85,7 @@ beforeEach(() => {
   reloads = 0;
   visibility = "visible";
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-  stack = bannerStack();
+  ensurePageLine();
   _setReloadForTest(() => {
     reloads++;
   });
@@ -123,7 +106,7 @@ describe("an edited buffer on a page of another build", () => {
     expect(reloads).toBe(0);
 
     setVisibility("visible");
-    expect(bannerText()).toBe(SAVE_FIRST);
+    expect(pageLineText()).toBe(SAVE_FIRST);
     byId<HTMLButtonElement>("editor-save-btn").click();
     expect(saves).toHaveLength(1);
     expect(saves[0]?.args.content).toBe("x\ny");
@@ -137,7 +120,7 @@ describe("an edited buffer on a page of another build", () => {
     expect(confirms).toHaveLength(1);
     confirms[0]?.(false);
     await vi.waitFor(() => {
-      expect(bannerText()).toBe(SAVE_FIRST);
+      expect(pageLineText()).toBe(SAVE_FIRST);
     });
     expect(reloads).toBe(0);
     expect(byId<HTMLTextAreaElement>("editor-content").value).toBe("x\ny");

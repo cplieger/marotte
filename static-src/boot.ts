@@ -75,6 +75,7 @@ import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initKiroNotices } from "./kiro-notices.js";
 import { initEngineStatus } from "./engine-status.js";
 import { initWorkspaceTrust } from "./workspace-trust.js";
+import { initPageLine, noteStream } from "./page-line.js";
 import { initStatusVersions, setStatus } from "./status.js";
 import type { ConnectionStatus } from "./types.js";
 import { loadVersions } from "./versions.js";
@@ -422,6 +423,7 @@ export function initPostAuth(): void {
   registerRunStateDemand((id) => hasTab("run", id), "header");
   registerRunStateDemand(chatTabFoldsRun, "header");
   startEvictionSweep();
+  initPageLine();
   // Logout leaves the page running, so stop the debounce writing the workspace; keyed on
   // `logout.name` so every door and a rename are covered.
   subscribeByName(logout.name, (inst) => {
@@ -514,6 +516,7 @@ async function readTabSet(): Promise<void> {
  *  the page holds no version of; the digest covers every held one. */
 export function onTransportStatus(status: ConnectionStatus): void {
   setStatus(status);
+  noteStream(status);
   streamUp = status === "connected";
   if (!streamUp || !bootChatsSettled) {
     return;

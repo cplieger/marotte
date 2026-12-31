@@ -4,7 +4,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderCommitArea, type CommitDeps } from "./git-changes-commit.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
+import {
+  connectTo,
+  ensurePageLine,
+  nextTask,
+  pageLineText,
+} from "./__test-helpers__/build-skew.js";
 import { _resetForTest as resetUnsaved } from "./unsaved.js";
 import type { GitRepoStatus } from "./git-types.js";
 
@@ -12,7 +17,6 @@ const SAVE_FIRST = "marotte was updated. Save your changes, then reload.";
 
 let reloads = 0;
 let visibility: DocumentVisibilityState = "visible";
-let stack: HTMLElement;
 let host: HTMLElement;
 let commitMessages: Map<string, string>;
 
@@ -42,18 +46,6 @@ function type(box: HTMLTextAreaElement, text: string): void {
   box.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-/** The stack banner-stack.ts binds once per document, so it is made once and kept. */
-function bannerStack(): HTMLElement {
-  const held = document.getElementById("banner-stack");
-  if (held !== null) {
-    return held;
-  }
-  const made = document.createElement("div");
-  made.id = "banner-stack";
-  document.body.appendChild(made);
-  return made;
-}
-
 function setVisibility(v: DocumentVisibilityState): void {
   visibility = v;
   document.dispatchEvent(new Event("visibilitychange"));
@@ -64,7 +56,7 @@ beforeEach(() => {
   visibility = "visible";
   commitMessages = new Map();
   vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-  stack = bannerStack();
+  ensurePageLine();
   host = document.createElement("div");
   document.body.append(host);
   _setReloadForTest(() => {
@@ -89,7 +81,7 @@ describe("a commit message on a page of another build", () => {
     expect(reloads).toBe(0);
 
     setVisibility("visible");
-    expect(stack.querySelector(".banner-msg")?.textContent).toBe(SAVE_FIRST);
+    expect(pageLineText()).toBe(SAVE_FIRST);
   });
 
   it("keeps holding across a repaint that carries the message into a new box", async () => {

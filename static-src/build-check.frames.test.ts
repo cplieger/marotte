@@ -14,7 +14,7 @@ import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-relo
 import { noteServerEpoch } from "./server-epoch.js";
 import { setActive, setSessions } from "./store.js";
 import { _resetForTest as resetUnsaved, unsavedOwners } from "./unsaved.js";
-import { ensureBannerStack } from "./__test-helpers__/build-skew.js";
+import { ensurePageLine } from "./__test-helpers__/build-skew.js";
 import { makeSession } from "./__test-helpers__/model.js";
 
 // scroll.ts, in the handlers' graph, binds the transcript's scroller when it loads.
@@ -66,7 +66,7 @@ function typedAnswer(text: string): HTMLTextAreaElement {
 let dock: HTMLElement;
 
 beforeEach(() => {
-  ensureBannerStack();
+  ensurePageLine();
   resetDock();
   setSessions([makeSession({ id: "c1" })]);
   setActive("c1");
