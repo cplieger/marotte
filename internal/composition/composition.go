@@ -172,7 +172,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
-	set, _ := openSettings(ctx, db, cfg, agentDirs)
+	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)
 	logctl.SetDebug(set.Now().DebugLogs)
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
 		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
@@ -270,7 +270,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
 	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
-	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db), listenerBound)
+	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db, chatsCame), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -515,6 +515,10 @@ func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.
 	})
 	if err == nil && set.Known() {
 		err = db.Asked(ctx)
+	}
+	if unasked {
+		// Also for the starts after this one: the command has done it for a restore, and nobody for a file that was copied in.
+		err = errors.Join(err, store.Remade(ctx, cfg.ConfigDir))
 	}
 	if err != nil {
 		slog.Warn("settings: whether the chats came with a restore is not known; the next start asks again", "error", err)
@@ -1168,7 +1172,10 @@ func sessionHolders(chats *chat.Store, residents *agent.Runtime) kirosession.Hol
 }
 
 // storeMadeAt is when the chats' store was made, for the session sweep, and this start when nobody knows.
-func storeMadeAt(db *store.DB) time.Time {
+func storeMadeAt(db *store.DB, chatsCame bool) time.Time {
+	if chatsCame { // the ones they took the place of can come back
+		return time.Now()
+	}
 	at, err := db.MadeAt()
 	if err != nil {
 		slog.Warn("when the chats' database was made cannot be read, so Kiro sessions from before this start stay", "error", err)

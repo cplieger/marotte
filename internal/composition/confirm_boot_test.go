@@ -247,9 +247,20 @@ func TestBuild_AsksAgainWhenItCannotTellWhereTheChatsCameFrom(t *testing.T) {
 	app.ask(t, http.MethodPost, "/api/settings/confirm", "", true)
 	app.stop()
 	testsupport.ChatSQL(t, cfg.ConfigDir, `drop table asked`)
+	made := func() string {
+		text, err := os.ReadFile(filepath.Join(cfg.ConfigDir, "chats-made"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	before := made()
 
 	app = runApp(t, cfg)
 	if status, confirmed := app.ask(t, http.MethodGet, "/api/settings", "", true); status != http.StatusOK || confirmed {
 		t.Errorf("GET = %d, confirmed %v; want false", status, confirmed)
+	}
+	if made() == before {
+		t.Error("Kiro's sessions of the chats that were here before are swept")
 	}
 }
