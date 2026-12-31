@@ -8,14 +8,28 @@ export function connectTo(build: string): void {
   route({ type: "connected", chat_id: "", payload: { build } });
 }
 
-/** The stack banner-stack.ts binds once per document, so it is made once and kept. */
-export function ensureBannerStack(): void {
-  if (document.getElementById("banner-stack") !== null) {
+/** The page's one line (page-line.ts), as index.html has it. */
+export function ensurePageLine(): void {
+  if (document.getElementById("page-line") !== null) {
     return;
   }
   const made = document.createElement("div");
-  made.id = "banner-stack";
+  made.id = "page-line";
+  made.hidden = true;
+  const text = document.createElement("span");
+  text.id = "page-line-text";
+  const button = document.createElement("button");
+  button.id = "page-line-btn";
+  made.append(text, button);
   document.body.appendChild(made);
+}
+
+/** What the line says, "" while it is hidden. */
+export function pageLineText(): string {
+  const line = document.getElementById("page-line");
+  return line === null || line.hidden
+    ? ""
+    : (document.getElementById("page-line-text")?.textContent ?? "");
 }
 
 /** Resolves after page-reload.ts has decided a reload asked before this call with no write open. */

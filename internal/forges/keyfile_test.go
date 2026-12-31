@@ -29,7 +29,7 @@ func TestKeyFile_IsMadeOnceForItsOwnerAlone(t *testing.T) {
 	if id == "" {
 		t.Error("the backups are told no name of the key")
 	}
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	h.restart(t)
 	if h.m.KeyID() != id || fileBytes(t, h.keyPath()) != bytes {
 		t.Error("a second start made another key")
@@ -42,8 +42,8 @@ func lostKey(t *testing.T) (h *harness, putBack func()) {
 	h = newHarness(t)
 	h.net.github(t)
 	h.net.gitlab(t, "gitlab.com")
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
-	h.signedIn(t, KindGitLab, "", "glpat-made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitLab, "", "glpat-made-up", "")
 	h.stop()
 	aside := filepath.Join(t.TempDir(), "key")
 	if err := os.Rename(h.keyPath(), aside); err != nil {
@@ -78,7 +78,7 @@ func TestKeyFile_MissingWithSavedSignIns(t *testing.T) {
 	assertLost("after a start")
 	NewKeeper(h.m).pass(t.Context())
 	assertLost("after a pass")
-	if rec := h.login(t, KindGitHub, "", "ghp_made-up-2", ""); rec.Code != http.StatusServiceUnavailable {
+	if rec := h.login(t, kindGitHub, "", "ghp_made-up-2", ""); rec.Code != http.StatusServiceUnavailable {
 		t.Errorf("sign-in = %d %s, want 503: it would be saved over one that can still come back", rec.Code, rec.Body)
 	}
 	if rec := h.do(t, http.MethodPut, rowPath(ghID, "/owners"), `{"owners":["acme"]}`); rec.Code != http.StatusServiceUnavailable {
@@ -113,7 +113,7 @@ func TestKeyFile_MissingForGood(t *testing.T) {
 	}
 	signedOut(t, h, ghID)
 	h.assertNothingLeft(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-2", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-2", "")
 	h.restart(t)
 	NewKeeper(h.m).pass(t.Context())
 	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {
@@ -126,7 +126,7 @@ func TestKeyFile_MissingForGood(t *testing.T) {
 func TestKeyFile_AnotherOne(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	h.stop()
 	right := fileBytes(t, h.keyPath())
 	if err := os.Remove(h.keyPath()); err != nil {
@@ -169,7 +169,7 @@ func TestKeyFile_AnotherOne(t *testing.T) {
 func TestKeyFile_Unreadable(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	h.stop()
 	writeFixture(t, h.keyPath(), "not a key")
 	h.restart(t)
@@ -186,7 +186,7 @@ func TestKeyFile_Unreadable(t *testing.T) {
 func TestSignIn_NoSecretLiesInTheConfigFolder(t *testing.T) {
 	h := newHarness(t)
 	h.net.github(t)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-secret", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-secret", "")
 	h.stop()
 	var files []string
 	if err := filepath.WalkDir(h.dir, func(path string, d os.DirEntry, err error) error {
@@ -230,7 +230,7 @@ func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
 		both.Go(func() { h.m.reload(ctx) })
 	}
 	signedOut(t, h, ghID)
-	h.signedIn(t, KindGitHub, "", "ghp_made-up-new", "")
+	h.signedIn(t, kindGitHub, "", "ghp_made-up-new", "")
 	both.Wait()
 	if ctx.Err() != nil {
 		t.Error("a repair waited for the key file that another one held")

@@ -3,10 +3,12 @@
 
 package forges
 
+import "strings"
+
 func (ForgeStatus) Values() []string {
-	return []string{"connected", "retrying", "refused", "reconnect", "unusable"}
+	return strings.Split("connected,retrying,refused,reconnect,unusable", ",")
 }
 
 func (Kind) Values() []string {
-	return []string{"github", "gitlab", "gitea", "codeberg"}
+	return strings.Split("github,gitlab,gitea,codeberg", ",")
 }

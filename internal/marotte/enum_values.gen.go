@@ -3,306 +3,308 @@
 
 package marotte
 
+import "strings"
+
 func (AlwaysAllowBlock) Values() []string {
-	return []string{"unparseable"}
+	return strings.Split("unparseable", ",")
 }
 
 func (AlwaysReach) Values() []string {
-	return []string{"chat", "step", "launching_chat", "user"}
+	return strings.Split("chat,step,launching_chat,user", ",")
 }
 
 func (AppCallDecider) Values() []string {
-	return []string{"policy", "user", "bot-floor"}
+	return strings.Split("policy,user,bot-floor", ",")
 }
 
 func (AppCallStatus) Values() []string {
-	return []string{"done", "error", "denied", "cancelled", "refused", "started", "unknown", "asking", "running"}
+	return strings.Split("done,error,denied,cancelled,refused,started,unknown,asking,running", ",")
 }
 
 func (BackgroundJobState) Values() []string {
-	return []string{"running", "completed", "failed", "cancelled", "timed_out", "outcome_unknown", "detached"}
+	return strings.Split("running,completed,failed,cancelled,timed_out,outcome_unknown,detached", ",")
 }
 
 func (BotEngineState) Values() []string {
-	return []string{"write_failing"}
+	return strings.Split("write_failing", ",")
 }
 
 func (BotState) Values() []string {
-	return []string{"draft", "active", "paused", "closed"}
+	return strings.Split("draft,active,paused,closed", ",")
 }
 
 func (CatalogReason) Values() []string {
-	return []string{"rpc", "decode"}
+	return strings.Split("rpc,decode", ",")
 }
 
 func (CatalogState) Values() []string {
-	return []string{"ready", "empty", "unavailable"}
+	return strings.Split("ready,empty,unavailable", ",")
 }
 
 func (ContextResetCause) Values() []string {
-	return []string{"session_missing", "load_failed", "empty_retry", "launching_session"}
+	return strings.Split("session_missing,load_failed,empty_retry,launching_session", ",")
 }
 
 func (DecisionKind) Values() []string {
-	return []string{"permission", "elicitation", "user_input"}
+	return strings.Split("permission,elicitation,user_input", ",")
 }
 
 func (DenialBasis) Values() []string {
-	return []string{"unparseable", "cedar-unavailable", "not-loaded", "permissions-invalid", "check-failed"}
+	return strings.Split("unparseable,cedar-unavailable,not-loaded,permissions-invalid,check-failed", ",")
 }
 
 func (EngineState) Values() []string {
-	return []string{"starting", "ready", "restarting", "down"}
+	return strings.Split("starting,ready,restarting,down", ",")
 }
 
 func (EntryKind) Values() []string {
-	return []string{"turn_open", "turn_bind", "turn_wake", "run_named", "text", "thinking", "tool_call", "tool_result", "tool_ran", "steer", "steer_ack", "steer_delivered", "steer_cleared", "plan", "compaction", "compaction_failed", "compact_asked", "safety_blocked", "model_switched", "model_routed", "model_fallback", "mode_switched", "profile_switched", "turn_revert", "context_reset", "reconciled", "turn_close", "step_graded", "job_ended", "code_review_notice", "app_call"}
+	return strings.Split("turn_open,turn_bind,turn_wake,run_named,text,thinking,tool_call,tool_result,tool_ran,steer,steer_ack,steer_delivered,steer_cleared,plan,compaction,compaction_failed,compact_asked,safety_blocked,model_switched,model_routed,model_fallback,mode_switched,profile_switched,turn_revert,context_reset,reconciled,turn_close,step_graded,job_ended,code_review_notice,app_call", ",")
 }
 
 func (ErrorCode) Values() []string {
-	return []string{"recovery_failed", "bridge_start_failed", "prompt_failed", "agent_not_found", "agent_config_error", "rate_limit", "switch_failed", "compaction_failed", "mode_not_applied", "supervised_not_applied", "memory_not_loaded", "model_not_served", "auth_token_unavailable", "tangent_merge_failed", "effort_default_not_saved", "local_child_no_tab"}
+	return strings.Split("recovery_failed,bridge_start_failed,prompt_failed,agent_not_found,agent_config_error,rate_limit,switch_failed,compaction_failed,mode_not_applied,supervised_not_applied,memory_not_loaded,model_not_served,auth_token_unavailable,tangent_merge_failed,effort_default_not_saved,local_child_no_tab", ",")
 }
 
 func (FailureKind) Values() []string {
-	return []string{"context_limit", "model_call_limit", "empty_answer", "sign_in", "sign_in_unreachable", "api_key_refused", "prompt_blocked", "gateway_key"}
+	return strings.Split("context_limit,model_call_limit,empty_answer,sign_in,sign_in_unreachable,api_key_refused,prompt_blocked,gateway_key", ",")
 }
 
 func (InterruptMode) Values() []string {
-	return []string{"steer", "queue"}
+	return strings.Split("steer,queue", ",")
 }
 
 func (KiroNoticeSeverity) Values() []string {
-	return []string{"info", "warning", "critical"}
+	return strings.Split("info,warning,critical", ",")
 }
 
 func (KnowledgeIndexingPhase) Values() []string {
-	return []string{"started", "completed"}
+	return strings.Split("started,completed", ",")
 }
 
 func (KnowledgeIndexingStatus) Values() []string {
-	return []string{"success", "failed"}
+	return strings.Split("success,failed", ",")
 }
 
 func (LoadedType) Values() []string {
-	return []string{"mcp", "tool", "skill", "steering", "overview", "unknown"}
+	return strings.Split("mcp,tool,skill,steering,overview,unknown", ",")
 }
 
 func (MCPPrewarmState) Values() []string {
-	return []string{"installing", "done", "failed"}
+	return strings.Split("installing,done,failed", ",")
 }
 
 func (ModeSwitchSource) Values() []string {
-	return []string{"user", "agent"}
+	return strings.Split("user,agent", ",")
 }
 
 func (ModelSwitchReason) Values() []string {
-	return []string{"unavailable", "repinned", "default_unavailable"}
+	return strings.Split("unavailable,repinned,default_unavailable", ",")
 }
 
 func (NoticeLevel) Values() []string {
-	return []string{"info", "warning", "error"}
+	return strings.Split("info,warning,error", ",")
 }
 
 func (NoticeOutcome) Values() []string {
-	return []string{"shown", "declined"}
+	return strings.Split("shown,declined", ",")
 }
 
 func (Origin) Values() []string {
-	return []string{"user", "workspace", "power", "bundled", "unknown"}
+	return strings.Split("user,workspace,power,bundled,unknown", ",")
 }
 
 func (PlanStatus) Values() []string {
-	return []string{"pending", "in_progress", "completed"}
+	return strings.Split("pending,in_progress,completed", ",")
 }
 
 func (PreviewHintSource) Values() []string {
-	return []string{"meta", "viewport"}
+	return strings.Split("meta,viewport", ",")
 }
 
 func (PreviewPreset) Values() []string {
-	return []string{"phone", "tablet", "desktop"}
+	return strings.Split("phone,tablet,desktop", ",")
 }
 
 func (PushKind) Values() []string {
-	return []string{"agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"}
+	return strings.Split("agent_finished,permission,pr_status,run_outcome,sign_in,bot_rule", ",")
 }
 
 func (ReadState) Values() []string {
-	return []string{"ready", "unavailable"}
+	return strings.Split("ready,unavailable", ",")
 }
 
 func (RejectionNote) Values() []string {
-	return []string{"reason", "plan_edits"}
+	return strings.Split("reason,plan_edits", ",")
 }
 
 func (RuleTestOutcome) Values() []string {
-	return []string{"fire", "skip"}
+	return strings.Split("fire,skip", ",")
 }
 
 func (RuleTestValue) Values() []string {
-	return []string{"true", "false", "unknown"}
+	return strings.Split("true,false,unknown", ",")
 }
 
 func (RuleWaitReason) Values() []string {
-	return []string{"bot_busy", "gap", "hour", "day", "bot", "not_ready"}
+	return strings.Split("bot_busy,gap,hour,day,bot,not_ready", ",")
 }
 
 func (RunAskBlocker) Values() []string {
-	return []string{"stopping", "pending", "branch_running", "unsettled", "settling"}
+	return strings.Split("stopping,pending,branch_running,unsettled,settling", ",")
 }
 
 func (RunAskRefusal) Values() []string {
-	return []string{"ask_stopping", "ask_pending", "ask_stale", "ask_gone", "ask_branch_running", "ask_unsettled", "ask_settling", "ask_unreadable", "ask_unnamed", "run_answer_pending"}
+	return strings.Split("ask_stopping,ask_pending,ask_stale,ask_gone,ask_branch_running,ask_unsettled,ask_settling,ask_unreadable,ask_unnamed,run_answer_pending", ",")
 }
 
 func (RunAskText) Values() []string {
-	return []string{"asked", "last_message", "unseen"}
+	return strings.Split("asked,last_message,unseen", ",")
 }
 
 func (RunEntryKind) Values() []string {
-	return []string{"turn", "row", "retry", "revert", "compaction"}
+	return strings.Split("turn,row,retry,revert,compaction", ",")
 }
 
 func (RunEntryOrigin) Values() []string {
-	return []string{"prompt", "queue", "tangent", "summary", "retry", "wire", "run", "carried", "rewind", "notify", "throttle", "compact"}
+	return strings.Split("prompt,queue,tangent,summary,retry,wire,run,carried,rewind,notify,throttle,compact", ",")
 }
 
 func (RunEntryState) Values() []string {
-	return []string{"pending", "paused", "held", "offered", "in_kas", "starting", "running", "stopping", "closing"}
+	return strings.Split("pending,paused,held,offered,in_kas,starting,running,stopping,closing", ",")
 }
 
 func (RunLaunchRefusal) Values() []string {
-	return []string{"chat_required", "chat_not_found", "chat_closed", "chat_session_unavailable", "chat_autonomous", "chat_no_folder", "recipe_busy", "source_required", "recipe_unknown", "agent_name_invalid", "agent_prompt_required", "launch_refused"}
+	return strings.Split("chat_required,chat_not_found,chat_closed,chat_session_unavailable,chat_autonomous,chat_no_folder,recipe_busy,source_required,recipe_unknown,agent_name_invalid,agent_prompt_required,launch_refused", ",")
 }
 
 func (RunNodeStatus) Values() []string {
-	return []string{"pending", "running", "paused", "completed", "failed", "aborted", "skipped"}
+	return strings.Split("pending,running,paused,completed,failed,aborted,skipped", ",")
 }
 
 func (RunProgressKind) Values() []string {
-	return []string{"node_start", "node_complete", "node_paused", "loop_iteration", "watch_poll", "paused", "steps_queued", "silence"}
+	return strings.Split("node_start,node_complete,node_paused,loop_iteration,watch_poll,paused,steps_queued,silence", ",")
 }
 
 func (RunStandingKind) Values() []string {
-	return []string{"step", "watch", "pass_limit"}
+	return strings.Split("step,watch,pass_limit", ",")
 }
 
 func (RunStatus) Values() []string {
-	return []string{"running", "paused", "completed", "failed", "aborted", "cancelled"}
+	return strings.Split("running,paused,completed,failed,aborted,cancelled", ",")
 }
 
 func (RunStepEndRefusal) Values() []string {
-	return []string{"step_not_paused", "step_unnamed"}
+	return strings.Split("step_not_paused,step_unnamed", ",")
 }
 
 func (RunStepEndStatus) Values() []string {
-	return []string{"completed", "failed"}
+	return strings.Split("completed,failed", ",")
 }
 
 func (RunStepMessageRefusal) Values() []string {
-	return []string{"not_started", "finished", "run_paused", "busy", "waits_on_run", "full", "hook_blocked"}
+	return strings.Split("not_started,finished,run_paused,busy,waits_on_run,full,hook_blocked", ",")
 }
 
 func (RunStepMessageVerb) Values() []string {
-	return []string{"steer", "answer", "prompt"}
+	return strings.Split("steer,answer,prompt", ",")
 }
 
 func (RunStepTranscriptState) Values() []string {
-	return []string{"ready", "gone", "unavailable"}
+	return strings.Split("ready,gone,unavailable", ",")
 }
 
 func (RunWaitAfter) Values() []string {
-	return []string{"running", "starting", "next", "turns", "held", "paused", "bot_paused"}
+	return strings.Split("running,starting,next,turns,held,paused,bot_paused", ",")
 }
 
 func (RunWant) Values() []string {
-	return []string{"either", "prompt"}
+	return strings.Split("either,prompt", ",")
 }
 
 func (SafetyStatus) Values() []string {
-	return []string{"idle", "formalizing", "evaluating", "blocked", "error"}
+	return strings.Split("idle,formalizing,evaluating,blocked,error", ",")
 }
 
 func (SendNowKind) Values() []string {
-	return []string{"stop", "now"}
+	return strings.Split("stop,now", ",")
 }
 
 func (SendVerb) Values() []string {
-	return []string{"prompt", "steer", "queue"}
+	return strings.Split("prompt,steer,queue", ",")
 }
 
 func (SettledBy) Values() []string {
-	return []string{"user", "unattended", "moot", "ended", "steer"}
+	return strings.Split("user,unattended,moot,ended,steer", ",")
 }
 
 func (SignInCause) Values() []string {
-	return []string{"provider_unreachable", "rejected", "refused", "api_key_refused"}
+	return strings.Split("provider_unreachable,rejected,refused,api_key_refused", ",")
 }
 
 func (SignInState) Values() []string {
-	return []string{"ok", "failing", "signed_out", "none"}
+	return strings.Split("ok,failing,signed_out,none", ",")
 }
 
 func (SlashCommandKind) Values() []string {
-	return []string{"steering", "prompt", "goal"}
+	return strings.Split("steering,prompt,goal", ",")
 }
 
 func (SpecDocRole) Values() []string {
-	return []string{"requirements", "design", "tasks", "other"}
+	return strings.Split("requirements,design,tasks,other", ",")
 }
 
 func (SteerOrigin) Values() []string {
-	return []string{"user", "agent", "parent", "step", "peer"}
+	return strings.Split("user,agent,parent,step,peer", ",")
 }
 
 func (SteerReason) Values() []string {
-	return []string{"restart", "boundary", "hook_blocked"}
+	return strings.Split("restart,boundary,hook_blocked", ",")
 }
 
 func (SteerRowState) Values() []string {
-	return []string{"queued", "delivering", "unsent", "removed"}
+	return strings.Split("queued,delivering,unsent,removed", ",")
 }
 
 func (SteerState) Values() []string {
-	return []string{"read", "dropped"}
+	return strings.Split("read,dropped", ",")
 }
 
 func (StopReason) Values() []string {
-	return []string{"end_turn", "cancelled", "interrupted", "refusal", "unknown", "error", "content_filtered", "max_tokens", "max_turn_requests", "tool_use", "unterminated"}
+	return strings.Split("end_turn,cancelled,interrupted,refusal,unknown,error,content_filtered,max_tokens,max_turn_requests,tool_use,unterminated", ",")
 }
 
 func (TabKind) Values() []string {
-	return []string{"chat", "editor", "run", "subagent", "settings", "git", "files", "docs", "spec", "web"}
+	return strings.Split("chat,editor,run,subagent,settings,git,files,docs,spec,web", ",")
 }
 
 func (ToolKind) Values() []string {
-	return []string{"execute", "shell", "read", "search", "fetch", "edit", "think", "hook", "steering", "write", "delete", "move", "command", "browser", "switch_mode", "mcp", "other"}
+	return strings.Split("execute,shell,read,search,fetch,edit,think,hook,steering,write,delete,move,command,browser,switch_mode,mcp,other", ",")
 }
 
 func (ToolStatus) Values() []string {
-	return []string{"pending", "in_progress", "completed", "failed", "aborted"}
+	return strings.Split("pending,in_progress,completed,failed,aborted", ",")
 }
 
 func (TurnOpenSourceName) Values() []string {
-	return []string{"prompt", "wire_turn_start", "empty_retry", "event", "revert", "workflow_step"}
+	return strings.Split("prompt,wire_turn_start,empty_retry,event,revert,workflow_step", ",")
 }
 
 func (TurnOutcome) Values() []string {
-	return []string{"running", "completed", "cancelled", "interrupted", "failed", "refused", "unknown", "empty"}
+	return strings.Split("running,completed,cancelled,interrupted,failed,refused,unknown,empty", ",")
 }
 
 func (TurnRevertCause) Values() []string {
-	return []string{"rewind"}
+	return strings.Split("rewind", ",")
 }
 
 func (TurnSeverity) Values() []string {
-	return []string{"running", "clean", "stopped", "broken"}
+	return strings.Split("running,clean,stopped,broken", ",")
 }
 
 func (WakeNote) Values() []string {
-	return []string{"network", "network_lost", "repeat_cap"}
+	return strings.Split("network,network_lost,repeat_cap", ",")
 }
 
 func (WakeReason) Values() []string {
-	return []string{"step_message", "run_finished", "rewake", "job_ended", "job_check_in", "unknown"}
+	return strings.Split("step_message,run_finished,rewake,job_ended,job_check_in,unknown", ",")
 }

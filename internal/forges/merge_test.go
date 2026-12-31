@@ -89,7 +89,7 @@ func atGitHub(t *testing.T, prs ...*githubtest.PullRequest) (*pullsAt, *githubte
 		}
 		f.Pulls.Add("alice/app", pr)
 	}
-	p.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+	p.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	return p, f
 }
 
@@ -252,7 +252,7 @@ func atGitLab(t *testing.T, trains bool, mr *gitlabtest.MergeRequest) *pullsAt {
 	mr.IID, mr.State, mr.HeadSHA, mr.SourceBranch, mr.TargetBranch = 3, "opened", headOf(3), "topic-3", "main"
 	mr.Title, mr.Author, mr.SourceProject = "Change", "alice", "alice/app"
 	f.MergeRequests.Add(42, mr)
-	p.signedIn(t, KindGitLab, "", "glpat-made-up", "")
+	p.signedIn(t, kindGitLab, "", "glpat-made-up", "")
 	return p
 }
 
@@ -322,7 +322,7 @@ func TestMerge_Gitea(t *testing.T) {
 				Number: 3, Title: "Change", State: "open", Author: "alice", HeadRef: "topic-3", HeadSHA: headOf(3), BaseRef: "main", Mergeable: true,
 				CreatedAt: fillBase, UpdatedAt: fillBase,
 			})
-			p.signedIn(t, KindGitea, "git.test", "made-up", "")
+			p.signedIn(t, kindGitea, "git.test", "made-up", "")
 			if row := p.row(t, 3); row.Action.MergePath != "direct" || row.Action.MergeBlocked != "none" {
 				t.Errorf("row = %+v, want one that merges directly with nothing in its way", row.Action)
 			}

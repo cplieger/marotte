@@ -7,7 +7,7 @@ import type { RevalidateContext, TabRevalidateContext, WorkerHost } from "@cplie
 
 import { BUS_FRAME_GAP, BUS_PAGE_RESUMED, BUS_RECONCILE, onBus } from "./bus.js";
 import { _resetForTest as resetBuildCheck } from "./build-check.js";
-import { ensureBannerStack } from "./__test-helpers__/build-skew.js";
+import { ensurePageLine } from "./__test-helpers__/build-skew.js";
 import { queueFrame } from "./frame-dispatch.js";
 import { stamp, statementStamp } from "./turn-liveness.js";
 import { readsStopped, _resetForTest as resetReadGate, stopReads } from "./read-gate.js";
@@ -1798,7 +1798,7 @@ describe("attached to a worker host", () => {
   });
 
   it("the host's stream reconnecting to another process stops this tab's reads, reconciles nothing and takes this tab off it, which stops the stream", async () => {
-    ensureBannerStack();
+    ensurePageLine();
     setSessions([makeSession("c1", { residency: "loaded" })]);
     scripted.respond("/api/sync", () => json({ epoch: EPOCH_B, head: "0", must_refetch: true }));
     const conn = await connectHosted();
@@ -2174,7 +2174,7 @@ describe("a server process other than the page's", () => {
   }
 
   beforeEach(() => {
-    ensureBannerStack();
+    ensurePageLine();
   });
 
   it("named by a hello stops reads", () => {

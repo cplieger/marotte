@@ -416,14 +416,13 @@ describe("rename chat", () => {
     expect(renameDispatch).not.toHaveBeenCalled();
   });
 
-  it("names the chat when it refuses an empty name", async () => {
+  it("sends an empty name, which gives the chat its automatic one back", async () => {
     const { card } = await mountMenu();
     clickRow(card, "Rename chat");
     const input = card.querySelector<HTMLInputElement>('input[aria-label="Chat name"]')!;
     input.value = "   ";
     input.form!.requestSubmit();
-    expect(renameDispatch).not.toHaveBeenCalled();
-    expect(chatNotice).toHaveBeenCalledWith("c-active", "Type a name first", "error");
+    expect(renameDispatch).toHaveBeenCalledWith({ chatID: "c-active", name: "" });
   });
 });
 

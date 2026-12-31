@@ -30,21 +30,21 @@ func TestCapabilitiesRoute_SaysHowEachSiteRunsChecksAgain(t *testing.T) {
 		kind          Kind
 		whole         bool
 	}{
-		{name: "GitHub", kind: KindGitHub, support: "unknown", open: func(t *testing.T, n *internet) { n.github(t) }},
-		{name: "GitLab", kind: KindGitLab, support: "unknown", open: func(t *testing.T, n *internet) { n.gitlab(t, "gitlab.com") }},
-		{name: "Gitea", kind: KindGitea, host: "git.test", support: "yes", open: func(t *testing.T, n *internet) {
+		{name: "GitHub", kind: kindGitHub, support: "unknown", open: func(t *testing.T, n *internet) { n.github(t) }},
+		{name: "GitLab", kind: kindGitLab, support: "unknown", open: func(t *testing.T, n *internet) { n.gitlab(t, "gitlab.com") }},
+		{name: "Gitea", kind: kindGitea, host: "git.test", support: "yes", open: func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductGitea).SetVersion("1.26.0")
 		}},
-		{name: "Gitea before 1.26", kind: KindGitea, host: "git.test", support: "no", open: func(t *testing.T, n *internet) {
+		{name: "Gitea before 1.26", kind: kindGitea, host: "git.test", support: "no", open: func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductGitea).SetVersion("1.25.4")
 		}},
-		{name: "Forgejo", kind: KindGitea, host: "git.test", support: "yes", whole: true, open: func(t *testing.T, n *internet) {
+		{name: "Forgejo", kind: kindGitea, host: "git.test", support: "yes", whole: true, open: func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductForgejo).SetVersion("17.0.1+gitea-1.22.0")
 		}},
-		{name: "Forgejo before 17", kind: KindGitea, host: "git.test", support: "no", whole: true, open: func(t *testing.T, n *internet) {
+		{name: "Forgejo before 17", kind: kindGitea, host: "git.test", support: "no", whole: true, open: func(t *testing.T, n *internet) {
 			n.gitea(t, "git.test", forgeapi.ProductForgejo).SetVersion("16.0.7+gitea-1.22.0")
 		}},
-		{name: "Codeberg", kind: KindCodeberg, support: "yes", whole: true, open: func(t *testing.T, n *internet) {
+		{name: "Codeberg", kind: kindCodeberg, support: "yes", whole: true, open: func(t *testing.T, n *internet) {
 			n.gitea(t, "codeberg.org", forgeapi.ProductForgejo)
 		}},
 	}

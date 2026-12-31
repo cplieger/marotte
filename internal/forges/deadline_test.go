@@ -28,7 +28,7 @@ func TestSignIn_ASiteThatNeverAnswersEndsInTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := harnessIn(t, home, n)
 		start := time.Now()
-		rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+		rec := h.login(t, kindGitHub, "", "ghp_made-up", "")
 		if took := time.Since(start); took >= browserWaits {
 			t.Errorf("the answer took %v, longer than the browser waits", took)
 		}
@@ -45,7 +45,7 @@ func TestSignIn_ManySlowReadsEndInTimeToo(t *testing.T) {
 	inBubble(t, nil, func(t *testing.T, h *harness, _ *oauth) {
 		h.net.put("api.github.com", slowly{h.net.hosts["api.github.com"], 7 * time.Second})
 		start := time.Now()
-		rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+		rec := h.login(t, kindGitHub, "", "ghp_made-up", "")
 		if took := time.Since(start); took >= browserWaits {
 			t.Errorf("the answer took %v, longer than the browser waits", took)
 		}
@@ -72,14 +72,14 @@ func (s slowly) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestMutations_BehindAnotherChangeAreBusy(t *testing.T) {
 	inBubble(t, nil, func(t *testing.T, h *harness, _ *oauth) {
-		h.signedIn(t, KindGitHub, "", "ghp_made-up", "")
+		h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 		unlock, err := h.m.locks.Lock(t.Context(), ghID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer unlock()
 		for name, do := range map[string]func() int{
-			"a sign-in":  func() int { return h.login(t, KindGitHub, "", "ghp_made-up-2", "").Code },
+			"a sign-in":  func() int { return h.login(t, kindGitHub, "", "ghp_made-up-2", "").Code },
 			"a sign-out": func() int { return h.do(t, http.MethodDelete, githubRowPath, "").Code },
 			"its owners": func() int {
 				return h.do(t, http.MethodPut, rowPath(ghID, "/owners"), `{"owners":["acme"]}`).Code
@@ -119,7 +119,7 @@ func TestSignIn_OneRequestOutOfTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := harnessIn(t, home, n)
 		h.m.deadlines = mutationDeadlines{total: time.Hour, reserve: time.Second}
-		rec := h.login(t, KindGitHub, "", "ghp_made-up", "")
+		rec := h.login(t, kindGitHub, "", "ghp_made-up", "")
 		if body := decodeBody(t, rec); rec.Code != http.StatusGatewayTimeout || body["code"] != codeSignInTimedOut {
 			t.Errorf("sign-in = %d %v, want 504 %s", rec.Code, body, codeSignInTimedOut)
 		}

@@ -6,7 +6,7 @@
 // rollback's included.
 
 import { effect, signal, untracked } from "@cplieger/reactive";
-import { GLOBAL_BANNER, clearBannerCodes, ensureBound, showBanner } from "./banner-stack.js";
+import { _resetForTest as resetPageLine, sayReload } from "./page-line.js";
 import { reloadPage } from "./page-reload.js";
 import { _resetForTest as resetReadGate, readsStopped, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
@@ -14,7 +14,6 @@ import { _resetForTest as forgetServerEpoch, setEpochChangeSink } from "./server
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
 import type { ServerEvent } from "./types.js";
 
-const BANNER_CODE = "build-skew";
 const UPDATED = "marotte was updated. Reload to keep working.";
 const SAVE_FIRST = "marotte was updated. Save your changes, then reload.";
 const RESTARTED = "marotte restarted. Reload to keep working.";
@@ -39,7 +38,7 @@ export function checkingBuild(route: (evt: ServerEvent) => boolean): (evt: Serve
 
 /**
  * Compare the server's build with the one this page was compiled from. "" is a server that embeds
- * no bundle, which claims nothing. A server back on this page's build changes only the banner's
+ * no bundle, which claims nothing. A server back on this page's build changes only the line's
  * sentence: it is another process, so the page still reloads.
  */
 function noteServerBuild(build: string): void {
@@ -54,7 +53,7 @@ function noteServerBuild(build: string): void {
 
 setEpochChangeSink(enterSkew);
 
-function bannerText(held: boolean): string {
+function reloadText(held: boolean): string {
   if (buildSkewed.value) {
     return held ? SAVE_FIRST : UPDATED;
   }
@@ -70,16 +69,11 @@ function enterSkew(): void {
   // A form that leaves the page fires no input event, so its hold is asked again on removal.
   removals = new MutationObserver(recheckUnsaved);
   removals.observe(document.body, { childList: true, subtree: true });
-  // Bound here, outside the effect: a bindList created inside a run is disposed with it.
-  ensureBound();
   unwatch = effect(() => {
-    const text = bannerText(unsavedOwners().length > 0);
+    const text = reloadText(unsavedOwners().length > 0);
     untracked(() => {
-      showBanner(GLOBAL_BANNER, BANNER_CODE, text, "warning", false, {
-        label: "Reload",
-        onClick: () => {
-          void reloadPage("person", () => true);
-        },
+      sayReload(text, () => {
+        void reloadPage("person", () => true);
       });
       reloadIfHidden();
     });
@@ -87,7 +81,7 @@ function enterSkew(): void {
 }
 
 // A field changed by code fires no event, so the owners are asked again here: on a return to
-// visible no reload decision runs to ask them, and the banner's text depends on them.
+// visible no reload decision runs to ask them, and the line's text depends on them.
 function onVisibility(): void {
   recheckUnsaved();
   reloadIfHidden();
@@ -104,14 +98,14 @@ function mayReloadItself(): boolean {
   return document.visibilityState === "hidden" && bootMode() !== "reduced";
 }
 
-// deadset:ignore DS1102 -- test seam: resets the skew state, its watchers, the banner and the reads
+// deadset:ignore DS1102 -- test seam: resets the skew state, its watchers, the line and the reads
 export function _resetForTest(): void {
   unwatch?.();
   unwatch = null;
   removals?.disconnect();
   removals = null;
   document.removeEventListener("visibilitychange", onVisibility);
-  clearBannerCodes(GLOBAL_BANNER, [BANNER_CODE]);
+  resetPageLine();
   buildSkewed.value = false;
   forgetServerEpoch();
   resetReadGate();

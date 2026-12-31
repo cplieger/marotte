@@ -402,9 +402,9 @@ func TestRaceStoppedReportsObservedMapping(t *testing.T) {
 		name, editor, detail string
 		want                 MappingState
 	}{
-		{name: "without the Include", editor: "User backup\n", want: MappingOverridden, detail: "user"},
-		{name: "with the Include", editor: "Include config.d/*.conf\n", want: MappingVerified},
-		{name: "unevaluable", editor: "Match exec true\n", want: MappingUnverified, detail: "marotte cannot evaluate config"},
+		{name: "without the Include", editor: "User backup\n", want: mappingOverridden, detail: "user"},
+		{name: "with the Include", editor: "Include config.d/*.conf\n", want: mappingVerified},
+		{name: "unevaluable", editor: "Match exec true\n", want: mappingUnverified, detail: "marotte cannot evaluate config"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -430,7 +430,7 @@ func TestRaceStoppedReportsObservedMapping(t *testing.T) {
 			if !strings.Contains(ie.MappingDetail, tc.detail) {
 				t.Errorf("mapping_detail = %q, want it to name %q", ie.MappingDetail, tc.detail)
 			}
-			body := refusalBody(errConfigChanged, ReasonConfigChanged, err)
+			body := refusalBody(errConfigChanged, reasonConfigChanged, err)
 			if body.Mapping != tc.want || body.MappingDetail != ie.MappingDetail {
 				t.Errorf("answer mapping = %q %q, want %q %q", body.Mapping, body.MappingDetail, tc.want, ie.MappingDetail)
 			}
@@ -483,7 +483,7 @@ func TestDisplacedFullReportedUntilAdmitted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Problem{Code: ProblemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: 4, Bytes: 16}
+	want := Problem{Code: problemDisplacedFull, Subject: privDirName + "/" + privDisplaced, Count: 4, Bytes: 16}
 	if !slices.Contains(v.Problems, want) {
 		t.Errorf("problems = %+v, want %+v", v.Problems, want)
 	}
@@ -499,7 +499,7 @@ func TestDisplacedFullReportedUntilAdmitted(t *testing.T) {
 		t.Fatalf("second save after deleting a slot: %v", err)
 	}
 	for _, p := range v.Problems {
-		if p.Code == ProblemDisplacedFull {
+		if p.Code == problemDisplacedFull {
 			t.Errorf("displaced_full still reported after an admitted write: %+v", p)
 		}
 	}

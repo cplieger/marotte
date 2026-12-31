@@ -19,7 +19,7 @@ func TestMissingAccounts_NamesEachTriggerOnAnAccountThatIsNotHereAndKeepsIt(t *t
 	got := MissingAccounts(&f, []rule.Account{{ID: "github:github.com"}})
 
 	want := []Notice{{
-		Field: "rules[1].triggers[2].git.connection", Code: NoticeAccount,
+		Field: "rules[1].triggers[2].git.connection", Code: noticeAccount,
 		Text: "This rule watches the account at git.example.com:3000, which this marotte does not have. " +
 			"Connect it under Integrations in Settings, or pick another account.",
 	}}

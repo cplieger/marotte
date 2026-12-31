@@ -6,7 +6,12 @@ import { mountNewDocButton } from "./docs-new.js";
 import { resetActionFramework } from "./actions/__test-helpers__/action-test-setup.js";
 import { _resetForTest } from "./build-check.js";
 import { _resetForTest as resetPageReload, _setReloadForTest } from "./page-reload.js";
-import { connectTo, nextTask } from "./__test-helpers__/build-skew.js";
+import {
+  connectTo,
+  ensurePageLine,
+  nextTask,
+  pageLineText,
+} from "./__test-helpers__/build-skew.js";
 
 const CREATE = "/api/workspace/kiro-docs/new";
 
@@ -592,17 +597,12 @@ describe("the spec form", () => {
 describe("an open form on a page of another build", () => {
   let reloads = 0;
   let visibility: DocumentVisibilityState = "visible";
-  let stack: HTMLElement;
 
   beforeEach(() => {
     reloads = 0;
     visibility = "visible";
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
-    stack =
-      document.getElementById("banner-stack") ??
-      document.body.appendChild(
-        Object.assign(document.createElement("div"), { id: "banner-stack" }),
-      );
+    ensurePageLine();
     _setReloadForTest(() => {
       reloads++;
     });
@@ -626,9 +626,7 @@ describe("an open form on a page of another build", () => {
     connectTo("ffffffffffffffff");
     await nextTask();
     expect(reloads).toBe(0);
-    expect(stack.querySelector(".banner-msg")?.textContent).toBe(
-      "marotte was updated. Save your changes, then reload.",
-    );
+    expect(pageLineText()).toBe("marotte was updated. Save your changes, then reload.");
 
     button()?.click();
     await vi.waitFor(() => {

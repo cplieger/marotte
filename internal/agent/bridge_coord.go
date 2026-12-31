@@ -1642,9 +1642,6 @@ func dropUnservedModel(c *marotte.Chat) unservedSelection {
 	return dropped
 }
 
-// kasPlaceholderTitle is the title KAS gives every new session.
-const kasPlaceholderTitle = "New Session"
-
 // A user name is re-applied when KAS has not latched it; a session renamed elsewhere names a chat
 // with no user name of its own, without the model-output shape rules.
 func reconcileUserName(c *marotte.Chat, stored string, setByUser bool) (renameTo string) {
@@ -1655,9 +1652,8 @@ func reconcileUserName(c *marotte.Chat, stored string, setByUser bool) (renameTo
 		return c.Name
 	}
 	if setByUser {
-		if title := translate.SanitizeTitle(stored); title != "" && title != kasPlaceholderTitle {
-			c.Name = title
-			c.NameSetByUser = true
+		if title := translate.SanitizeTitle(stored); title != "" && title != translate.KASDefaultSessionTitle {
+			c.SetUserName(title)
 		}
 		return ""
 	}
