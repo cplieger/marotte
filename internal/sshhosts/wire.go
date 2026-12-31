@@ -266,6 +266,7 @@ const (
 	ReasonIncludeMissing    Reason = "include_missing"
 	ReasonConfigWriteFailed Reason = "config_write_failed"
 	ReasonSSHUnavailable    Reason = "ssh_unavailable"
+	reasonOff               Reason = "ssh_off"
 	ReasonResolveFailed     Reason = "resolve_failed"
 	ReasonKeyMoved          Reason = "key_moved"
 	ReasonStateMoved        Reason = "state_moved"
