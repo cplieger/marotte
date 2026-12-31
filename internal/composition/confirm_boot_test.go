@@ -196,10 +196,12 @@ func TestBuild_WhoHasToConfirm(t *testing.T) {
 		t.Errorf("a start on what %q restored is not asked; the list was %s", names, list)
 	}
 
-	left := stampConfig(t)
-	writeFixture(t, filepath.Join(chatsDir(left.ConfigDir), "c-old", "bot.json"), "{}")
-	if confirmed(left) {
-		t.Error("a start beside a Bot's folder is not asked")
+	for _, sign := range []string{"chats/c-old/bot.json", "config.json"} {
+		left := stampConfig(t)
+		writeFixture(t, filepath.Join(left.ConfigDir, sign), "{}")
+		if confirmed(left) {
+			t.Errorf("a start beside %s is not asked", sign)
+		}
 	}
 }
 

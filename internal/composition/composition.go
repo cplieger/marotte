@@ -509,7 +509,8 @@ func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.
 	unasked, err := db.Unasked(ctx)
 	unasked = unasked || err != nil
 	set = settings.Open(ctx, db.Setup(), dirs, settings.Past{
-		HasData: !db.Created() || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)),
+		// The file of the version before counts as a sign alone.
+		HasData: !db.Created() || isThere(filepath.Join(cfg.ConfigDir, "config.json")) || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)),
 		Unasked: unasked,
 	})
 	if err == nil && set.Known() {
@@ -519,6 +520,11 @@ func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.
 		slog.Warn("settings: whether the chats came with a restore is not known; the next start asks again", "error", err)
 	}
 	return set, unasked
+}
+
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // holdsAnything reports whether dir has an entry; in doubt it does.
