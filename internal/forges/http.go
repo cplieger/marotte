@@ -24,6 +24,7 @@ type HTTPHandler struct {
 	manager *Manager
 	// poller holds the pull-request inventory and runs its cycles.
 	poller *PRStatusPoller
+	merges heldMerges
 }
 
 // NewHTTPHandler builds an HTTPHandler over m, whose notify announces every

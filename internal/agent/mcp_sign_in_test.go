@@ -749,7 +749,7 @@ func awaitLaneAnswer(t *testing.T, lane *fakeBridge, id int64) fakeResponse {
 func TestSignIn_AnEarlierAttemptsLateFailureLeavesTheNextOneAlone(t *testing.T) {
 	t.Parallel()
 	h, lane := signInHub(t, "linear")
-	late := make(chan struct{})
+	asked, late := make(chan struct{}), make(chan struct{})
 	resets := 0
 	lane.mu.Lock()
 	lane.onCallFails = func(method string, _ map[string]any) (json.RawMessage, []*marotte.RPCResponse, bool, error) {
@@ -763,6 +763,7 @@ func TestSignIn_AnEarlierAttemptsLateFailureLeavesTheNextOneAlone(t *testing.T) 
 		if !first {
 			return nil, nil, false, nil
 		}
+		close(asked)
 		<-late
 		return nil, nil, false, errors.New("the first attempt's reset timed out")
 	}
@@ -771,7 +772,7 @@ func TestSignIn_AnEarlierAttemptsLateFailureLeavesTheNextOneAlone(t *testing.T) 
 	if code, body := postSignIn(h, "linear"); code != http.StatusAccepted {
 		t.Fatalf("first sign-in = %d %s, want 202", code, body)
 	}
-	awaitResets(t, lane, 1)
+	<-asked // the lane lists a call before it is made, and the second one could overtake the first
 	reportMCP(t, h, sessionOf("linear"), awaitingSignIn("linear", marotte.MCPSource{}))
 	if code, body := postSignIn(h, "linear"); code != http.StatusAccepted {
 		t.Fatalf("second sign-in = %d %s, want 202", code, body)
