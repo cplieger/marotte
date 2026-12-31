@@ -15,11 +15,9 @@ func countsLosses(chats *chat.Store, runs *kirosession.Reaper, removes bool) fun
 	return func(ctx context.Context, days int) (lost settingsapi.Loss, err error) {
 		cutoff := time.Now().Add(settingsapi.SpareTime).AddDate(0, 0, -days)
 		if removes {
-			if err = loseRuns(runs, cutoff, &lost); err != nil {
-				return lost, err
-			}
+			err = loseRuns(runs, cutoff, &lost)
 		}
-		if days > 0 { // with 0 a chat goes at its close, and none by age
+		if err == nil && days > 0 { // with 0 a chat goes at its close, and none by age
 			err = loseChats(ctx, chats, runs, cutoff, &lost)
 		}
 		return lost, err

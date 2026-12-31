@@ -2,6 +2,7 @@
 // library's, not marotte's wire.
 
 import { apiGet, apiPostTypedOrError } from "./api-client.js";
+import { seg } from "./path-segment.js";
 
 export type Values = Readonly<Record<string, unknown>>;
 
@@ -52,7 +53,7 @@ export function decodeSections(data: unknown): SectionList {
 
 /** The values of a section, or null when they cannot be read. */
 export async function readSection(name: string): Promise<Values | null> {
-  const answer: unknown = await apiGet(`/api/settings/${encodeURIComponent(name)}`);
+  const answer: unknown = await apiGet(`/api/settings/${seg(name)}`);
   return isRecord(answer) && isRecord(answer["value"]) ? answer["value"] : null;
 }
 

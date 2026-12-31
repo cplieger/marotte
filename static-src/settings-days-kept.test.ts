@@ -7,6 +7,7 @@ import { settingsPayload } from "./__test-helpers__/settings.js";
 import { patchSettings, settingsAsShown } from "./persist.js";
 import { applyGeneralPanel, initGeneralPanelControls } from "./settings.js";
 import type * as Persist from "./persist.js";
+import type * as FewerDays from "./settings-fewer-days.js";
 
 const m = vi.hoisted(() => ({ agrees: vi.fn(() => Promise.resolve(true)) }));
 vi.mock("./persist.js", async (importOriginal) => ({
@@ -15,7 +16,10 @@ vi.mock("./persist.js", async (importOriginal) => ({
   settingsAsShown: vi.fn(() => null),
 }));
 
-vi.mock("./settings-fewer-days.js", () => ({ agreesToFewerDays: m.agrees }));
+vi.mock("./settings-fewer-days.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof FewerDays>()),
+  agreesToFewerDays: m.agrees,
+}));
 
 const host = document.createElement("div");
 
