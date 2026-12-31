@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/cplieger/forgeapi/v3"
 )
@@ -26,6 +28,9 @@ type mergeSite struct {
 	status    forgeapi.MergeStatus
 	target    mergeTarget
 	answer    mergeAnswer
+	// ends are what MergeEnd answers in turn, and asked the tickets it was asked with.
+	ends      []mergeAnswer
+	asked     []forgeapi.MergeTicket
 	requests  []confirmed
 	repos     []forgeapi.RepoRef
 	prs       []forgeapi.PRRef
@@ -44,6 +49,13 @@ func (c *mergeSite) Merge(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.
 	c.repos = append(c.repos, repo)
 	c.prs = append(c.prs, pr)
 	return c.answer, c.err
+}
+
+func (c *mergeSite) MergeEnd(_ context.Context, _ forgeapi.RepoRef, _ forgeapi.PRRef, _ int64, t forgeapi.MergeTicket) (mergeAnswer, error) {
+	c.asked = append(c.asked, t)
+	end := c.ends[0]
+	c.ends = c.ends[1:]
+	return end, nil
 }
 
 func (c *mergeSite) MergeStatus(_ context.Context, repo forgeapi.RepoRef, pr forgeapi.PRRef, forgeID int64) (forgeapi.MergeStatus, error) {
@@ -355,6 +367,67 @@ func TestMergeRoute_ALostAnswerInARefusalReadsTheListAgain(t *testing.T) {
 			t.Errorf("%s: asked to read the list again = %v, want %v", code, p.cycles.asked, want)
 		}
 	}
+}
+
+// GitHub takes a merge and can give it up a moment later. Each read after that says why, and the site is asked no more. The
+// next try begins anew.
+func TestMergeRoute_TellsWhyAnAcceptedMergeDidNotHappen(t *testing.T) {
+	const body = `{"intent":"default","strategy":"squash","head_sha":"` + mergeHead + `","target_branch":"main","repo_forge_id":42,"merge_path":"direct"}`
+	core := &mergeSite{
+		answer: mergeAnswer{state: "accepted", place: noPlace, ticket: "first"},
+		status: forgeapi.MergeStatus{State: forgeapi.PRStateOpen},
+		ends: []mergeAnswer{
+			{state: "accepted", ticket: "second"},
+			{state: "refused", refusal: &forgeapi.Error{Code: forgeapi.CodeMergeRefused, Message: "a check of the branch failed"}},
+		},
+	}
+	mux := mergeMux(t, githubMergeRow(), core)
+	read := func(n string) any {
+		return decodeBody(t, getRoute(t, mux, githubMergeRow().mergePath(n)+"?merge_path=direct&repo_forge_id=42"))["refused"]
+	}
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code != http.StatusOK {
+		t.Fatalf("POST merge = %d %s", rec.Code, rec.Body)
+	}
+
+	const why = "a check of the branch failed"
+	got := []any{read("16"), read("15"), read("15"), read("15")}
+	if want := []any{nil, nil, why, why}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the reads of another pull request, and of this one three times, say %v, want %v", got, want)
+	}
+	if want := []forgeapi.MergeTicket{"first", "second"}; !slices.Equal(core.asked, want) {
+		t.Errorf("the site was asked with %q, want %q", core.asked, want)
+	}
+
+	core.answer = mergeAnswer{refusal: &forgeapi.Error{Code: forgeapi.CodeMergeRefused, Message: "the branch moved"}}
+	if rec := sendRoute(t, mux, http.MethodPost, githubMergeRow().mergePath("15"), body); rec.Code == http.StatusOK {
+		t.Fatalf("Setup: POST merge = %d %s, want it refused at once", rec.Code, rec.Body)
+	}
+	if got := read("15"); got != nil {
+		t.Errorf("after the next try the read says %v, want nothing of the one before", got)
+	}
+}
+
+// An answer about an older try comes late, after the next one began, and changes nothing of it.
+func TestHeldMerges_ALateAnswerLeavesTheNextTryAlone(t *testing.T) {
+	var h heldMerges
+	h.begin("pr", "first")
+	was := h.of("pr")
+	h.begin("pr", "second")
+	h.learn("pr", was, heldMerge{at: was.at, refused: "too late"})
+	if got := h.of("pr"); got.ticket != "second" || got.refused != "" {
+		t.Errorf("held = %+v, want the second try as it began", got)
+	}
+}
+
+func TestHeldMerges_AnswerNothingAfterAnHour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var h heldMerges
+		h.begin("pr", "first")
+		time.Sleep(askedFor + time.Second)
+		if got := h.of("pr"); got != (heldMerge{}) {
+			t.Errorf("held = %+v, want nothing after an hour", got)
+		}
+	})
 }
 
 func TestMergeStatusRoute_AnswersMergedAndItsPlace(t *testing.T) {

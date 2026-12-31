@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"sync"
 	"sync/atomic"
 
 	"github.com/cplieger/forgeapi/forgewire"
@@ -49,8 +48,6 @@ type table struct {
 	file file
 	// seal has no key while the key file cannot be used; then nothing opens and nothing is saved.
 	seal atomic.Pointer[sealed.Sealer]
-	// aside are the ids whose credential Load answers as gone, while somebody signs in there as another person.
-	aside sync.Map
 }
 
 var _ creds.Keeper = (*table)(nil)
@@ -123,17 +120,8 @@ func (t *table) Load(ctx context.Context, id string) (s creds.Stored, found bool
 	if err != nil || !found {
 		return creds.Stored{}, false, err
 	}
-	if _, hidden := t.aside.Load(id); !hidden {
-		s.Text, _ = t.open("credential", id, s.Binding, credential)
-	}
+	s.Text, _ = t.open("credential", id, s.Binding, credential)
 	return s, true, nil
-}
-
-// setAside has Load answer connection id without its credential until back is called. The row keeps it, so whatever ends
-// marotte in between loses nothing.
-func (t *table) setAside(id string) (back func()) {
-	t.aside.Store(id, nil)
-	return func() { t.aside.Delete(id) }
 }
 
 // Update writes a renewed credential where the row still has its binding.

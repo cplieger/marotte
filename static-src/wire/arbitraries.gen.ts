@@ -2685,6 +2685,7 @@ const arbModel = fc.letrec<{
   MergeStatus: fc.record(
     {
       successor: tie("RepoSuccessor"),
+      refused: fc.string(),
       merged: fc.string(),
       queue_state: fc.string(),
       web_url: fc.string(),

@@ -1,7 +1,9 @@
 package forges
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
@@ -11,6 +13,7 @@ import (
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/logsafe"
 )
 
 // The action segment and query parameter the repository routes read.
@@ -262,13 +265,17 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 		return
 	}
 	pr := forgeapi.PRRef{Number: number}
+	key := fmt.Sprintf("%s %s %d", rh.id, ref.ID, number)
 	if r.Method == http.MethodGet {
-		readMerge(w, r, rh.core, ref, pr)
+		h.readMerge(w, r, rh.core, ref, pr, key)
 		return
 	}
 	req, ok := mergeRequestOf(w, r)
 	if !ok {
 		return
+	}
+	if held := h.merges.of(key); held.refused != "" {
+		h.merges.learn(key, held, heldMerge{}) // the reason of the try before says nothing about this one
 	}
 	answer, err := rh.core.Merge(r.Context(), ref, pr, req)
 	if err == nil && answer.refusal != nil {
@@ -283,17 +290,36 @@ func (h *HTTPHandler) handleMerge(w http.ResponseWriter, r *http.Request, rh *re
 		h.writeChangeError(w, r, rh, ref, err)
 		return
 	}
+	h.merges.begin(key, answer.ticket)
 	cycle := h.mutated(rh, ref)
 	httpserver.WriteJSON(w, MergeResult{Outcome: mergeOutcomeWire(&answer), CycleID: cycle})
 }
 
-func readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef) {
+// refusal is why the site gave up the merge that key holds, "" while it is at it and where it holds none.
+func (h *HTTPHandler) refusal(ctx context.Context, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef, repoForgeID int64, key string) string {
+	held := h.merges.of(key)
+	if held.ticket == "" {
+		return held.refused
+	}
+	end, err := core.MergeEnd(ctx, ref, pr, repoForgeID, held.ticket)
+	if err != nil {
+		return "" // the ticket stays good, so the next read asks again
+	}
+	next := heldMerge{at: held.at, ticket: end.ticket}
+	if end.refusal != nil {
+		next.refused = logsafe.Field(sentenceOf(end.refusal))
+	}
+	h.merges.learn(key, held, next)
+	return next.refused
+}
+
+func (h *HTTPHandler) readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.RepoRef, pr forgeapi.PRRef, key string) {
 	status, err := core.MergeStatus(r.Context(), ref, pr, repoForgeIDOf(r))
 	if err != nil {
 		writeOpsError(w, r, err)
 		return
 	}
-	place := noPlace
+	place, refused := noPlace, ""
 	if status.State == forgeapi.PRStateOpen {
 		place.state = placeUnknown
 		if path := r.URL.Query().Get("merge_path"); path == "" || path == pathQueue {
@@ -301,8 +327,13 @@ func readMerge(w http.ResponseWriter, r *http.Request, core site, ref forgeapi.R
 				place = target.place
 			}
 		}
+		if place.position < 0 {
+			refused = h.refusal(r.Context(), core, ref, pr, repoForgeIDOf(r), key)
+		}
 	}
-	httpserver.WriteJSON(w, mergeStatusWire(&status, place))
+	out := mergeStatusWire(&status, place)
+	out.Refused = refused
+	httpserver.WriteJSON(w, out)
 }
 
 // repoForgeIDOf is the repository's own number at its site as the caller's row showed it, which the library compares.
