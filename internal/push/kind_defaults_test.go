@@ -64,7 +64,7 @@ func TestKindRegistry_SignInHasItsOwnSwitchOnByDefault(t *testing.T) {
 
 func TestService_TheSignInSwitchSilencesItsPushes(t *testing.T) {
 	sub := marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/1"}
-	s := New(t.Context(), t.TempDir(), testSubject)
+	s := newService(t.Context(), t, t.TempDir())
 	defer s.Close()
 	s.Subscribe(sub)
 	if !s.Wants(marotte.PushKindSignIn) {
@@ -90,7 +90,7 @@ func TestKindRegistry_BotRuleHasItsOwnSwitchOffByDefault(t *testing.T) {
 
 func TestService_TheBotRuleSwitchGatesItsPushes(t *testing.T) {
 	sub := marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/1"}
-	s := New(t.Context(), t.TempDir(), testSubject)
+	s := newService(t.Context(), t, t.TempDir())
 	defer s.Close()
 	s.Subscribe(sub)
 	if s.Wants(marotte.PushKindBotRule) {

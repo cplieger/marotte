@@ -15,7 +15,7 @@ import (
 
 func TestNew_GeneratesKeys(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 
 	if s.publicKey() == "" {
 		t.Fatal("public key is empty")
@@ -34,7 +34,7 @@ func TestNew_GeneratesKeys(t *testing.T) {
 
 // TestNew_ClientTimeout pins New's client timeout; pushClientTimeout owns why it is 15 s.
 func TestNew_ClientTimeout(t *testing.T) {
-	s := New(t.Context(), t.TempDir(), testSubject)
+	s := newService(t.Context(), t, t.TempDir())
 	defer s.Close()
 
 	if s.client.Timeout != 15*time.Second {
@@ -44,7 +44,7 @@ func TestNew_ClientTimeout(t *testing.T) {
 
 func TestSubscribeUnsubscribe(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 	defer s.Close()
 
 	sub := marotte.PushSubscription{Endpoint: "https://push.example.com/1"}
@@ -56,7 +56,7 @@ func TestSubscribeUnsubscribe(t *testing.T) {
 		t.Error("expected subscribers after subscribe")
 	}
 
-	s.unsubscribe("https://push.example.com/1")
+	s.forget("https://push.example.com/1")
 	if s.HasSubscribers() {
 		t.Error("expected no subscribers after unsubscribe")
 	}
@@ -64,7 +64,7 @@ func TestSubscribeUnsubscribe(t *testing.T) {
 
 func TestSubscribe_OverwritesDuplicate(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 	defer s.Close()
 
 	sub1 := marotte.PushSubscription{Endpoint: "https://push.example.com/1"}
@@ -109,7 +109,7 @@ func TestSubscribe_HostLogging(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := New(t.Context(), t.TempDir(), testSubject)
+			s := newService(t.Context(), t, t.TempDir())
 			defer s.Close() // drain writeLoop before TempDir cleanup
 
 			// Install capture AFTER New so its "push: ready" line is excluded.
@@ -149,7 +149,7 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(t.Context(), t.TempDir(), testSubject)
+			s := newService(t.Context(), t, t.TempDir())
 			defer s.Close()
 			s.SetPreferences(map[marotte.PushKind]bool{tc.kind: tc.enable})
 			if tc.sub {
@@ -165,7 +165,7 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 		})
 	}
 	t.Run("DefaultPreferenceIsOffForPRStatus", func(t *testing.T) {
-		s := New(t.Context(), t.TempDir(), testSubject)
+		s := newService(t.Context(), t, t.TempDir())
 		defer s.Close()
 		s.Subscribe(sub)
 		if s.Wants(marotte.PushKindPRStatus) {
@@ -173,11 +173,11 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 		}
 	})
 	t.Run("UnsubscribingClosesIt", func(t *testing.T) {
-		s := New(t.Context(), t.TempDir(), testSubject)
+		s := newService(t.Context(), t, t.TempDir())
 		defer s.Close()
 		s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindPRStatus: true})
 		s.Subscribe(sub)
-		s.unsubscribe(sub.Endpoint)
+		s.forget(sub.Endpoint)
 		if s.Wants(marotte.PushKindPRStatus) {
 			t.Error("Wants(pr_status) after the last subscription left = true, want false")
 		}
@@ -186,7 +186,7 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 
 func TestSetPreferences(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 
 	s.mu.Lock()
 	if !s.prefs[marotte.PushKindAgentFinished] || !s.prefs[marotte.PushKindPermission] {
@@ -236,7 +236,7 @@ func TestLoadPreferences(t *testing.T) {
 				}
 			}
 
-			s := New(t.Context(), dir, "mailto:test@example.com")
+			s := newService(t.Context(), t, dir)
 
 			s.mu.Lock()
 			af, pn := s.prefs[marotte.PushKindAgentFinished], s.prefs[marotte.PushKindPermission]
@@ -253,7 +253,7 @@ func TestLoadPreferences(t *testing.T) {
 // internal context.
 func TestClose_CancelsInternalContext(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 
 	select {
 	case <-s.lifetime.Done():
@@ -273,7 +273,7 @@ func TestClose_CancelsInternalContext(t *testing.T) {
 // TestClose_IsIdempotent verifies a second Close does not panic.
 func TestClose_IsIdempotent(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t, dir)
 	s.Close()
 	s.Close()
 }
@@ -337,7 +337,7 @@ func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testin
 }
 
 func TestPreferences_ReportsTheTogglesInForceAsACopy(t *testing.T) {
-	s := New(t.Context(), seedConfig(t, `{"notify_pr_status":true}`), "mailto:test@example.com")
+	s := newService(t.Context(), t, seedConfig(t, `{"notify_pr_status":true}`))
 	t.Cleanup(s.Close)
 	s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindRunOutcome: false})
 

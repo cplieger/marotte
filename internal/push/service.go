@@ -67,28 +67,18 @@ var (
 	pushRetryBase   = 1 * time.Second
 )
 
-type vapidKeys struct {
-	PrivateKey string `json:"privateKey"`
-	PublicKey  string `json:"publicKey"`
-}
-
 // Service manages push subscriptions and sends notifications.
 type Service struct {
-	// lifetime is the service's OWN child of New's ctx: the writeLoop-liveness signal.
-	// Merging it with a caller's ctx reopens a shutdown hang (see persist.go's guarded waits).
-	lifetime context.Context
-	// subsHeld is non-nil while push-subs.json is held unread: every write refuses. Set in New
-	// before the write loop starts and never changed, so it is read without mu.
-	subsHeld      error
-	saveCh        chan saveRequest
-	writeLoopDone chan struct{}
-	cancel        context.CancelFunc
-	client        *http.Client
-	lastPush      map[pushDebounceKey]time.Time
-	subs          map[string]marotte.PushSubscription
-	prefs         map[marotte.PushKind]bool
-	keys          vapidKeys
-	vapidPriv     *ecdsa.PrivateKey
+	lifetime  context.Context
+	file      file
+	sealer    keys
+	cancel    context.CancelFunc
+	client    *http.Client
+	lastPush  map[pushDebounceKey]time.Time
+	subs      map[string]marotte.PushSubscription
+	prefs     map[marotte.PushKind]bool
+	vapidPriv *ecdsa.PrivateKey
+	vapidPub  string
 	// presence is the ledger's input: each profile's liveness and its pages' views. nil reads
 	// every profile gone, so every subscription is pushed at raise: the fail-open direction.
 	presence *Presence
@@ -100,19 +90,12 @@ type Service struct {
 	// frames publishes the page's notification frame; set once before the first Raise.
 	frames func(marotte.ChatID, marotte.NotificationPayload)
 	// ledger holds every undelivered notice (ledger.go).
-	ledger  ledger
+	ledger ledger
+	// devices is held while a device is saved or deleted, so subs and the file change in one order. mu is taken inside it.
+	devices sync.Mutex
 	mu      sync.Mutex
+	// healthy says that there is a key to sign with. Only New sets it.
 	healthy bool
-	// keysGenerated records that loadKeys minted a new keypair (every stored subscription is
-	// now undeliverable). Unguarded: New sets and reads it before the write loop starts.
-	keysGenerated bool
-}
-
-// saveRequest pairs a subscription snapshot with a done channel
-// so the caller can wait for the write to complete.
-type saveRequest struct {
-	done chan struct{}
-	subs []marotte.PushSubscription
 }
 
 // Option configures a Service at construction.
@@ -123,9 +106,9 @@ func WithPresence(p *Presence) Option {
 	return func(s *Service) { s.presence = p }
 }
 
-// New creates a Service, loads persisted subscriptions and preferences, and starts the
-// write loop. subject is the VAPID subject. ctx is the service's lifetime and is required.
-func New(ctx context.Context, configDir, subject string, opts ...Option) *Service {
+// New creates a Service with the saved key, devices and preferences. subject is the VAPID subject. ctx is the service's
+// lifetime and is required; f stays open until Close has returned.
+func New(ctx context.Context, configDir string, f file, k keys, subject string, opts ...Option) *Service {
 	ctx, cancel := context.WithCancel(ctx)
 	prefs := make(map[marotte.PushKind]bool, len(kindRegistry))
 	suppressed := make(map[marotte.PushKind]*atomic.Uint64, len(kindRegistry))
@@ -134,17 +117,16 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 		suppressed[kr.Kind] = new(atomic.Uint64)
 	}
 	s := &Service{
-		subs:          make(map[string]marotte.PushSubscription),
-		lastPush:      make(map[pushDebounceKey]time.Time),
-		suppressed:    suppressed,
-		subject:       subject,
-		dir:           configDir,
-		lifetime:      ctx,
-		cancel:        cancel,
-		prefs:         prefs,
-		saveCh:        make(chan saveRequest, 1),
-		writeLoopDone: make(chan struct{}),
-		healthy:       true,
+		file:       f,
+		sealer:     k,
+		subs:       make(map[string]marotte.PushSubscription),
+		lastPush:   make(map[pushDebounceKey]time.Time),
+		suppressed: suppressed,
+		subject:    subject,
+		dir:        configDir,
+		lifetime:   ctx,
+		cancel:     cancel,
+		prefs:      prefs,
 	}
 	for _, o := range opts {
 		o(s)
@@ -161,14 +143,13 @@ func New(ctx context.Context, configDir, subject string, opts ...Option) *Servic
 		// capability token; ssrf's policy deletes it (TestPushRedirectCarriesNoEndpoint).
 		CheckRedirect: ssrf.SafeRedirectPolicy(checkPushRedirect),
 	}
-	s.loadKeys()
-	s.loadSubs()
+	if err := s.load(ctx); err != nil {
+		slog.Error("push: the key or the devices cannot be read, so push is off until a restart", "error", err)
+		s.vapidPriv, s.vapidPub = nil, ""
+	}
+	s.healthy = s.vapidPriv != nil
 	s.loadPreferences(s.lifetime)
-	go s.writeLoop()
-	s.mu.Lock()
-	n := len(s.subs)
-	s.mu.Unlock()
-	slog.Info("push: ready", "subscribers", n, "healthy", s.healthy)
+	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.healthy)
 	return s
 }
 
@@ -182,15 +163,14 @@ func checkPushRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// Close cancels in-flight pushes and waits for the write loop to drain pending saves.
+// Close cancels in-flight pushes.
 func (s *Service) Close() {
 	s.cancel()
 	s.ledger.stop()
-	<-s.writeLoopDone
 }
 
 // publicKey returns the VAPID public key used for push subscription registration.
-func (s *Service) publicKey() string { return s.keys.PublicKey }
+func (s *Service) publicKey() string { return s.vapidPub }
 
 // SetPreferences sets the enabled flag of each kind prefs names; a kind it omits keeps its flag.
 func (s *Service) SetPreferences(prefs map[marotte.PushKind]bool) {
@@ -206,31 +186,12 @@ func (s *Service) Preferences() map[marotte.PushKind]bool {
 	return maps.Clone(s.prefs)
 }
 
-// Subscribe registers a push subscription endpoint. Duplicate endpoints are silently overwritten. It refuses,
-// registering nothing, while push-subs.json is held because this boot could not read it.
-func (s *Service) Subscribe(sub marotte.PushSubscription) error {
-	if s.subsHeld != nil {
-		return s.subsHeld
+// hostOf is the host of an endpoint, for the log: the path carries the browser's token.
+func hostOf(endpoint string) string {
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		return u.Host
 	}
-	s.mu.Lock()
-	s.subs[sub.Endpoint] = sub
-	s.mu.Unlock()
-	s.saveSubsAsync(s.lifetime)
-	// Log only the host: the URL path carries the per-subscriber token.
-	host := "unknown"
-	if u, err := url.Parse(sub.Endpoint); err == nil && u.Host != "" {
-		host = u.Host
-	}
-	slog.Info("push: subscribed", "host", host)
-	return nil
-}
-
-// unsubscribe removes the subscription for the given push endpoint.
-func (s *Service) unsubscribe(endpoint string) {
-	s.mu.Lock()
-	delete(s.subs, endpoint)
-	s.mu.Unlock()
-	s.saveSubsAsync(s.lifetime)
+	return "unknown"
 }
 
 // HasSubscribers reports whether any push subscriptions are currently registered.
@@ -305,31 +266,6 @@ func validateKindRegistry(entries []KindPref) error {
 		}
 	}
 	return nil
-}
-
-// The single writer goroutine.
-func (s *Service) writeLoop() {
-	defer close(s.writeLoopDone)
-	for {
-		select {
-		case req, ok := <-s.saveCh:
-			if !ok {
-				return
-			}
-			s.writeSubsSnapshot(req.subs)
-			close(req.done)
-		case <-s.lifetime.Done():
-			for {
-				select {
-				case req := <-s.saveCh:
-					s.writeSubsSnapshot(req.subs)
-					close(req.done)
-				default:
-					return
-				}
-			}
-		}
-	}
 }
 
 func (s *Service) loadPreferences(ctx context.Context) {

@@ -27,7 +27,7 @@ func (s *Service) handleVAPIDKey(w http.ResponseWriter, _ *http.Request) {
 	key := s.publicKey()
 	if key == "" {
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable,
-			httpreply.ErrorJSON("push is off: the VAPID keys could not be read or generated; see the server log"))
+			httpreply.ErrorJSON(errOff.Error()))
 		return
 	}
 	httpserver.WriteJSON(w, vapidKeyResponse{PublicKey: key})
@@ -87,6 +87,6 @@ func (s *Service) handleUnsubscribe(w http.ResponseWriter, r *http.Request) {
 		httpreply.BadRequest(w, "invalid endpoint")
 		return
 	}
-	s.unsubscribe(body.Endpoint)
+	s.forget(body.Endpoint)
 	httpserver.OK(w)
 }

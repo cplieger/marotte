@@ -49,7 +49,7 @@ func newServiceOnTestServer(t *testing.T, h http.Handler) *Service {
 	// newRoutedService states: the service lifetime has to outlive the
 	// t.Cleanup(s.Close) teardown, and t.Context() is already cancelled by the
 	// time cleanup funcs run. The Cleanup is what guarantees Close.
-	s := New(context.Background(), t.TempDir(), testSubject)
+	s := newService(context.Background(), t, t.TempDir())
 	t.Cleanup(s.Close)
 	s.client = client
 	return s

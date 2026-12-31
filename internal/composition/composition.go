@@ -204,7 +204,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	leaseStore := openRunLeaseStore(ctx, db)
 
 	presence := push.NewPresence()
-	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
+	pushSvc := push.New(appCtx, cfg.ConfigDir, db.Setup(), db.Keys(), cfg.VapidSub, push.WithPresence(presence))
 
 	removes := removesIn(appCtx, roots, cfg.ConfigDir, workspace.KiroHome())
 	// The second argument is whom this reaper answers for; only the workspace root is correct.

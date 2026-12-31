@@ -11,17 +11,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func newRoutedService(t *testing.T) (*Service, *http.ServeMux) {
 	t.Helper()
 	// Not t.Context(): the service context must outlive the t.Cleanup(s.Close)
 	// teardown, and t.Context() is already cancelled when cleanup funcs run.
-	s := New(context.Background(), t.TempDir(), "mailto:test@example.com")
+	s := newService(context.Background(), t, t.TempDir())
 	t.Cleanup(s.Close)
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
@@ -44,20 +44,21 @@ func TestHandleVAPIDKey_ReturnsPublicKey(t *testing.T) {
 	}
 }
 
-func TestHandleVAPIDKey_AnswersUnavailableWithNoKey(t *testing.T) {
-	dir := t.TempDir()
-	New(t.Context(), dir, testSubject).Close()
-	failReadOf(t, "vapid-keys.json", syscall.EACCES)
-	s := New(context.Background(), dir, testSubject)
-	t.Cleanup(s.Close)
+// Push is off for this boot: nothing could be read.
+func TestRoutes_AnswerUnavailableWhilePushIsOff(t *testing.T) {
+	db := testsupport.SetupDB(t, Part)
+	s := New(t.Context(), t.TempDir(), &brokenDisk{file: db.Setup(), read: errDisk}, db.Keys(), testSubject)
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
-
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/push/vapid-key", http.NoBody))
-
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "VAPID keys could not be read") {
-		t.Errorf("vapid-key = %d %s, want 503 naming the keys", rec.Code, rec.Body.String())
+	for _, req := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/api/push/vapid-key", http.NoBody),
+		httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(validSubscribeBody(t))),
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "notifications are off") {
+			t.Errorf("%s = %d %s, want 503 and why", req.URL.Path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -92,27 +93,6 @@ func TestHandleSubscribe_PersistsSubscription(t *testing.T) {
 	}
 	if !s.HasSubscribers() {
 		t.Error("subscription not persisted")
-	}
-}
-
-func TestHandleSubscribe_AnswersUnavailableWhileTheFileIsHeld(t *testing.T) {
-	dir := t.TempDir()
-	writeSubsFile(t, dir, "https://fcm.googleapis.com/fcm/send/kept")
-	failReadOf(t, "push-subs.json", syscall.EIO)
-	s := New(context.Background(), dir, testSubject)
-	t.Cleanup(s.Close)
-	mux := http.NewServeMux()
-	s.RegisterRoutes(mux)
-
-	req := httptest.NewRequest(http.MethodPost, "/api/push/subscribe", strings.NewReader(validSubscribeBody(t)))
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("code = %d, body = %s, want 503", rec.Code, rec.Body.String())
-	}
-	if s.HasSubscribers() {
-		t.Error("a held service registered the subscription")
 	}
 }
 

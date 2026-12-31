@@ -126,7 +126,7 @@ func TestPermissionKindSurvivesEveryConfig(t *testing.T) {
 				}
 			}
 
-			s := New(t.Context(), dir, "mailto:test@example.com")
+			s := newService(t.Context(), t, dir)
 			t.Cleanup(func() { s.Close() })
 
 			s.mu.Lock()

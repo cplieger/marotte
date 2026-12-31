@@ -20,7 +20,7 @@ import (
 
 func TestVAPIDHeader(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, testSubject)
+	s := newService(t.Context(), t, dir)
 
 	header, err := s.vapidHeader("https://fcm.googleapis.com/fcm/send/abc123")
 	if err != nil {
@@ -69,9 +69,8 @@ func TestVAPIDHeader(t *testing.T) {
 	if len(sigBytes) != 64 {
 		t.Fatalf("sig length = %d, want 64", len(sigBytes))
 	}
-	priv, _ := s.decodeVAPIDPrivateKey()
 	hash := sha256.Sum256([]byte(segments[0] + "." + segments[1]))
-	if !ecdsa.Verify(&priv.PublicKey, hash[:], decodeBigInt(sigBytes[:32]), decodeBigInt(sigBytes[32:])) {
+	if !ecdsa.Verify(&s.vapidPriv.PublicKey, hash[:], decodeBigInt(sigBytes[:32]), decodeBigInt(sigBytes[32:])) {
 		t.Fatal("signature verification failed")
 	}
 }
@@ -83,7 +82,7 @@ func decodeBigInt(b []byte) *big.Int {
 // TestVAPIDHeader_ExpWithin12h pins exp inside the 12h window, below RFC 8292's 24h ceiling.
 func TestVAPIDHeader_ExpWithin12h(t *testing.T) {
 	dir := t.TempDir()
-	s := New(t.Context(), dir, testSubject)
+	s := newService(t.Context(), t, dir)
 	before := time.Now().Unix()
 	header, err := s.vapidHeader("https://fcm.googleapis.com/fcm/send/x")
 	if err != nil {

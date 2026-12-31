@@ -33,7 +33,7 @@ func prefsOf(s *Service) map[marotte.PushKind]bool {
 // PATCHes that one key, so the per-kind keys keep their values, and absent means
 // each kind's own default (two of the three ON).
 func TestLoadPreferences_HonoursTheMasterSwitch(t *testing.T) {
-	s := New(t.Context(), seedConfig(t, `{"notifications_enabled":false}`), testSubject)
+	s := newService(t.Context(), t, seedConfig(t, `{"notifications_enabled":false}`))
 	t.Cleanup(s.Close)
 
 	for kind, on := range prefsOf(s) {
@@ -58,7 +58,7 @@ func TestLoadPreferences_OnlyAnExplicitFalseRefuses(t *testing.T) {
 		"a different key off":      `{"notify_pr_status":false}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := New(t.Context(), seedConfig(t, body), testSubject)
+			s := newService(t.Context(), t, seedConfig(t, body))
 			t.Cleanup(s.Close)
 
 			if !prefsOf(s)[marotte.PushKindAgentFinished] {

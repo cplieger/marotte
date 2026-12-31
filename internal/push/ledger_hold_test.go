@@ -50,7 +50,7 @@ func presentOnly(t *testing.T) (*Service, *presenceClock, *payloadHandler) {
 	fastBeat(t)
 	h := &payloadHandler{}
 	s, clock := filteredService(t, h)
-	s.unsubscribe(goneEP)
+	s.forget(goneEP)
 	s.presence.Observe(connected(tagOf(presentEP)))
 	return s, clock, h
 }

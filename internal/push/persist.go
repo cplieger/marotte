@@ -3,261 +3,222 @@ package push
 import (
 	"context"
 	"crypto/ecdh"
-	"crypto/ecdsa"
 	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 
-	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/marotte/internal/asidefile"
-	"github.com/cplieger/marotte/internal/jsonfault"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
-// Seams: a test running as root cannot provoke EACCES or a failed rename.
-var (
-	readFile  = os.ReadFile
-	moveAside = asidefile.Move
-)
-
-// errSubsUnread is Subscribe's refusal while push-subs.json is held.
-var errSubsUnread = errors.New("the push subscription file could not be read, so this browser was not subscribed; " +
-	"fix push-subs.json and restart marotte")
-
-func (s *Service) keysPath() string { return filepath.Join(s.dir, "vapid-keys.json") }
-func (s *Service) subsPath() string { return filepath.Join(s.dir, "push-subs.json") }
-
-func (s *Service) loadKeys() {
-	if s.adoptStoredKeys() {
-		return
-	}
-	priv, err := ecdh.P256().GenerateKey(rand.Reader)
-	if err != nil {
-		slog.Error("push: generate VAPID keys", "error", err)
-		s.healthy = false
-		return
-	}
-	s.keys.PrivateKey = base64.RawURLEncoding.EncodeToString(priv.Bytes())
-	s.keys.PublicKey = base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
-	//nolint:gosec // VAPID private key is persisted to a 0600-perm file for cross-restart continuity; see keysPath().
-	data, marshalErr := json.MarshalIndent(s.keys, "", "  ")
-	if marshalErr != nil {
-		slog.Error("push: marshal VAPID keys", "error", marshalErr)
-		s.healthy = false
-		return
-	}
-	if _, saveErr := filesafe.WriteFile(context.Background(), s.keysPath(), data,
-		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); saveErr != nil {
-		slog.Warn("push: persist VAPID keys failed", "error", saveErr)
-	}
-	ecdsaKey, decErr := s.decodeVAPIDPrivateKey()
-	if decErr != nil {
-		slog.Error("push: decode generated VAPID key", "error", decErr)
-		s.healthy = false
-		return
-	}
-	s.vapidPriv = ecdsaKey
-	s.keysGenerated = true
-	slog.Info("push: generated VAPID keys")
-}
-
-// adoptStoredKeys loads vapid-keys.json and reports whether loadKeys is done: the stored keypair adopted, or
-// the file held because it could not be read. false means the caller must generate one.
+// Part is the tables of push in marotte.db. A step a released version has gone through is never edited.
 //
-// A held file stays untouched and push stays off for this boot, because a replacement keypair cannot sign for
-// any stored subscription. An unusable file is moved aside before the caller writes a new one.
-func (s *Service) adoptStoredKeys() bool {
-	data, err := readFile(s.keysPath())
-	if asidefile.Absent(err) {
-		return false
-	}
-	if err != nil {
-		slog.Error("push: read VAPID keys, push is off; fix its permissions and restart marotte",
-			"error", err, "path", s.keysPath())
-		s.healthy = false
-		return true
-	}
-	unusable := s.adoptKeyPair(data)
-	if unusable == nil {
-		return true
-	}
-	s.keys = vapidKeys{}
-	aside, mvErr := moveAside(s.keysPath())
-	if mvErr != nil {
-		slog.Error("push: stored VAPID keys unusable and could not be moved aside, push is off",
-			"path", s.keysPath(), "error", unusable, "move_error", mvErr)
-		s.healthy = false
-		return true
-	}
-	slog.Error("push: stored VAPID keys unusable, generating a replacement",
-		"path", s.keysPath(), "aside", aside, "error", unusable, "hint", pushResubscribeHint)
-	return false
+// Both secrets are sealed, and null after a restore. A device is one subscription as JSON, named by the hash of its
+// endpoint: the address itself lets anybody who has it send to that browser.
+var Part = sqlitestore.Part{
+	Name: "push",
+	Steps: []sqlitestore.Step{{SQL: `
+create table push_key (
+  one     integer primary key check (one = 1),
+  private text
+) strict;
+create table push_devices (
+  id           text primary key,
+  subscription text
+) strict;
+`}},
+	Secret: []string{"push_key.private", "push_devices.subscription"},
 }
 
-// adoptKeyPair takes the keypair in data as the service's own, or reports why it
-// cannot sign. s.vapidPriv is set only on success.
-//
-// A file present but unable to sign is reported as unusable, so adoptStoredKeys
-// moves it aside and the caller's generate-and-persist path heals it. Adopting a
-// half-written {"publicKey":"…"} would leave every send dropped by preflightSend's
-// health gate with no later boot able to repair it (invariant 6).
-func (s *Service) adoptKeyPair(data []byte) error {
-	if err := json.Unmarshal(data, &s.keys); err != nil {
-		return errors.New(jsonfault.Reason(err))
-	}
-	switch {
-	case s.keys.PublicKey == "":
-		return errors.New("no public key")
-	case s.keys.PrivateKey == "":
-		return errors.New("no private key")
-	}
-	priv, err := s.decodeVAPIDPrivateKey()
-	if err != nil {
-		return fmt.Errorf("decode private key: %w", err)
-	}
-	s.vapidPriv = priv
-	return nil
+// file is marotte.db as the store has it.
+type file interface {
+	Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
+	Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
 }
 
-// reportOrphanedSubs states what a freshly generated keypair cost. Those
-// subscriptions were signed against the key that just went away, so they answer
-// 401/403 forever and nothing here can tell them from working ones — which is
-// how push comes to be silently dead with no cause on the box.
-//
-// stored is the count loadSubs already read, so this costs no second read of push-subs.json.
-func (s *Service) reportOrphanedSubs(stored int) {
-	if !s.keysGenerated || stored == 0 {
-		return
-	}
-	slog.Error("push: the new VAPID keypair orphaned every stored subscription",
-		"count", stored, "hint", pushResubscribeHint)
+// keys has the key both are sealed with.
+type keys interface {
+	Sealer(ctx context.Context) (*sealed.Sealer, error)
 }
 
-// loadSubs reads push-subs.json. A missing file is the first-boot state. A file it cannot read is held (subsHeld),
-// so no write replaces it; one it cannot parse is moved aside, and a failed move holds it.
-func (s *Service) loadSubs() {
-	data, err := readFile(s.subsPath())
-	if asidefile.Absent(err) {
-		return
+// errOff refuses a device while push is off for this boot.
+var errOff = errors.New("notifications are off, because their key or the devices could not be read; the server log says why")
+
+func deviceID(endpoint string) string {
+	sum := sha256.Sum256([]byte(endpoint))
+	return hex.EncodeToString(sum[:])
+}
+
+func purpose(column, id string) sealed.Purpose {
+	return sealed.Purpose(keyenc.Join("push", column, id))
+}
+
+// load takes in the key and the devices, and makes a key where none is saved or the one there does not open any more. After
+// an error push stays off: a key that is not saved would leave every device it signs for behind at the next start.
+func (s *Service) load(ctx context.Context) error {
+	seal, err := s.sealer.Sealer(ctx)
+	if err != nil {
+		return err
+	}
+	key, devices, err := s.saved(ctx)
+	if err == nil {
+		err = s.takeKey(ctx, seal, key, len(devices))
 	}
 	if err != nil {
-		slog.Error("push: read subs, holding the file; fix its permissions and restart marotte",
-			"error", err, "path", s.subsPath())
-		s.subsHeld = errSubsUnread
-		return
+		return err
 	}
-	var subs []marotte.PushSubscription
-	if err := json.Unmarshal(data, &subs); err != nil {
-		reason := fmt.Sprintf("parse %d bytes: %s", len(data), jsonfault.Reason(err))
-		aside, mvErr := moveAside(s.subsPath())
-		if mvErr != nil {
-			slog.Error("push: subs unparseable and could not be moved aside, holding the file",
-				"path", s.subsPath(), "error", reason, "move_error", mvErr)
-			s.subsHeld = errSubsUnread
-			return
+	for id, text := range devices {
+		var sub marotte.PushSubscription
+		opened, _, err := seal.OpenAtRest(purpose("subscription", id), text)
+		if err == nil {
+			err = json.Unmarshal(opened, &sub)
 		}
-		slog.Error("push: subs unparseable, moved aside", "aside", aside, "error", reason)
-		return
-	}
-	// Re-run the allowlist at load time so a prior looser ruleset
-	// (or a manual edit of push-subs.json while the container was
-	// stopped) can't resurrect an endpoint today's code would
-	// reject at ingress.
-	s.mu.Lock()
-	for i, sub := range subs {
-		if !isAllowedPushEndpoint(sub.Endpoint) {
-			slog.Warn("push: dropping subscription with disallowed endpoint", "entry", i+1)
+		// Asked again here, so what a looser version let in is not sent to.
+		if err != nil || !isAllowedPushEndpoint(sub.Endpoint) {
+			slog.Warn("push: a saved device cannot be used; subscribe again in that browser", "device", id[:min(8, len(id))], "error", err)
 			continue
 		}
 		s.subs[sub.Endpoint] = sub
 	}
-	s.mu.Unlock()
-	// Last, so the count comes off the read above rather than a second one. The
-	// count is what was STORED, not what survived the allowlist: a replaced
-	// keypair orphaned every one of them either way.
-	s.reportOrphanedSubs(len(subs))
+	return nil
 }
 
-func (s *Service) saveSubsAsync(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	// Snapshot current subs under mu, then send to the writer goroutine.
-	s.mu.Lock()
-	subs := make([]marotte.PushSubscription, 0, len(s.subs))
-	for _, sub := range s.subs {
-		subs = append(subs, sub)
-	}
-	s.mu.Unlock()
-	// Fire-and-forget: send to the writer goroutine without waiting.
-	done := make(chan struct{})
-	select {
-	case s.saveCh <- saveRequest{subs: subs, done: done}:
-	case <-s.lifetime.Done():
-	}
+// saved answers the key and the devices by their id, both still sealed.
+func (s *Service) saved(ctx context.Context) (key string, devices map[string]string, err error) {
+	devices = map[string]string{}
+	err = s.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, _, oneErr := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (struct{}, error) { return struct{}{}, rs.Scan(&key) },
+			`select private from push_key where private is not null`)
+		_, allErr := sqlitestore.All(ctx, tx, func(rs *sql.Rows) (struct{}, error) {
+			var id, text string
+			scanErr := rs.Scan(&id, &text)
+			devices[id] = text
+			return struct{}{}, scanErr
+		}, `select id, subscription from push_devices where subscription is not null`)
+		return errors.Join(oneErr, allErr)
+	})
+	return key, devices, err
 }
 
-// saveSubs sends the current subscription snapshot to the write loop
-// and blocks until the write completes. Used by pruneStale where
-// durability confirmation is needed before the next push cycle.
-func (s *Service) saveSubs(ctx context.Context) {
-	if ctx.Err() != nil {
-		return
-	}
-	s.mu.Lock()
-	subs := make([]marotte.PushSubscription, 0, len(s.subs))
-	for _, sub := range s.subs {
-		subs = append(subs, sub)
-	}
-	s.mu.Unlock()
-	done := make(chan struct{})
-	select {
-	case s.saveCh <- saveRequest{subs: subs, done: done}:
-		// The wait needs the service LIFETIME too: if Close() raced the send and writeLoop exited,
-		// nothing closes `done` and this inflight.Go member hangs inflight.Wait(). A caller's ctx
-		// cannot say whether the write loop is alive, which is why the lifetime is a field.
-		select {
-		case <-done:
-		case <-s.lifetime.Done():
+// takeKey takes the saved key, or makes one for the devices there are.
+func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string, devices int) error {
+	if text != "" {
+		raw, _, err := seal.OpenAtRest(purpose("private", ""), text)
+		if err == nil {
+			err = s.adopt(raw)
 		}
-	case <-s.lifetime.Done():
+		if err == nil {
+			return nil
+		}
+		slog.Error("push: the saved VAPID key cannot be used, making another", "error", err, "hint", pushResubscribeHint)
 	}
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	if text, err = seal.SealAtRest(purpose("private", ""), priv.Bytes()); err != nil {
+		return err
+	}
+	err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, execErr := tx.ExecContext(ctx, `
+insert into push_key(one, private) values(1, ?) on conflict(one) do update set private = excluded.private`, text)
+		return execErr
+	})
+	if err != nil {
+		return err
+	}
+	slog.Info("push: generated VAPID keys")
+	if devices > 0 {
+		// They answer 401 or 403 from now on, and nothing later can tell them from working ones.
+		slog.Error("push: the new VAPID keypair orphaned every stored subscription", "count", devices, "hint", pushResubscribeHint)
+	}
+	return s.adopt(priv.Bytes())
 }
 
-func (s *Service) writeSubsSnapshot(subs []marotte.PushSubscription) {
-	if s.subsHeld != nil {
-		slog.Warn("push: subscriptions not persisted", "error", s.subsHeld)
-		return
-	}
-	data, err := json.MarshalIndent(subs, "", "  ")
+// adopt signs with the private key raw from now on.
+func (s *Service) adopt(raw []byte) error {
+	priv, err := ecdh.P256().NewPrivateKey(raw)
 	if err != nil {
-		slog.Error("push: marshal subscriptions", "error", err)
-		return
+		return err
 	}
-	if _, saveErr := filesafe.WriteFile(context.Background(), s.subsPath(), data,
-		filesafe.WithMode(0o600), filesafe.WithMkdirMode(0o700)); saveErr != nil {
-		slog.Warn("push: persist subscriptions failed", "error", saveErr)
+	signs, err := ecdhToECDSA(priv)
+	if err != nil {
+		return err
 	}
+	s.vapidPriv, s.vapidPub = signs, base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
+	return nil
 }
 
-func (s *Service) decodeVAPIDPrivateKey() (*ecdsa.PrivateKey, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(s.keys.PrivateKey)
-	if err != nil {
-		return nil, err
+// Subscribe saves a device. One that is there is replaced.
+func (s *Service) Subscribe(sub marotte.PushSubscription) error {
+	if !s.healthy {
+		return errOff
 	}
-	ecdhKey, err := ecdh.P256().NewPrivateKey(raw)
-	if err != nil {
-		return nil, err
+	s.devices.Lock()
+	defer s.devices.Unlock()
+	if err := s.save(sub); err != nil {
+		slog.Error("push: a device could not be saved", "error", err)
+		return fmt.Errorf("this browser could not be saved for notifications (%w)", err)
 	}
-	// Convert ecdh.PrivateKey to ecdsa.PrivateKey for JWT signing.
-	ecdsaKey, err := ecdhToECDSA(ecdhKey)
+	s.mu.Lock()
+	s.subs[sub.Endpoint] = sub
+	s.mu.Unlock()
+	slog.Info("push: subscribed", "host", hostOf(sub.Endpoint))
+	return nil
+}
+
+func (s *Service) save(sub marotte.PushSubscription) error {
+	ctx := context.WithoutCancel(s.lifetime)
+	data, err := json.Marshal(sub)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return ecdsaKey, nil
+	seal, err := s.sealer.Sealer(ctx)
+	if err != nil {
+		return err
+	}
+	id := deviceID(sub.Endpoint)
+	text, err := seal.SealAtRest(purpose("subscription", id), data)
+	if err != nil {
+		return err
+	}
+	return s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+insert into push_devices(id, subscription) values(?, ?) on conflict(id) do update set subscription = excluded.subscription`, id, text)
+		return err
+	})
+}
+
+// forget ends the devices at endpoints. One whose row could not be deleted comes back at the next start, and ends once its
+// push service answers that it is gone.
+func (s *Service) forget(endpoints ...string) {
+	if len(endpoints) == 0 {
+		return
+	}
+	s.devices.Lock()
+	defer s.devices.Unlock()
+	s.mu.Lock()
+	for _, e := range endpoints {
+		delete(s.subs, e)
+	}
+	s.mu.Unlock()
+	err := s.file.Save(context.WithoutCancel(s.lifetime), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		for _, e := range endpoints {
+			if _, err := tx.ExecContext(ctx, `delete from push_devices where id = ?`, deviceID(e)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Warn("push: devices could not be deleted", "count", len(endpoints), "error", err)
+	}
 }

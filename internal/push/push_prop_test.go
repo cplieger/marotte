@@ -1,6 +1,8 @@
 package push
 
 import (
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -10,10 +12,9 @@ import (
 // TestSubscriptionLifecycle_RapidInvariants exercises arbitrary sequences of
 // Subscribe/Unsubscribe operations and asserts lifecycle invariants.
 func TestSubscriptionLifecycle_RapidInvariants(t *testing.T) {
+	svc := newService(t.Context(), t, t.TempDir())
 	rapid.Check(t, func(rt *rapid.T) {
-		dir := t.TempDir()
-		svc := New(t.Context(), dir, "mailto:test@example.com")
-		defer svc.Close()
+		svc.forget(slices.Collect(maps.Keys(svc.subs))...)
 
 		// Track expected state.
 		expected := make(map[string]bool)
@@ -38,7 +39,7 @@ func TestSubscriptionLifecycle_RapidInvariants(t *testing.T) {
 				expected[endpoint] = true
 
 			case 1: // Unsubscribe (idempotent)
-				svc.unsubscribe(endpoint)
+				svc.forget(endpoint)
 				delete(expected, endpoint)
 			}
 		}

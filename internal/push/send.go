@@ -61,7 +61,7 @@ func (s *Service) fanOut(
 	if err := g.Wait(); err != nil {
 		slog.Error("push: fan-out wait", "error", err)
 	}
-	s.pruneStale(outcome.prunable())
+	s.forget(outcome.prunable()...)
 }
 
 // Suppressed reports how many notices of kind a present profile was not pushed at raise since start: offered,
@@ -371,19 +371,6 @@ func (s *Service) pruneDebounceLocked() {
 			delete(s.lastPush, k)
 		}
 	}
-}
-
-// No-op on empty.
-func (s *Service) pruneStale(stale []string) {
-	if len(stale) == 0 {
-		return
-	}
-	s.mu.Lock()
-	for _, ep := range stale {
-		delete(s.subs, ep)
-	}
-	s.mu.Unlock()
-	s.saveSubs(s.lifetime)
 }
 
 // RFC 8030 section 5.3 urgencies. Only these two are used: nothing marotte
