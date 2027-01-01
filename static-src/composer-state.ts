@@ -28,7 +28,8 @@ import {
 /** Same 600ms as the steering textarea: one autosave cadence. */
 const DRAFT_SAVE_WAIT = 600;
 
-/** A chat with no entry has never been typed into on this device and takes the server's draft on first load. */
+/** A chat with no entry has never been typed into on this device and takes the server's draft on first load. "" keys the
+ *  box no chat owns, for what was written into it since the page began. */
 const drafts = new Map<string, string>();
 
 /** The source of a draft that holds text from a link or another app (`placeSharedText`). In the page alone: no name of
@@ -136,6 +137,7 @@ function unwire(): void {
 /** Record the composer's text for the active chat and schedule its save; the one write path into the draft map. */
 export function noteComposerText(text: string): void {
   if (liveChatID === "") {
+    drafts.set("", text);
     sources.delete("");
     showSource();
     return;
@@ -178,9 +180,11 @@ export function saveComposerState(): void {
   showSource();
 }
 
-/** Put `chatID`'s composer contents on screen; a chat with no draft gets an empty box, never the previous one's. */
+/** Put `chatID`'s composer contents on screen; a chat with no draft gets an empty box, never the previous one's. Words
+ *  written while no chat was open go under its stored draft, which is read first. */
 export function restoreComposerState(chatID: string): void {
   const own = chatID === parkedChatID;
+  const unowned = { text: drafts.get("") ?? "", shared: sources.has("") };
   liveChatID = chatID;
   const text = drafts.get(chatID) ?? "";
   if (own) {
@@ -189,6 +193,11 @@ export function restoreComposerState(chatID: string): void {
     writeComposerSilently(text);
   }
   restoreAttachments(chatID);
+  if (chatID !== "" && unowned.text !== "") {
+    drafts.delete("");
+    sources.delete("");
+    place(chatID, unowned);
+  }
   showSource();
 }
 
@@ -230,6 +239,7 @@ export function adoptUnownedComposer(chatID: string): void {
   if (text === "") {
     return;
   }
+  drafts.delete("");
   const held = drafts.get(chatID) ?? get(chatID)?.draft ?? "";
   const kept = held === "" ? text : `${held}\n\n${text}`;
   drafts.set(chatID, kept);
@@ -293,7 +303,9 @@ export function placeSharedText(text: string): void {
     place(liveChatID, { text, shared: true });
     return;
   }
-  writeComposerSilently(besideDraft($.promptInput.value, text).next);
+  const { next } = besideDraft($.promptInput.value, text);
+  drafts.set("", next);
+  writeComposerSilently(next);
   markShared("");
   recheckUnsaved();
 }
@@ -470,12 +482,11 @@ export function adoptRemoteComposerState(
   if (chatID === "" || chatID === liveChatID) {
     return;
   }
-  // This page's own save comes back without the mark, which only this page holds.
-  const own = source === "" && drafts.get(chatID) === text && sources.get(chatID) === SHARED;
   drafts.set(chatID, text);
   if (source !== "") {
     sources.set(chatID, source);
-  } else if (!own) {
+  } else if (text === "" || sources.get(chatID) !== SHARED) {
+    // `SHARED` is this page's alone, so no frame carries it, the answer to its own save included.
     sources.delete(chatID);
   }
   // The server took a newer draft, so the refused one is no longer unsaved input.

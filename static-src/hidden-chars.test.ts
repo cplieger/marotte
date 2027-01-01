@@ -42,6 +42,11 @@ describe("onlyShown", () => {
     ["drops an escape", "\u001b[2Kx", "[2Kx"],
     ["writes each space as the plain one", "10\u00a0km\u202f!\u3000", "10 km ! "],
     ["writes each line end as a line feed", "a\r\nb\rc", "a\nb\nc"],
+    [
+      "drops joiners that join no letters of one word",
+      "a\u200cb\u200d می\u200c\u200c خ\u200c",
+      "ab می خ",
+    ],
     ["keeps an emoji whole", "👩\u200d💻 ❤\ufe0f", "👩\u200d💻 ❤\ufe0f"],
     [
       "keeps the joiners of a Persian and an Indic word",

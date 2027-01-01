@@ -655,6 +655,31 @@ describe("words that come back to a chat this page has not read", () => {
   });
 });
 
+describe("opening a chat with words in the box and no chat open", () => {
+  it("puts them under the chat's own draft, once", () => {
+    readChats("c1");
+    type("typed with no chat open");
+    restoreComposerState("c1");
+    expect(input().value).toBe("typed with no chat open");
+    expect(mockDispatch).toHaveBeenLastCalledWith({
+      chatID: "c1",
+      text: "typed with no chat open",
+    });
+
+    saveComposerState();
+    restoreComposerState("c2");
+    expect(input().value).toBe("");
+    expect(unsavedOwners()).toEqual([]);
+  });
+
+  it("leaves what the browser put back after a reload, which the stored draft holds", () => {
+    input().value = "put back by the browser";
+    restoreComposerState("c1");
+    expect(input().value).toBe("");
+    expect(composerDraft("c1")).toBe("");
+  });
+});
+
 describe("a text from a link or another app", () => {
   it("goes under the words already in the box, and is marked until the reader's first edit", () => {
     readChats("c1");
@@ -701,16 +726,44 @@ describe("a text from a link or another app", () => {
     expect(composerSource.value).toBe(SHARED);
   });
 
-  it("loses its mark with words another device wrote since", () => {
+  it("keeps its mark when the answer to an older save arrives late", () => {
+    readChats("c1", "c2");
+    restoreComposerState("c1");
+    placeSharedText("one");
+    placeSharedText("two");
+    saveComposerState();
+    restoreComposerState("c2");
+    adoptRemoteComposerState("c1", "one", []);
+    adoptRemoteComposerState("c1", "one\n\ntwo", []);
+    saveComposerState();
+    restoreComposerState("c1");
+    expect(input().value).toBe("one\n\ntwo");
+    expect(composerSource.value).toBe(SHARED);
+  });
+
+  it("loses its mark once another device sent or cleared it", () => {
     readChats("c1", "c2");
     restoreComposerState("c1");
     placeSharedText("shared words");
     saveComposerState();
     restoreComposerState("c2");
-    adoptRemoteComposerState("c1", "my own words", []);
+    adoptRemoteComposerState("c1", "", []);
     saveComposerState();
     restoreComposerState("c1");
     expect(composerSource.value).toBe("");
+  });
+
+  it("goes with its mark under the stored draft of a chat opened later", async () => {
+    placeSharedText("shared words");
+    mockLoad.mockImplementation(() => {
+      setSessions([makeSession("c1", "written on the phone")]);
+      return Promise.resolve(true);
+    });
+    restoreComposerState("c1");
+    await vi.waitFor(() => {
+      expect(input().value).toBe("written on the phone\n\nshared words");
+    });
+    expect(composerSource.value).toBe(SHARED);
   });
 
   it("stays in the box with no chat open, and goes to the chat that takes it with its mark", () => {

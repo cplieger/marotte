@@ -52,11 +52,15 @@ export function initLaunchQueue(): void {
 /** What a launch hands over, in one text: the words, or the title where there are none, and the address on a line of its
  *  own unless the words hold it already. */
 function sharedText(params: URLSearchParams): string {
-  const [words, title, url] = ["prompt", "title", "url"].map((name) =>
-    onlyShown(params.get(name) ?? "").trim(),
-  ) as [string, string, string];
-  const text = words === "" ? title : words;
-  return [text, text.includes(url) ? "" : url].filter((part) => part !== "").join("\n");
+  const part = (name: string): string => {
+    const text = onlyShown(params.get(name) ?? "");
+    return text.trim() === "" ? "" : text;
+  };
+  const url = part("url");
+  const text = part("prompt") || part("title");
+  return text === "" || url === "" || text.split(/\s+/).includes(url)
+    ? text || url
+    : `${text}\n${url}`;
 }
 
 async function applyLaunchParams(params: URLSearchParams): Promise<void> {

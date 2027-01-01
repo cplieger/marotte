@@ -104,6 +104,12 @@ describe("applyShareTarget", () => {
       "/?prompt=see%20https%3A%2F%2Fexample.com%2Fa&url=https%3A%2F%2Fexample.com%2Fa",
       "see https://example.com/a",
     ],
+    [
+      "an address beside a longer one",
+      "/?prompt=https%3A%2F%2Fexample.com%2Fabc&url=https%3A%2F%2Fexample.com%2Fa",
+      "https://example.com/abc\nhttps://example.com/a",
+    ],
+    ["an indented text as it is", "/?prompt=%20%20if%20a%3A%0A%20%20%20%20b", "  if a:\n    b"],
     ["a text with a hidden part", "/?prompt=sum%20up%F3%A0%81%A9%F3%A0%81%A7", "sum up"],
   ])("brings %s", async (_name, launch, text) => {
     history.replaceState(null, "", launch);

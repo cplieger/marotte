@@ -18,9 +18,14 @@ const HIDDEN_OUTSIDE_EMOJI = new RegExp(
   "gu",
 );
 
-/** What stays of the hidden ones in text that only shows what it holds: line feed, tab, and the two joiners some scripts
- *  write their words with. */
-const KEPT = new Set(["\n", "\t", "\u200C", "\u200D"]);
+/** A letter beyond those of a keyboard, or a mark: the scripts that write words with a joiner have both. */
+const JOINED = "[^\\P{L}\\u0000-\\u007F]";
+
+/** What `onlyShown` takes out is the last group, as in `HIDDEN_OUTSIDE_EMOJI`; one joiner inside a word stays. */
+const NOT_SHOWN = new RegExp(
+  `[\\n\\t]|(?<=${JOINED}|\\p{M})[\\u200C\\u200D](?=${JOINED})|${HIDDEN_OUTSIDE_EMOJI.source}`,
+  "gu",
+);
 
 /** `s` holding what a person sees in it and nothing else: every space is U+0020, and a character that does not show is
  *  gone. For text from outside that the reader passes on. */
@@ -28,9 +33,7 @@ export function onlyShown(s: string): string {
   return s
     .replace(/\r\n?/g, "\n")
     .replace(/\p{Zs}/gu, " ")
-    .replace(HIDDEN_OUTSIDE_EMOJI, (c: string, hidden: string | undefined) =>
-      hidden === undefined || KEPT.has(c) ? c : "",
-    );
+    .replace(NOT_SHOWN, (c: string, hidden: string | undefined) => (hidden === undefined ? c : ""));
 }
 
 /**
