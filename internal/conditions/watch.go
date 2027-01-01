@@ -96,7 +96,7 @@ func (w *Watch) Again(ctx context.Context) {
 		why = err.Error()
 	}
 	if why != w.why && why != "" {
-		slog.Warn("something of what can be wrong cannot be asked now, so what was known of it stands", "codes", unasked, "error", why)
+		slog.Warn("something of what can be wrong cannot be asked now, so what was known of it stands", "codes", slices.Compact(slices.Sorted(slices.Values(unasked))), "error", why)
 	}
 	w.why = why
 	all = w.known.Fill(all, unasked...)

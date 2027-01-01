@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,17 +20,13 @@ type Folder struct{ ID, Path string }
 func Folders(folders ...Folder) Look {
 	since := map[string]time.Time{}
 	return func(context.Context) (wrong []health.Condition, unasked []string, why error) {
-		said := ""
+		var said []string
 		for _, f := range folders {
-			if said != "" && strings.HasPrefix(f.Path+"/", said+"/") {
+			if slices.ContainsFunc(said, func(dir string) bool { return strings.HasPrefix(f.Path+"/", dir+"/") }) || !refuses(f.Path) {
 				delete(since, f.ID)
 				continue
 			}
-			if !refuses(f.Path) {
-				delete(since, f.ID)
-				continue
-			}
-			said = f.Path
+			said = append(said, f.Path)
 			if since[f.ID].IsZero() {
 				since[f.ID] = time.Now()
 			}

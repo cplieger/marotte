@@ -90,7 +90,12 @@ func TestFolders(t *testing.T) {
 		t.Skip(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(mounted, 0o700); _ = os.RemoveAll(mounted) }) //nolint:gosec // a folder
-	look := Folders(Folder{"config", mounted}, Folder{"tools", filepath.Join(mounted, "tools")}, Folder{"home", "/nowhere/at/all"})
+	other, err := os.MkdirTemp("/dev/shm", "marotte-folders-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(other, 0o700); _ = os.RemoveAll(other) }) //nolint:gosec // a folder
+	look := Folders(Folder{"config", mounted}, Folder{"home", other}, Folder{"tools", filepath.Join(mounted, "tools")}, Folder{"uploads", "/nowhere/at/all"})
 	ids := func() (ids []string) {
 		wrong, _, _ := look(t.Context())
 		for _, c := range wrong {
@@ -104,10 +109,10 @@ func TestFolders(t *testing.T) {
 	if got := ids(); got != nil {
 		t.Errorf("%q take nothing, want none", got)
 	}
-	if err := os.Chmod(mounted, 0o500); err != nil { //nolint:gosec // a folder
+	if err := errors.Join(os.Chmod(mounted, 0o500), os.Chmod(other, 0o500)); err != nil { //nolint:gosec // folders
 		t.Fatal(err)
 	}
-	if got := ids(); !slices.Equal(got, []string{"config"}) {
-		t.Errorf("%q take nothing, want the outer one alone", got)
+	if got := ids(); !slices.Equal(got, []string{"config", "home"}) {
+		t.Errorf("%q take nothing, want the outer ones alone", got)
 	}
 }
