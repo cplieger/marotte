@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/httpclient/v2"
+	"github.com/cplieger/marotte/internal/jsonfault"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -118,7 +119,7 @@ func (b *Backend) registerClient(ctx context.Context, oidcBase string) (clientRe
 	}
 	var reg clientRegistration
 	if err := json.Unmarshal(resp.body, &reg); err != nil {
-		return clientRegistration{}, fmt.Errorf("kiro: client registration: %w", err)
+		return clientRegistration{}, fmt.Errorf("kiro: client registration: %s", jsonfault.Reason(err))
 	}
 	if reg.ClientID == "" || reg.ClientSecret == "" {
 		return clientRegistration{}, errors.New("kiro: client registration returned no client")
@@ -178,7 +179,7 @@ func (e *statusError) Error() string {
 func decodeDeviceAuthorization(body []byte) (deviceAuthorization, error) {
 	var d deviceAuthorization
 	if err := json.Unmarshal(body, &d); err != nil {
-		return deviceAuthorization{}, fmt.Errorf("kiro: device authorization: %w", err)
+		return deviceAuthorization{}, fmt.Errorf("kiro: device authorization: %s", jsonfault.Reason(err))
 	}
 	if d.DeviceCode == "" || d.UserCode == "" || (d.VerificationURIComplete == "" && d.VerificationURI == "") {
 		return deviceAuthorization{}, errors.New("kiro: device authorization is missing its codes")
@@ -213,7 +214,7 @@ func (t tokenResponse) ttl() time.Duration {
 func decodeTokenResponse(body []byte) (tokenResponse, error) {
 	var t tokenResponse
 	if err := json.Unmarshal(body, &t); err != nil {
-		return tokenResponse{}, fmt.Errorf("kiro: token response: %w", err)
+		return tokenResponse{}, fmt.Errorf("kiro: token response: %s", jsonfault.Reason(err))
 	}
 	if t.AccessToken == "" {
 		return tokenResponse{}, errors.New("kiro: token response has no access token")
