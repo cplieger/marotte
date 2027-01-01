@@ -83,10 +83,6 @@ type Server struct {
 	kiroReady func() (bool, pin.Reason)
 	// kiroRescan re-derives the active version from disk; nil leaves the repair route unmounted.
 	kiroRescan func(context.Context) (bool, error)
-	// chatsUnavailable reports the database of the chats not open; nil reports none.
-	chatsUnavailable func() bool
-	// setupUnavailable reports the same of the database of what was set up.
-	setupUnavailable func() bool
 	// conditions says what is wrong with marotte itself, and standing are the checks of /healthz on that and on marotte's
 	// own jobs.
 	conditions func() []health.Condition
@@ -265,11 +261,6 @@ func WithKiroVersion(version func() string) Option {
 // leaves the probe reflecting only that the listener is up.
 func WithKiroReady(ready func() (bool, pin.Reason)) Option {
 	return func(s *Server) { s.kiroReady = ready }
-}
-
-// WithChatsUnavailable sets the chats' leg /healthz reports. The handler runs per request, so it is a read of memory.
-func WithChatsUnavailable(unavailable func() bool) Option {
-	return func(s *Server) { s.chatsUnavailable = unavailable }
 }
 
 // WithAuthUnavailable sets the sign-in leg /healthz reports. It must be a LATCH read,
@@ -647,8 +638,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 const healthzPath = "/healthz"
 
 // handleHealth answers 200 {"status":"ok"}, or 503 {"status":"unhealthy","reasons":[...]}
-// listing every standing fault: not serving (startup or drain), a database that does not open, what is wrong with marotte
-// itself as "code: sentence", the kiro-cli install verdict, then sign-in. runtime-health.ts reads them.
+// listing every standing fault: not serving (startup or drain), what is wrong with marotte itself as "code: sentence",
+// the kiro-cli install verdict, then sign-in. runtime-health.ts reads them.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
@@ -661,14 +652,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			kiroFault = cmp.Or(kiroReasonText(why), reasonUnavailable)
 		}
 	}
-	chatsOK := s.chatsUnavailable == nil || !s.chatsUnavailable()
-	setupOK := s.setupUnavailable == nil || !s.setupUnavailable()
 	authOK := s.authUnavailable == nil || !s.authUnavailable()
 	serving := s.ready.Load()
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
-		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},
-		{Signal: health.SignalFunc(func() bool { return setupOK }), Reason: reasonSetup},
 	}
 	checks = append(checks, s.standing...)
 	for _, reason := range []string{reasonInstalling, reasonRetrying, reasonUnavailable, reasonSettings} {

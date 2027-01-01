@@ -35,6 +35,8 @@ const NAMES: ReadonlyMap<string, string> = new Map([
 
 /** What each code says. `what` names all that have it, and `base` is the database or the databases with that. */
 const WORDS: Readonly<Record<string, (what: string, base: string) => string>> = {
+  store_unreadable: (what, base) =>
+    `marotte cannot open its ${base}, so it runs without ${what}, and no chat can start. It deleted nothing. Look in the container's log for the reason. Restart the container once it is repaired, or bring a backup back.`,
   store_end_unknown: (what) =>
     `Nobody knows whether marotte's last save of ${what} arrived, so it saves nothing more there. Restart marotte.`,
   store_gone: (_, base) =>

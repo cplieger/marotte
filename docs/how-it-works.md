@@ -43,12 +43,11 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | Reason | Meaning |
 | --- | --- |
 | `starting up or shutting down` | The server is not serving yet, or is stopping. |
-| `chats cannot be opened` | The database of the chats did not open, or it alone is missing. The container log says why. |
-| `settings cannot be opened` | The same of the database with the settings and sign-ins. |
 | `store_lost` | Both databases are gone, and a backup or the key is still there. [You choose on the page](configuration.md#when-the-data-is-gone) how marotte goes on. |
 | `store_end_unknown` | Nobody knows whether the last save arrived, so marotte saves nothing more until a restart. |
 | `store_gone` | A database was moved, deleted or replaced while marotte runs, or its disk went away. |
 | `store_saves_failing` | For two minutes or more the disk has taken no save, as when it is full or read-only. |
+| `store_unreadable` | The database of the chats, or the one with the settings and sign-ins, did not open, or it alone is missing. The banner on the page names it, and the container log says why. |
 | `backup_failed`, `backup_folder_gone` | The last [backup](configuration.md#backups-of-the-chats) could not be written. marotte tries again every 15 minutes. |
 | `key_file_missing` | The [key file](configuration.md#the-key-file) is gone while something encrypted with it is saved. |
 | `key_file_foreign` | The key file is that of another installation. |
@@ -62,9 +61,9 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | `kiro-cli required settings not enforced` | marotte could not switch off kiro-cli's self-update. |
 | `sign-in required` | A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. The next chat turn that succeeds clears it. |
 
-Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner for a kiro-cli reason, and only chats wait. It also shows one over a [key file](configuration.md#the-key-file) that is missing, the wrong one, an old one or of no use, and one when the chats cannot be opened. Then it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. When a start takes more than three seconds, as after an update that changes the database of the chats, every address answers `503` with a page that says so and loads again by itself. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
+Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner for a kiro-cli reason, and only chats wait. It also shows one over a [key file](configuration.md#the-key-file) that is missing, the wrong one, an old one or of no use, and one when a database cannot be opened. Without that of the chats it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. When a start takes more than three seconds, as after an update that changes the database of the chats, every address answers `503` with a page that says so and loads again by itself. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
 
-While a database or the key file is away, full or of no use, a call that needs it answers `503` with the same code (`store_unreadable` for a database that does not open), a sentence that says what helps, and `Retry-After`. A program may send the call again. Nothing was saved then, and only with `store_end_unknown` nobody knows.
+While a database or the key file is away, full or of no use, a call that needs it answers `503` with the same code, a sentence that says what helps, and `Retry-After`. A program may send the call again. Nothing was saved then, and only with `store_end_unknown` nobody knows.
 
 The page also shows a banner for what does not turn the health check red: a damaged database, a disk with little room left, and a key file that went away while marotte runs. In that last case do not restart marotte. It still has the key, so put your copy of the file back first. What another service does, and a setting that is wrong, never turn the health check red, except for the sign-in to Kiro.
 

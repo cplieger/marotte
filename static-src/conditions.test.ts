@@ -47,6 +47,7 @@ beforeEach(() => {
 
 it("says each code once, for all that have it", async () => {
   standing = [
+    { code: "store_unreadable", id: "chats" },
     { code: "store_gone", id: "chats" },
     { code: "store_gone", id: "marotte" },
     { code: "store_damaged", id: "chats" },
@@ -57,6 +58,7 @@ it("says each code once, for all that have it", async () => {
   await checkConditions();
   const all = shown();
   expect(all.map(([code, , level, dismissible]) => [code, level, dismissible])).toEqual([
+    ["store_unreadable", "error", false],
     ["store_gone", "error", false],
     ["store_damaged", "error", false],
     ["store_disk_low", "warning", true],
@@ -64,11 +66,14 @@ it("says each code once, for all that have it", async () => {
     ["key_file_gone", "error", false],
   ]);
   expect(all[0]?.[1]).toContain(
+    "cannot open its database with the chats, so it runs without the chats, and no chat can start. It deleted nothing.",
+  );
+  expect(all[1]?.[1]).toContain(
     "its databases with the chats and the settings and sign-ins, which",
   );
-  expect(all[1]?.[1]).toContain("damage in marotte's database with the chats.");
-  expect(all[3]?.[1]).toContain("the folder of the tools");
-  expect(all[4]?.[1]).toContain("/made-up/marotte.key");
+  expect(all[2]?.[1]).toContain("damage in marotte's database with the chats.");
+  expect(all[4]?.[1]).toContain("the folder of the tools");
+  expect(all[5]?.[1]).toContain("/made-up/marotte.key");
 });
 
 it("leaves to others what they say, and has words for a code it does not know", async () => {

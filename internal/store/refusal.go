@@ -4,11 +4,9 @@ import (
 	"errors"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/marotte"
 )
-
-// Unreadable is the code of a file that does not open.
-const Unreadable = "store_unreadable"
 
 // keyRefusedError is why there is no key.
 type keyRefusedError struct {
@@ -27,8 +25,8 @@ var refusals = []struct {
 	{sqlitestore.ErrGone, sqlitestore.CondGone},
 	{sqlitestore.ErrUnknown, sqlitestore.CondUnknown},
 	{sqlitestore.ErrFull, sqlitestore.CondFailing},
-	{ErrUnavailable, Unreadable},
-	{ErrNoSetup, Unreadable},
+	{ErrUnavailable, conditions.Unreadable},
+	{ErrNoSetup, conditions.Unreadable},
 }
 
 // Refusal is the code of an error that says nothing against the request: the store or the key file is away, and the same

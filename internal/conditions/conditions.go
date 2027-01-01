@@ -13,6 +13,8 @@ import (
 
 // marotte's own codes.
 const (
+	// Unreadable is a file of the store that did not open, or that alone is missing. Its ID is that of store.DB.Files.
+	Unreadable = "store_unreadable"
 	// FolderRefuses is a folder that somebody mounted and in which marotte can write nothing. Its ID is a Folder's.
 	FolderRefuses = "folder_takes_nothing"
 	// LoopStalled is one of marotte's own jobs that hangs. Its ID is that of the health.Loop.
@@ -27,7 +29,10 @@ const (
 )
 
 // Codes are all of them.
-var Codes = slices.Concat(sqlitestore.ConditionCodes(), backup.ConditionCodes(), settingsapi.ConditionCodes(), health.Codes{
+var Codes = slices.Concat(sqlitestore.ConditionCodes(), health.Codes{{
+	Name: Unreadable, Subject: SubjectFile, Level: health.LevelProblem, Urgent: true,
+	Meaning: "A database did not open, or it alone is missing, so marotte runs without what it holds.",
+}}, backup.ConditionCodes(), settingsapi.ConditionCodes(), health.Codes{
 	health.KeyFileMissing(), health.KeyFileForeign(), health.KeyFileOlder(), health.KeyFileUnusable(), health.KeyFileGone(),
 	{
 		Name: FolderRefuses, Subject: SubjectFolder, Level: health.LevelProblem, Urgent: true,
@@ -40,6 +45,7 @@ var Codes = slices.Concat(sqlitestore.ConditionCodes(), backup.ConditionCodes(),
 })
 
 var details = map[string]string{
+	Unreadable:                    "marotte cannot open one of its databases. Its log says why. Bring a backup back, or restart marotte once the cause is gone.",
 	sqlitestore.CondLost:          "The data is gone, and a backup or the key file is still there. Look whether the disk with the data is mounted. When it is, choose on marotte's page between a backup and a fresh start.",
 	sqlitestore.CondUnknown:       "Nobody knows whether the last save arrived, so nothing is saved any more. Restart marotte.",
 	sqlitestore.CondGone:          "A database was moved, deleted or replaced while marotte runs, or its disk went away, so nothing is saved. Bring it back. When marotte does not go on by itself then, restart it.",

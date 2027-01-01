@@ -15,11 +15,6 @@ func WithConditions(now func() []health.Condition, checks []health.Check) Option
 	return func(s *Server) { s.conditions, s.standing = now, checks }
 }
 
-// WithSetupUnavailable sets what says that the database of what was set up is not open.
-func WithSetupUnavailable(unavailable func() bool) Option {
-	return func(s *Server) { s.setupUnavailable = unavailable }
-}
-
 // handleConditions serves GET /api/conditions: what is wrong with marotte itself now.
 func (s *Server) handleConditions(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {

@@ -460,8 +460,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithToolCatalogURL(catalogURL),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
-		server.WithChatsUnavailable(isShut(db, db.Err)),
-		server.WithSetupUnavailable(isShut(db, db.Setup().Err)),
 		server.WithConditions(func() []health.Condition { return own.now(watch) }, slices.Concat(watch.Checks(), own.checks())),
 		server.WithStartFresh(func(ctx context.Context) error { return startFresh(ctx, db, again) }),
 		server.WithAuthUnavailable(h.SignInRefused),

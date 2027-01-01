@@ -52,6 +52,7 @@ var shippedAlerts = map[string]string{
 	"MarotteStepIndexSignalMissing":      "",
 	"MarotteChatBackupFailing":           "",
 	"MarotteDataGone":                    "",
+	"MarotteDatabaseUnreadable":          "",
 	"MarotteDatabaseGone":                "",
 	"MarotteSaveUnknown":                 "",
 	"MarotteSavesFailing":                "",

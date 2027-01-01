@@ -19,7 +19,6 @@ const awayRetrySeconds = "10"
 
 // ownWords are for an answer that conditions.Detail has no sentence for, or one about a longer time.
 var ownWords = map[string]string{
-	store.Unreadable:        "marotte cannot open one of its databases. Its log says why. Bring a backup back, or restart marotte once the cause is gone.",
 	sqlitestore.CondFailing: "The disk takes nothing more. Look at its free space.",
 }
 

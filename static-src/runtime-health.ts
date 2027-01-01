@@ -20,9 +20,6 @@ const KIRO_REASON_PREFIX = "kiro-cli";
 /** The sign-in family's prefix (internal/server/authready.go `reasonSignIn`). */
 const AUTH_REASON_PREFIX = "sign-in required";
 
-/** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
-const CHATS_REASON = "chats cannot be opened";
-
 /** Before the server serves, and once it stops (internal/server/server.go). */
 const STARTING_REASON = "starting up or shutting down";
 
@@ -61,13 +58,6 @@ const STATES: Record<string, RuntimeState> = {
       "so chats stay blocked. A self-replacing binary would break the pinned version. Check the container logs.",
     level: "error",
   },
-};
-
-const CHATS: RuntimeState = {
-  message:
-    "marotte cannot open its chats, so it shows none and none can start. It deleted nothing. " +
-    "Check the container logs for the reason, then restart the container.",
-  level: "error",
 };
 
 const FALLBACK: RuntimeState = {
@@ -131,11 +121,8 @@ function lineOf(ok: boolean, reasons: readonly string[]): string {
     : LINE_UNKNOWN;
 }
 
-/** The banner over what blocks every chat, if something does. */
+/** The banner over a kiro-cli that blocks every chat, if it does. */
 function degraded(reasons: readonly string[]): RuntimeState | undefined {
-  if (reasons.includes(CHATS_REASON)) {
-    return CHATS;
-  }
   const kiro = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
   // An unknown kiro-cli reason falls back to the terminal wording rather than being ignored: a
   // state the server can report and the client cannot name still blocks chats, and saying so is
@@ -143,7 +130,7 @@ function degraded(reasons: readonly string[]): RuntimeState | undefined {
   return kiro === undefined ? undefined : (STATES[kiro] ?? FALLBACK);
 }
 
-/** Banners a fault that blocks every chat. Not dismissible: it clears itself on the next check after recovery. */
+/** Banners it. Not dismissible: it clears itself on the next check after recovery. */
 function showDegraded(state: RuntimeState): void {
   showBanner(GLOBAL_BANNER, CODE, state.message, state.level, false, {
     label: "Run diagnostics",

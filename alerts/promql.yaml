@@ -339,6 +339,18 @@ groups:
             mounted. When it is, choose on marotte's page between a backup and a
             fresh start.
 
+      - alert: MarotteDatabaseUnreadable
+        expr: marotte_condition{code="store_unreadable"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte cannot open one of its databases"
+          description: >
+            marotte runs without what it holds, and no chat can start. It deletes
+            nothing. Its log says why. Bring a backup back, or restart marotte once
+            the cause is gone. The label id names the database.
+
       - alert: MarotteDatabaseGone
         expr: marotte_condition{code="store_gone"} == 1
         for: 1m

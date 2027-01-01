@@ -17,7 +17,7 @@ import (
 func TestServerError_TellsDataThatIsAway(t *testing.T) {
 	for code, err := range map[string]error{
 		sqlitestore.CondLost: fmt.Errorf("%w: %w", store.ErrNoSetup, sqlitestore.ErrLost), sqlitestore.CondGone: sqlitestore.ErrGone,
-		sqlitestore.CondUnknown: sqlitestore.ErrUnknown, sqlitestore.CondFailing: sqlitestore.ErrFull, store.Unreadable: store.ErrUnavailable,
+		sqlitestore.CondUnknown: sqlitestore.ErrUnknown, sqlitestore.CondFailing: sqlitestore.ErrFull, conditions.Unreadable: store.ErrUnavailable,
 	} {
 		rec := httptest.NewRecorder()
 		ServerError(rec, "the chat could not be saved", fmt.Errorf("save: %w", err))

@@ -233,7 +233,7 @@ describe("runtime-health: the sign-in family", () => {
   });
 
   it.each([
-    { reasons: ["settings cannot be opened"], line: "ready" },
+    { reasons: ["store_unreadable: Look at it."], line: "ready" },
     { reasons: ["folder_takes_nothing: Look at it.", "sign-in required"], line: "signed out" },
   ])("says nothing against the runtime for $reasons", async ({ reasons, line }) => {
     const body = { status: "unhealthy", reasons };
@@ -242,32 +242,6 @@ describe("runtime-health: the sign-in family", () => {
     expect(mockedShow).not.toHaveBeenCalled();
     expect(runtimeStatusLine()).toContain(line);
   });
-
-  it.each([
-    { reasons: ["chats cannot be opened"], line: "ready" },
-    { reasons: ["chats cannot be opened", "kiro-cli installing"], line: "kiro-cli installing" },
-    { reasons: ["chats cannot be opened", "sign-in required"], line: "kiro-cli signed out" },
-  ])(
-    "banners chats that do not open before every other fault: $reasons",
-    async ({ reasons, line }) => {
-      mockedGet.mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        data: null,
-        error: "HTTP 503",
-        body: { status: "unhealthy", reasons },
-      });
-      await checkRuntimeHealth();
-      expect(mockedShow).toHaveBeenCalledTimes(1);
-      const [, code, message, level, dismissible] = mockedShow.mock.calls[0]!;
-      expect(code).toBe("runtime_degraded");
-      expect(message).toContain("cannot open its chats");
-      expect(message).toContain("deleted nothing");
-      expect(level).toBe("error");
-      expect(dismissible).toBe(false);
-      expect(runtimeStatusLine()).toContain(line);
-    },
-  );
 
   it("does not read a kiro-cli install reason as a sign-in one", async () => {
     mockedGet.mockResolvedValueOnce({

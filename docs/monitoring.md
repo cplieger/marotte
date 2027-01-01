@@ -99,6 +99,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteChatBackupFailing` | For 3 hours marotte could not make last night's backup of the chats | warning |
 | `MarotteRuleDeliveryFailing` | marotte gave up on a Bot rule's prompt in the last 30 minutes: 10 tries failed, or the rule could not be evaluated or rendered, or its text was refused | warning |
 | `MarotteDataGone` | marotte's [data is gone](configuration.md#when-the-data-is-gone), and nobody has chosen for a minute how it goes on (`store_lost`) | critical |
+| `MarotteDatabaseUnreadable` | A database did not open, or it alone is missing, so marotte runs without it (`store_unreadable`) | critical |
 | `MarotteDatabaseGone` | A database was moved, deleted or replaced while marotte runs, or its disk went away (`store_gone`) | critical |
 | `MarotteSaveUnknown` | Nobody knows whether the last save arrived, so marotte saves nothing more until a restart (`store_end_unknown`) | critical |
 | `MarotteSavesFailing` | For two minutes or more the disk has taken no save (`store_saves_failing`) | critical |

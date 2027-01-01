@@ -12,7 +12,7 @@ import (
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
-	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/conditions"
 )
 
@@ -122,19 +122,89 @@ func TestConditions(t *testing.T) {
 		want(t, openAny(t, dir), sqlitestore.CondLost+"! "+ChatsFile, sqlitestore.CondLost+"! "+setupFile)
 	})
 
-	t.Run("a file that does not open", func(t *testing.T) {
+	const shutChats, shutSetup = conditions.Unreadable + "! " + ChatsFile, conditions.Unreadable + "! " + setupFile
+	for name, tc := range map[string]struct {
+		hurt func(live string) error
+		want []string
+	}{
+		"one file missing at the start": {func(live string) error { return os.Remove(filepath.Join(live, setupFile+".db")) }, []string{shutSetup}},
+		"one file damaged at the start": {func(live string) error {
+			return os.WriteFile(filepath.Join(live, ChatsFile+".db"), bytes.Repeat([]byte("no database "), 400), 0o600)
+		}, []string{shutChats}},
+		"no folder behind a link": {func(live string) error {
+			return errors.Join(os.Rename(live, live+"-away"), os.Symlink(live+"-nowhere", live))
+		}, []string{shutChats, shutSetup}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			shut(t, openSetup(t, dir))
+			if err := tc.hurt(filepath.Join(dir, DirName)); err != nil {
+				t.Fatal(err)
+			}
+			d := openAny(t, dir)
+			want(t, d, tc.want...)
+			_, unasked := standing(t, d)
+			if slices.Contains(tc.want, shutSetup) {
+				_, more, _ := d.Setup().Unconfirmed(t.Context())
+				unasked = append(unasked, more...)
+			}
+			if len(unasked) != 0 {
+				t.Errorf("unasked is %q, want nothing: what is shut says so itself", unasked)
+			}
+		})
+	}
+
+	t.Run("both files shut while it runs, also once the disk is back", func(t *testing.T) {
 		dir := t.TempDir()
-		shut(t, openSetup(t, dir))
-		if err := os.Remove(filepath.Join(dir, DirName, setupFile+".db")); err != nil {
+		d := openSetup(t, dir)
+		live, away := filepath.Join(dir, DirName), filepath.Join(dir, "away")
+		storetest.LoseTrack(t, d.chats.db, storetest.Stored)
+		_ = d.chats.db.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil })
+		if err := os.Rename(live, away); err != nil {
 			t.Fatal(err)
 		}
-		d := openAny(t, dir)
-		if got, unasked := standing(t, d); got != nil || !slices.Contains(unasked, sqlitestore.CondGone) {
-			t.Errorf("wrong is %q, unasked %q; want nothing known of it", got, unasked)
+		if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("PutHead = %v, want ErrUnavailable", err)
 		}
-		if _, unasked, _ := d.Setup().Unconfirmed(t.Context()); !slices.Contains(unasked, settingsapi.CondUnconfirmed) {
-			t.Errorf("unasked is %q, want %s", unasked, settingsapi.CondUnconfirmed)
+		want(t, d, shutChats, shutSetup)
+		if err := os.Rename(away, live); err != nil {
+			t.Fatal(err)
 		}
+		want(t, d, shutChats, shutSetup)
+	})
+
+	// What is known goes by the code alone, so a code that one file leaves open would keep the other's.
+	t.Run("the other file is back while one is shut", func(t *testing.T) {
+		dir := t.TempDir()
+		shut(t, openSetup(t, dir))
+		live, away := filepath.Join(dir, DirName), filepath.Join(dir, "away")
+		if err := os.Remove(filepath.Join(live, ChatsFile+".db")); err != nil {
+			t.Fatal(err)
+		}
+		w := conditions.NewWatch(nil, openAny(t, dir).Conditions)
+		look := func(want ...string) {
+			t.Helper()
+			w.Again(t.Context())
+			all, _ := w.Now()
+			var got []string
+			for _, c := range all {
+				if c.Code != sqlitestore.CondDiskLow { // the disk of the test
+					got = append(got, c.Code+"! "+c.ID)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("wrong is %q, want %q", got, want)
+			}
+		}
+		look(shutChats)
+		if err := os.Rename(live, away); err != nil {
+			t.Fatal(err)
+		}
+		look(shutChats, sqlitestore.CondGone+"! "+setupFile)
+		if err := os.Rename(away, live); err != nil {
+			t.Fatal(err)
+		}
+		look(shutChats)
 	})
 
 	t.Run("the key file", func(t *testing.T) {

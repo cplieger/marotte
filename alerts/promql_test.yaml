@@ -697,6 +697,29 @@ tests:
                 mounted. When it is, choose on marotte's page between a backup and a
                 fresh start.
 
+  - name: MarotteDatabaseUnreadable fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_unreadable",id="chats"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_unreadable",id="chats"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDatabaseUnreadable
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteDatabaseUnreadable
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_unreadable, id: chats}
+            exp_annotations:
+              summary: "marotte cannot open one of its databases"
+              description: >
+                marotte runs without what it holds, and no chat can start. It deletes
+                nothing. Its log says why. Bring a backup back, or restart marotte once
+                the cause is gone. The label id names the database.
+
   - name: MarotteDatabaseGone fires while its condition stands
     interval: 1m
     input_series:

@@ -7,6 +7,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -56,6 +57,8 @@ type File struct {
 	// db is nil while the file is not open, and why then says why.
 	db  *sqlitestore.DB
 	why error
+	// since is when it was found shut.
+	since time.Time
 	// word is the one the last save had when the file was opened again (reopen).
 	word string
 	name string
@@ -129,20 +132,24 @@ func (d *DB) open(ctx context.Context, start bool) error {
 	if err == nil && !isThere(d.madePath()) {
 		err = writeMade(ctx, d.madePath(), time.Now())
 	}
-	d.chats.take(set, err)
-	if len(d.cfg.Files) > 1 {
-		d.setup.take(set, err)
+	for _, f := range d.files() {
+		f.take(set, err)
 	}
 	return err
 }
 
+// files are those that Open got parts for.
+func (d *DB) files() []*File { return []*File{&d.chats, &d.setup}[:len(d.cfg.Files)] }
+
 // take takes f out of set, or the reason why it is not open.
 func (f *File) take(set *sqlitestore.Set, err error) {
-	f.db, f.why = nil, nil
+	was := f.since
+	f.db, f.why, f.since = nil, nil, time.Time{}
 	if err == nil {
 		f.db, err = set.DB(f.name)
 	}
 	if err != nil {
+		f.since = cmp.Or(was, time.Now())
 		f.why = fmt.Errorf("%w: %v", f.shut, err)
 		if errors.Is(err, sqlitestore.ErrLost) {
 			f.why = fmt.Errorf("%w: %w", f.shut, sqlitestore.ErrLost)
@@ -275,7 +282,7 @@ func (d *DB) closeFiles(ctx context.Context) error {
 	err := d.set.Close(ctx)
 	if err == nil {
 		d.set = nil
-		for _, f := range []*File{&d.chats, &d.setup} {
+		for _, f := range d.files() {
 			f.db, f.why = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed)
 		}
 	}
@@ -379,7 +386,7 @@ func (f *File) reopen(ctx context.Context, used *sqlitestore.DB) (word string, e
 		slog.Error("the store could not be closed", "error", err)
 	}
 	_ = d.open(ctx, false) // each file has its reason
-	for _, f := range []*File{&d.chats, &d.setup} {
+	for _, f := range d.files() {
 		if f.db != nil {
 			if f.word, err = lastWord(ctx, f.db); err != nil {
 				f.take(d.set, err)
