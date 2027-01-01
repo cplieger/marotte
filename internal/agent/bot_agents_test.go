@@ -39,6 +39,9 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	_, rest, _ = strings.Cut(rest, "<<'JSON'\n")
 	save, _, _ := strings.Cut(rest, "\nJSON\n")
 	save = strings.ReplaceAll(save, "BOT_ID", "c-bot")
+	_, event, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), "such as an issue that opens:\n\n")
+	event, _, _ = strings.Cut(event, "\n")
+	save = strings.Replace(save, `}],"start"`, `},{"rule_id":"r2","spec":`+event+`}],"start"`, 1)
 	send := func() *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/command", strings.NewReader(save))
@@ -58,7 +61,7 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	if rec := send(); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "kickoff_error") {
 		t.Fatalf("with it on = %d %s", rec.Code, rec.Body)
 	}
-	if c, _, _ := cs.Lookup(t.Context(), "c-bot"); c.Name != "Morning plan" || len(c.Bot.Rules) != 1 || c.Bot.Rules[0].ID != "r1" {
+	if c, _, _ := cs.Lookup(t.Context(), "c-bot"); c.Name != "Morning plan" || len(c.Bot.Rules) != 2 || c.Bot.Rules[1].Spec.Triggers[0].Git.Authors[0] != "octocat" {
 		t.Errorf("the guide's save made %q with %+v", c.Name, c.Bot.Rules)
 	}
 	waitFor(t, func() bool { return len(closesOf(t, logOf(t, cs, "c-bot"))) == 1 })

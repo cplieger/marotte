@@ -14,13 +14,15 @@ func (g *Generator) BotGuide(ctx context.Context, chatID marotte.ChatID) string 
 	if !settings.BotsByAgents(ctx, g.configDir) {
 		return botGuideOff
 	}
-	return fmt.Sprintf(botGuideOn, g.serverAddr, chatID, botGuideRule)
+	return fmt.Sprintf(botGuideOn, g.serverAddr, chatID, botGuideRule, botGuideEvent)
 }
 
 const botGuideOff = `You cannot set up or change a Bot yet. Tell the user that they can allow it in Settings, Permissions, "Agents may set up Bots", or set one up themselves with New Bot in the sidebar.
 `
 
 const botGuideRule = `{"name":"Mornings","enabled":true,"prompt":"Read the plan and say what is due today.","triggers":[{"id":"t1","kind":"at","at":{"days":"daily","time":"09:00"}}]}`
+
+const botGuideEvent = `{"name":"New issues","enabled":true,"prompt":"Say in two lines what the new issue asks for.","triggers":[{"id":"t2","kind":"issue_opened","limits":{"hold":"fifo","max_per_hour":12,"hold_cap":10},"git":{"connection":"github:github.com","repo":"octocat/hello","authors":["octocat"],"minutes":5}}]}`
 
 const botGuideOn = `The user allows you to set up, change and start Bots. A Bot works on by itself, on the user's credits, also after this chat is closed: when the user did not ask for one, ask them first.
 
@@ -37,6 +39,15 @@ curl -s http://%[1]s/api/bots/BOT_ID/setup
 curl -s http://%[1]s/api/bots/BOT_ID/rules/test -H 'Content-Type: application/json' -d @- <<'JSON'
 {"rule_id":"r1","trigger_id":"t1","sample":{"trigger":"at"},"spec":%[3]s}
 JSON
+
+A trigger of any other kind than every and at waits for an event, such as an issue that opens:
+
+%[4]s
+
+- It needs limits: how often it may send in an hour, and how many events may wait.
+- connection is the id of an account in http://%[1]s/api/forges, and minutes how often marotte looks there.
+- issue_opened and pr_opened need authors: only what these accounts open wakes the Bot, so that no stranger can. Ask the user whom they mean.
+- A trigger's id is its own in the whole Bot, not only in its rule.
 
 4. Save it. "start":true also starts a draft.
 
