@@ -55,32 +55,28 @@ func TestACPArgs_FlagsTheEngineDoesNotStartWithAreLeftOutUntilTheyChange(t *test
 	}
 }
 
-// An engine started with a key gets it by its environment alone, and another key is a reason to restart.
-func TestAPIKey_TheNextEngineGetsItAndRestartsForIt(t *testing.T) {
+// A key saved while nothing runs restarts the engine by itself, which then gets the key by its environment alone.
+func TestAPIKey_TheEngineRestartsForItAndGetsItByItsEnvironment(t *testing.T) {
 	s := newHealthHub(t)
-	pending := func() string {
-		return s.h.resolveEngine(t.Context(), "/k").fingerprint[marotte.EngineReasonAPIKey]
+	wantEnv := func(want ...string) {
+		t.Helper()
+		if !testsupport.Await(func() bool {
+			spec := s.h.resolveEngine(t.Context(), "/k")
+			return slices.Equal(spec.env, want) && spec.fingerprint[marotte.EngineReasonAPIKey] == "false"
+		}) {
+			t.Errorf("the engine never ran with %d variables of the sign-in", len(want))
+		}
 	}
-	if env := s.h.signin.env(); env != nil || pending() != "false" {
-		t.Fatalf("with no key the engine gets %d variables, pending %s; want none", len(env), pending())
-	}
+	wantEnv()
 	if err := s.vault.SaveAPIKey(t.Context(), gateBackendID, "test-key"); err != nil {
 		t.Fatal(err)
 	}
-	if env := s.h.signin.env(); env != nil || pending() != "true" {
-		t.Errorf("before the restart the engine gets %d variables, pending %s; want none and a restart", len(env), pending())
+	wantEnv("KIRO_API_KEY=test-key")
+	if !testsupport.Await(func() bool { return s.h.SignInHealth().State == marotte.SignInOK }) {
+		t.Errorf("the sign-in reads %q with a key, want ok", s.h.SignInHealth().State)
 	}
-	s.h.signin.engineSpawned()
-	spec := s.h.resolveEngine(t.Context(), "/k")
-	if !slices.Equal(spec.env, []string{"KIRO_API_KEY=test-key"}) || pending() != "false" {
-		t.Errorf("the next engine gets %d variables, pending %s; want the key alone", len(spec.env), pending())
+	if err := s.vault.SaveAPIKey(t.Context(), gateBackendID, ""); err != nil {
+		t.Fatal(err)
 	}
-	s.vault.KeepAPIKeyBack(func() bool { return true })
-	if pending() != "true" {
-		t.Error("an engine that runs on a key which has to wait for a yes goes on with it")
-	}
-	s.h.signin.engineSpawned()
-	if s.h.signin.keyed() {
-		t.Error("a key which has to wait for a yes signs the engine in")
-	}
+	wantEnv()
 }
