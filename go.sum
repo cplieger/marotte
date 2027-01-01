@@ -40,8 +40,8 @@ github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31 h1:39fEz2lLEMObaMsdYAsHC4a+F/1Nc7sz
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31/go.mod h1:iaz8hn/TxI1xkGvkelIV7ZvuXECQa07JnCTvfHJl05M=
 github.com/cplieger/go/textfold v1.0.0-dev.2 h1:o6d6j0QPWPln7HuVkBlv+KvUp8wnLPcDLoOMv+C8jVQ=
 github.com/cplieger/go/textfold v1.0.0-dev.2/go.mod h1:jwHNCuvW8wlPcYijK0ustcylA/qS+bV8VExQ3hRT78c=
-github.com/cplieger/go/unpack v1.0.0-dev.4 h1:jmkjcrT6XwdKU8zdr9FLEMeQn2g/Lp9cwdK9POHKcs8=
-github.com/cplieger/go/unpack v1.0.0-dev.4/go.mod h1:ILUydybDqEHSquMY7xdG+o1CEYH/L85VoX2INMxR9NQ=
+github.com/cplieger/go/unpack v1.0.0-dev.5 h1:IZicIEXyMBasEXjJOP9BYa6xBYTAFQ7D5D11hgn8dgs=
+github.com/cplieger/go/unpack v1.0.0-dev.5/go.mod h1:4/Ebjpe/hLbHbUcAn5cTriUYUeM9l+HpClFSlPtxyzk=
 github.com/cplieger/go/wiregen/v3 v3.0.0-dev.109 h1:JGhPBUS2/9C0Bi7AMHhPDwpogchiV1joYIeLsJ4hh5w=
 github.com/cplieger/go/wiregen/v3 v3.0.0-dev.109/go.mod h1:RMICn1+LDRUn2TjDCWKXe4EO6oqcRACMiszBvSxResk=
 github.com/cplieger/go/yamlenv v1.2.0-dev.3 h1:vldPj67uiD6Ov7UvV8Q36OksIuLZtob6dw1TTHJAE+M=
