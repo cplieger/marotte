@@ -133,7 +133,7 @@ func TestHistory_ShownSignaturesAreNoCommits(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &log); err != nil {
 		t.Fatalf("unmarshal %q: %v", rec.Body.String(), err)
 	}
-	if len(log.Entries) != 2 {
+	if len(log.Entries) != 2 || !strings.HasSuffix(log.Entries[0], " add a") || !strings.HasSuffix(log.Entries[1], " initial commit") {
 		t.Errorf("log entries = %q, want the two commits", log.Entries)
 	}
 }
