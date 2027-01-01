@@ -327,6 +327,11 @@ var configWrites = []struct {
 	{key: settings.KeyHighThroughput, value: false, reach: reachEngine},
 	{key: settings.KeyWorkspaceTrust, value: settings.WorkspaceTrustUntrusted, reach: reachEngine},
 	{key: settings.KeyAdditionalDirectories, value: grantableDirList, reach: reachReopen},
+	{key: settings.KeyBridgeEnv, value: []string{"A_TOKEN"}, reach: reachEngine},
+	{key: settings.KeyACPArgs, value: "-v", reach: reachEngine},
+	{key: settings.KeyBrowseRoots, value: []string{"/tmp"}, reach: reachNoChat},
+	{key: settings.KeyToolCatalogURL, value: "https://example.com/c.json", reach: reachNoChat},
+	{key: "vapid_subject", value: "mailto:me@example.com", reach: reachNoChat},
 }
 
 // grantableDirList is an additional_directories value that Assess keeps: a stored entry it refuses

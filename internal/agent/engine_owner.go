@@ -411,7 +411,9 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	}
 	oomAtSpawn, oomKnown := o.oomKill()
 	if err := h.Start(ctx, spec.opts); err != nil {
-		o.startedBadly(&spec)
+		if ctx.Err() == nil {
+			o.startedBadly(&spec)
+		}
 		return h, gen, err
 	}
 	files, ms := h.StartLive()
