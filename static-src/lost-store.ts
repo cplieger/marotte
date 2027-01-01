@@ -3,6 +3,7 @@
 import { el, signal } from "@cplieger/reactive";
 import { startFresh } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
+import { restartAsked } from "./server-epoch.js";
 
 /** Whether /healthz says so (runtime-health.ts). What does not open then is no news of its own. */
 export const storeLost = signal(false);
@@ -26,8 +27,8 @@ async function begin(): Promise<void> {
     confirmLabel: "Start fresh",
     variant: "destructive",
   });
-  if (yes) {
-    await startFresh.dispatch();
+  if (yes && (await startFresh.dispatch()) !== null) {
+    restartAsked.value = true;
   }
 }
 

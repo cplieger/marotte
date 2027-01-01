@@ -5,12 +5,16 @@
 // ends it: every build change is also a new process, and no later process is the page's, a
 // rollback's included.
 
-import { effect, signal, untracked } from "@cplieger/reactive";
+import { effect, signal, touch, untracked } from "@cplieger/reactive";
 import { _resetForTest as resetPageLine, sayReload } from "./page-line.js";
 import { reloadPage } from "./page-reload.js";
 import { _resetForTest as resetReadGate, readsStopped, stopReads } from "./read-gate.js";
 import { bootMode } from "./reload-guard.js";
-import { _resetForTest as forgetServerEpoch, setEpochChangeSink } from "./server-epoch.js";
+import {
+  _resetForTest as forgetServerEpoch,
+  restartAsked,
+  setEpochChangeSink,
+} from "./server-epoch.js";
 import { recheckUnsaved, unsavedOwners } from "./unsaved.js";
 import type { ServerEvent } from "./types.js";
 
@@ -71,11 +75,12 @@ function enterSkew(): void {
   removals.observe(document.body, { childList: true, subtree: true });
   unwatch = effect(() => {
     const text = reloadText(unsavedOwners().length > 0);
+    touch(restartAsked);
     untracked(() => {
       sayReload(text, () => {
         void reloadPage("person", () => true);
       });
-      reloadIfHidden();
+      reloadIfMay();
     });
   });
 }
@@ -84,10 +89,10 @@ function enterSkew(): void {
 // visible no reload decision runs to ask them, and the line's text depends on them.
 function onVisibility(): void {
   recheckUnsaved();
-  reloadIfHidden();
+  reloadIfMay();
 }
 
-function reloadIfHidden(): void {
+function reloadIfMay(): void {
   void reloadPage("page", mayReloadItself);
 }
 
@@ -95,7 +100,8 @@ function reloadIfHidden(): void {
 function mayReloadItself(): boolean {
   // A reduced boot is the reload-loop guard's verdict (reload-guard.ts): another automatic reload
   // would feed the loop it is bounding.
-  return document.visibilityState === "hidden" && bootMode() !== "reduced";
+  const unseen = document.visibilityState === "hidden" || restartAsked.peek();
+  return unseen && bootMode() !== "reduced";
 }
 
 // deadset:ignore DS1102 -- test seam: resets the skew state, its watchers, the line and the reads

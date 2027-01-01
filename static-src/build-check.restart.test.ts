@@ -27,6 +27,7 @@ import {
   nextTask,
   pageLineText,
 } from "./__test-helpers__/build-skew.js";
+import { restartAsked } from "./server-epoch.js";
 import { error as toastError } from "./toast.js";
 import { send } from "./transport.js";
 import { holdUnsaved, _resetForTest as resetUnsaved } from "./unsaved.js";
@@ -407,6 +408,18 @@ describe("a restart", () => {
     await nextTask();
     expect(reloads).toBe(0);
     dirty.value = false;
+    await vi.waitFor(() => {
+      expect(reloads).toBe(1);
+    });
+  });
+
+  it("that this page asked for reloads it also while it is shown", async () => {
+    await startOnA();
+    restartAsked.value = true;
+    await nextTask();
+    expect(reloads).toBe(0);
+    serving = EPOCH_B;
+    await apiGet("/api/chats");
     await vi.waitFor(() => {
       expect(reloads).toBe(1);
     });
