@@ -489,9 +489,9 @@ groups:
       # see the first line of a kind, and the first ones after a start.
       - alert: MarotteErrorLogged
         expr: |
-          increase(marotte_errors_logged_total{event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="backup.failed",event!="sqlitestore.file.not_in_place",event!="sqlitestore.damage.found"}[15m]) > 0
-          or (marotte_errors_logged_total{event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="backup.failed",event!="sqlitestore.file.not_in_place",event!="sqlitestore.damage.found"} unless marotte_errors_logged_total{event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="backup.failed",event!="sqlitestore.file.not_in_place",event!="sqlitestore.damage.found"} offset 15m) > 0 and on (job, instance) marotte_errors_logged_total{event="other"} offset 15m
-          or marotte_errors_logged_total{event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="backup.failed",event!="sqlitestore.file.not_in_place",event!="sqlitestore.damage.found"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
+          increase(marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"}[15m]) > 0
+          or (marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} unless marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} offset 15m) > 0 and on (job, instance) marotte_errors_logged_total{event="other"} offset 15m
+          or marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
         for: 0m
         labels:
           severity: warning
