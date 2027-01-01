@@ -75,7 +75,7 @@ func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, i
 // limitAgent holds an agent's save to the rights it may give. A Bot not yet started gets the narrowest security profile
 // of a new chat, the agent's own chat and its own, and is supervised when one of them is; a started one that may do more
 // than the agent's chat is the person's to change; Supervised is never turned off.
-func limitAgent(ctx context.Context, roles *botRoles, cur *marotte.Chat, s *botSave) error {
+func limitAgent(roles *botRoles, cur *marotte.Chat, s *botSave) error {
 	if s.maker == nil {
 		return nil
 	}

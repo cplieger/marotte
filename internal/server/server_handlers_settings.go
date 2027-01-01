@@ -47,7 +47,7 @@ func (s *Server) handleBotGuide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = io.WriteString(w, s.steering.BotGuide(r.Context(), marotte.ChatID(id))) //nolint:gosec // G705: plain text, and ValidChatID leaves no markup in id.
+	_, _ = io.WriteString(w, s.steering.BotGuide(marotte.ChatID(id))) //nolint:gosec // G705: plain text, and ValidChatID leaves no markup in id.
 }
 
 // maxSteeringBytes caps the custom.md read so a runaway file cannot pin memory.

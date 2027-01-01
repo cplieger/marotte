@@ -364,11 +364,11 @@ func TestBotGuide_FollowsTheSwitch(t *testing.T) {
 	on := false
 	g := New(Config{ServerAddr: "127.0.0.1:9847", BotsByAgents: func() bool { return on }})
 	const where, how = `"Agents may set up Bots"`, "bot_save"
-	if text := g.BotGuide(t.Context(), "c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
+	if text := g.BotGuide("c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
 		t.Errorf("with the switch off it says\n%s\nwant where the switch is alone", text)
 	}
 	on = true
-	text := g.BotGuide(t.Context(), "c-9")
+	text := g.BotGuide("c-9")
 	for _, want := range []string{how, `"chat":"c-9"`, "ask them first", "http://127.0.0.1:9847/api/command", "[] removes them"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("with it on the guide lacks %q", want)

@@ -1,7 +1,6 @@
 package steering
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -9,7 +8,7 @@ import (
 
 // BotGuide is what an agent of the chat chatID reads before it sets up or changes a Bot: how, or while the person has
 // not allowed it where they can.
-func (g *Generator) BotGuide(ctx context.Context, chatID marotte.ChatID) string {
+func (g *Generator) BotGuide(chatID marotte.ChatID) string {
 	if g.botsByAgents == nil || !g.botsByAgents() {
 		return botGuideOff
 	}

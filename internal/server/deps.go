@@ -78,7 +78,7 @@ type defaultModelSource interface {
 type SteeringGenerator interface {
 	CustomPath() string
 	// BotGuide is what an agent of chatID reads before it sets up a Bot.
-	BotGuide(ctx context.Context, chatID marotte.ChatID) string
+	BotGuide(chatID marotte.ChatID) string
 }
 
 // AccountUsageProvider fetches account usage (plan, credits, quota) via KAS's

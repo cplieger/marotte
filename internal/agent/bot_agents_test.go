@@ -27,7 +27,7 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	guide := steering.New(steering.Config{BotsByAgents: func() bool { return set.Now().BotsByAgents }})
-	_, rest, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), "<<'JSON'\n")
+	_, rest, _ := strings.Cut(guide.BotGuide("c-own"), "<<'JSON'\n")
 	try, rest, _ := strings.Cut(rest, "\nJSON\n")
 	_, rest, _ = strings.Cut(rest, "<<'JSON'\n")
 	save, _, _ := strings.Cut(rest, "\nJSON\n")

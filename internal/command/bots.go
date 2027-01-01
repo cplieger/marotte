@@ -204,7 +204,7 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	if cur.Bot.SpecVersion != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
 	}
-	if err := limitAgent(ctx, roles, cur, s); err != nil {
+	if err := limitAgent(roles, cur, s); err != nil {
 		return botWrite{}, err
 	}
 	if err := planBotRules(s); err != nil {
