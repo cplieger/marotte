@@ -2,6 +2,7 @@ package composition
 
 import (
 	"context"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -11,6 +12,18 @@ import (
 	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/conditions"
 )
+
+// The leases begin once the files are open: an update of a large database takes longer than some of them.
+func TestBuild_TheLeasesBeginAfterTheStoreIsOpen(t *testing.T) {
+	src, err := os.ReadFile("composition.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	opens, begin := strings.Index(string(src), " store.Open("), strings.Index(string(src), " newOwnLoops()")
+	if opens < 0 || begin < opens {
+		t.Errorf("newOwnLoops stands at %d and store.Open at %d, want it behind", begin, opens)
+	}
+}
 
 // A job that hangs is named by /healthz, /metrics and the page, and one that waits for its next turn is none.
 func TestOwnLoops(t *testing.T) {

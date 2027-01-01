@@ -171,8 +171,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
-	own := newOwnLoops()
-
 	// Backgrounded: the listener binds first, so a first-boot download is an unready verdict rather
 	// than a missing server. Below Install because its early returns log synchronously.
 	kiro := startKiroCLI(ctx, cfg)
@@ -216,6 +214,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
+	own := newOwnLoops() // after all that can take long with a large database, or a lease ends before its job begins
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
 	vault := signin.Open(own.watch(appCtx, loopSignIn), db.Setup(), db.Keys(), signinBackends()...)
 	// A key that signs in waits for the yes to settings nobody here has confirmed.
