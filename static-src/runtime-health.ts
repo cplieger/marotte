@@ -178,8 +178,8 @@ function armUnreadyPoll(unready: boolean): void {
   }, delay);
 }
 
-/** Probe /healthz once and reconcile the degraded banner. */
-export async function checkRuntimeHealth(): Promise<void> {
+/** Probe /healthz once and reconcile the degraded banner. Answers whether something is wrong with marotte itself. */
+export async function checkRuntimeHealth(): Promise<boolean> {
   const res = await apiGetOrError<HealthBody>("/healthz");
   // Re-armed before the branching, because every non-ok answer wants another look: the two named
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
@@ -219,14 +219,12 @@ export async function checkRuntimeHealth(): Promise<void> {
   } else {
     showDegraded(state);
   }
-  if (codes.size > 0) {
-    void checkConditions();
-  }
+  return codes.size > 0;
 }
 
 /** Wire the boot probe + the re-probe on a whole reconcile. Called once from app.ts. */
 export function initRuntimeHealth(): void {
-  void checkRuntimeHealth();
+  void checkRuntimeHealth().then((wrong) => (wrong ? checkConditions() : undefined)); // later conditions.ts looks itself
   onBus(BUS_RECONCILE, () => {
     void checkRuntimeHealth();
   });

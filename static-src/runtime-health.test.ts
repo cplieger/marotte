@@ -24,7 +24,8 @@ vi.mock("./settings-highlight.js", () => ({ openSetting: mockOpenSetting }));
 const { mockShowLoginModal } = vi.hoisted(() => ({ mockShowLoginModal: vi.fn() }));
 vi.mock("./modals.js", () => ({ showLoginModal: mockShowLoginModal }));
 
-import { checkRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
+import { dispatch } from "./bus.js";
+import { checkRuntimeHealth, initRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
 import { checkConditions } from "./conditions.js";
 import { storeLost } from "./lost-store.js";
 import { apiGetOrError } from "./api-client.js";
@@ -212,7 +213,7 @@ describe("runtime-health: the sign-in family", () => {
     expect(storeLost.peek()).toBe(false);
   });
 
-  it("names a job of marotte that hangs, and shows the other conditions", async () => {
+  it("names a job of marotte that hangs", async () => {
     const reasons = [
       "store_gone: A database went away.",
       "loop_stalled: marotte no longer makes its nightly backup. Restart marotte.",
@@ -229,7 +230,23 @@ describe("runtime-health: the sign-in family", () => {
     expect(mockedShow.mock.calls[0]?.[2]).toBe(
       "marotte no longer makes its nightly backup. Restart marotte. marotte no longer prunes the step logs. Restart marotte.",
     );
+  });
+
+  it("has the other conditions shown at once at the start, and leaves each change to them", async () => {
+    const body = { status: "unhealthy", reasons: ["store_gone: A database went away."] };
+    mockedGet.mockResolvedValue({ ok: false, status: 503, data: null, error: "x", body });
+    initRuntimeHealth();
+    await vi.waitFor(() => {
+      expect(checkConditions).toHaveBeenCalledTimes(1);
+    });
+    dispatch({ type: "conditions_changed" });
+    await vi.waitFor(() => {
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+    });
+    await vi.advanceTimersByTimeAsync(1);
     expect(checkConditions).toHaveBeenCalledTimes(1);
+    mockedGet.mockResolvedValue({ ok: true, status: 200, data: { status: "ok" }, error: "" });
+    await checkRuntimeHealth(); // ends the next probe and its wait
   });
 
   it.each([
