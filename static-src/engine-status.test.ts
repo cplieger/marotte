@@ -567,6 +567,9 @@ describe("restart reasons", () => {
   });
 
   it("render a sign-out as the sign-out sentence alone", () => {
+    expect(restartPendingText(["api_key", "acp_args"])).toBe(
+      "Some settings apply after the agent engine restarts: Flags for kiro-cli. The change of the API key applies after the agent engine restarts. It restarts by itself when nothing is running.",
+    );
     expect(restartPendingText(["sign_out"])).toBe(
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the " +
         "account. It restarts by itself when nothing is running.",

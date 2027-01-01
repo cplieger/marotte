@@ -352,6 +352,8 @@ export function initLoginModal(onLoggedIn: () => void): void {
       (providerInput.value !== loginPrefill.provider || regionInput.value !== loginPrefill.region),
   );
 
+  holdUnsaved("an API key", () => modal.isConnected && keyInput.value !== "");
+
   freeBtn.addEventListener("click", () => {
     ssoForm.classList.add("hidden");
     keyForm.classList.add("hidden");

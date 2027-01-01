@@ -21,12 +21,14 @@ export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStat
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
 const REASON_SIGN_OUT = "sign_out";
+const REASON_API_KEY = "api_key";
 const REASON_IDENTITY_PROVIDER = "identity_provider";
 const REASON_SECRET_STORE = "secret_store";
 const NO_ROW: ReadonlySet<string> = new Set([
   REASON_KIRO_CLI_VERSION,
   REASON_ACCOUNT_SWITCH,
   REASON_SIGN_OUT,
+  REASON_API_KEY,
   REASON_IDENTITY_PROVIDER,
   REASON_SECRET_STORE,
 ]);
@@ -83,6 +85,8 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     { label: "High throughput optimizations", controlID: "flag-high-throughput" },
   ],
   ["workspace_trust", { label: "Workspace trust", controlID: "workspace-trust" }],
+  ["bridge_env", { label: "Variables that pass through", controlID: "bridge-env" }],
+  ["acp_args", { label: "Flags for kiro-cli", controlID: "acp-args" }],
 ]);
 
 /** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
@@ -119,6 +123,9 @@ export function restartPendingText(reasons: readonly string[]): string {
     sentences.push(
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the account.",
     );
+  }
+  if (reasons.includes(REASON_API_KEY)) {
+    sentences.push("The change of the API key applies after the agent engine restarts.");
   }
   if (provider) {
     sentences.push("The organization sign-in change applies after the agent engine restarts.");
