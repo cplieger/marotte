@@ -129,9 +129,6 @@ func (s *captureSignIn) copyInto(ctx context.Context, tmp string) (*store.DB, er
 		return nil, err
 	}
 	key, err := os.ReadFile(filepath.Join(s.dir, keyFile))
-	if err == nil {
-		err = errors.Join(os.Mkdir(filepath.Join(tmp, filepath.Dir(keyFile)), 0o700), os.WriteFile(filepath.Join(tmp, keyFile), key, 0o600))
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +146,10 @@ func (s *captureSignIn) copyInto(ctx context.Context, tmp string) (*store.DB, er
 	db, err := store.Open(ctx, tmp, "capture", signin.Part)
 	if err != nil {
 		return nil, err
+	}
+	// After the store: a key with no store beside it says that one is gone.
+	if err := errors.Join(os.Mkdir(filepath.Join(tmp, filepath.Dir(keyFile)), 0o700), os.WriteFile(filepath.Join(tmp, keyFile), key, 0o600)); err != nil {
+		return nil, errors.Join(err, db.Close(context.Background()))
 	}
 	if err := db.Setup().Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `insert into kiro_sign_ins(backend, lapsed, credential) values(?, ?, ?)`, s.decl.Backend, lapsed, credential)

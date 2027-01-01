@@ -32,7 +32,7 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	_, rest, _ = strings.Cut(rest, "<<'JSON'\n")
 	save, _, _ := strings.Cut(rest, "\nJSON\n")
 	save = strings.ReplaceAll(save, "BOT_ID", "c-bot")
-	_, event, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), "such as an issue that opens:\n\n")
+	_, event, _ := strings.Cut(guide.BotGuide("c-own"), "such as an issue that opens:\n\n")
 	event, _, _ = strings.Cut(event, "\n")
 	save = strings.Replace(save, `}],"start"`, `},{"rule_id":"r2","spec":`+event+`}],"start"`, 1)
 	send := func() *httptest.ResponseRecorder {
@@ -67,7 +67,7 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	}
 	c, _, _ := cs.Lookup(t.Context(), "c-bot")
 	for _, line := range []string{`{"type":"bot_set_paused"`, `{"type":"delete_chat"`} {
-		_, rest, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), line)
+		_, rest, _ := strings.Cut(guide.BotGuide("c-own"), line)
 		rest, _, _ = strings.Cut(rest, "\n")
 		save = strings.NewReplacer("BOT_ID", "c-bot", "RECORD", string(c.Record)).Replace(line + rest)
 		if rec := send(); rec.Code != http.StatusOK {
