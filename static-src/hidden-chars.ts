@@ -18,8 +18,8 @@ const HIDDEN_OUTSIDE_EMOJI = new RegExp(
   "gu",
 );
 
-/** A letter beyond those of a keyboard, or a mark: the scripts that write words with a joiner have both. */
-const JOINED = "[^\\P{L}\\u0000-\\u007F]";
+/** A letter of a script that can join its letters; Latin has no use for a joiner. */
+const JOINED = "[^\\P{L}\\p{Script=Latin}]";
 
 /** What `onlyShown` takes out is the last group, as in `HIDDEN_OUTSIDE_EMOJI`; one joiner inside a word stays. */
 const NOT_SHOWN = new RegExp(

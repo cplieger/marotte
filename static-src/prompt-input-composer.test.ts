@@ -43,7 +43,11 @@ vi.mock("./platform.js", () => ({
 vi.mock("./pill-expand.js", () => ({ collapseAll: vi.fn() }));
 // share-target's other job is the ?agent=planner shortcut, whose import graph is the whole chat
 // lifecycle.
-vi.mock("./chat.js", () => ({ createPlannerSession: vi.fn() }));
+vi.mock("./chat.js", () => ({
+  createPlannerSession: vi.fn(),
+  createSession: vi.fn(),
+  switchSession: vi.fn(),
+}));
 
 /** The one prompt the chat has already sent, so ArrowUp has somewhere to go. */
 const PRIOR_PROMPT = "the prompt I sent an hour ago";

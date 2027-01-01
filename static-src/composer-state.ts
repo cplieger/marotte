@@ -205,12 +205,15 @@ export function restoreComposerState(chatID: string): void {
  * Point the composer at `chatID`, parking what it held first: save-and-restore as one call for sites that move the
  * active chat without `selectChat` (`createSession`, `openTangentChat`, `reselectPaintedChat`'s no-chat arm). Without
  * it a keystroke in that window is filed under the chat the user just left. Idempotent, so it can run ahead of the
- * activation. What the box held with no chat open goes to `chatID` (`adoptUnownedComposer`), or stays in the box when
- * `chatID` is "".
+ * activation. What the box held with no chat open goes to `chatID`, or stays in the box when `chatID` is "".
  */
 export function retargetComposer(chatID: string): void {
   if (chatID === "" && liveChatID === "") {
     return;
+  }
+  if (!drafts.has(chatID)) {
+    // This page made the chat, so there is no stored draft to read first.
+    drafts.set(chatID, get(chatID)?.draft ?? "");
   }
   adoptUnownedComposer(chatID);
   saveComposerState();
@@ -218,10 +221,8 @@ export function retargetComposer(chatID: string): void {
 }
 
 /**
- * Hand what the composer holds while no chat owns it (text and files staged with no chat open) to `chatID`, keeping
- * what that chat holds: its draft, a blank line, then the text; its files, then these. Persisted like a keystroke and
- * taken out of the box, so a second chat cannot adopt it; the restore that shows `chatID` puts it on screen. A no-op
- * while a chat owns the box.
+ * Hand the files staged while no chat owns the composer to `chatID`, after its own, and keep what the box holds for the
+ * chat that is shown next (`restoreComposerState`). A no-op while a chat owns the box.
  */
 export function adoptUnownedComposer(chatID: string): void {
   if (chatID === "" || liveChatID !== "") {
@@ -235,19 +236,7 @@ export function adoptUnownedComposer(chatID: string): void {
       addAttachmentTo(chatID, f.path);
     }
   }
-  const text = $.promptInput.value;
-  if (text === "") {
-    return;
-  }
-  drafts.delete("");
-  const held = drafts.get(chatID) ?? get(chatID)?.draft ?? "";
-  const kept = held === "" ? text : `${held}\n\n${text}`;
-  drafts.set(chatID, kept);
-  if (sources.delete("")) {
-    sources.set(chatID, SHARED);
-  }
-  debouncedSave?.({ chatID, text: kept });
-  writeComposerSilently("");
+  drafts.set("", $.promptInput.value);
 }
 
 /**

@@ -3,12 +3,16 @@
 // trigger which action.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { createPlannerSessionMock } = vi.hoisted(() => ({
+const { createPlannerSessionMock, createSessionMock, switchSessionMock } = vi.hoisted(() => ({
   createPlannerSessionMock: vi.fn(async () => undefined),
+  createSessionMock: vi.fn(async () => "c-new"),
+  switchSessionMock: vi.fn(async (_id: string) => "activated"),
 }));
 
 vi.mock("./chat.js", () => ({
   createPlannerSession: createPlannerSessionMock,
+  createSession: createSessionMock,
+  switchSession: switchSessionMock,
 }));
 
 // share-target.ts touches only $.promptInput; back it with a real textarea so the value/focus
@@ -21,6 +25,7 @@ vi.mock("./dom.js", () => ({
 import { applyShareTarget } from "./share-target.js";
 import type * as ShareTargetModule from "./share-target.js";
 import { $ } from "./dom.js";
+import { setActive } from "./store.js";
 
 /** A fresh module per test. `queued` and `bootApplied` are module state, and `vi.resetModules()`
  *  does not re-evaluate a module in Browser Mode — the module map is URL-keyed, so a busted
@@ -115,6 +120,22 @@ describe("applyShareTarget", () => {
     history.replaceState(null, "", launch);
     await applyShareTarget();
     expect($.promptInput.value).toBe(text);
+  });
+
+  it("shows the chat the text went to, whatever page is open", async () => {
+    setActive("c1");
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect(switchSessionMock).toHaveBeenCalledExactlyOnceWith("c1");
+    expect(createSessionMock).not.toHaveBeenCalled();
+    setActive("");
+  });
+
+  it("opens a chat for the text when none is open", async () => {
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect(createSessionMock).toHaveBeenCalledOnce();
+    expect(switchSessionMock).not.toHaveBeenCalled();
   });
 
   it("adds to what the box holds and never replaces it", async () => {

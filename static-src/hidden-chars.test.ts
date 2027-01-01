@@ -44,8 +44,8 @@ describe("onlyShown", () => {
     ["writes each line end as a line feed", "a\r\nb\rc", "a\nb\nc"],
     [
       "drops joiners that join no letters of one word",
-      "a\u200cb\u200d می\u200c\u200c خ\u200c",
-      "ab می خ",
+      "a\u200cb\u200d é\u200cé می\u200c\u200c خ\u200c",
+      "ab éé می خ",
     ],
     ["keeps an emoji whole", "👩\u200d💻 ❤\ufe0f", "👩\u200d💻 ❤\ufe0f"],
     [

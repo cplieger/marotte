@@ -1,10 +1,11 @@
-// PWA share target + URL shortcuts: `?prompt=<text>` goes into the composer, `?agent=planner` creates a
+// PWA share target + URL shortcuts: `?prompt=<text>` goes into the composer and shows it, `?agent=planner` creates a
 // planner session. Consumed once per launch.
 
 import { $ } from "./dom.js";
 import { placeSharedText } from "./composer-state.js";
 import { onlyShown } from "./hidden-chars.js";
-import { createPlannerSession } from "./chat.js";
+import { createPlannerSession, createSession, switchSession } from "./chat.js";
+import { getActiveId } from "./store.js";
 
 /** The one field of the Launch Handler API this app reads. Declared locally because the DOM lib
  *  has no `launchQueue`, and read off `window` as a capability rather than tested for. */
@@ -73,8 +74,11 @@ async function applyLaunchParams(params: URLSearchParams): Promise<void> {
 
   const text = sharedText(params);
   if (text !== "") {
-    $.promptInput.focus();
     placeSharedText(text);
+    // The box is part of the chat view: with Settings or Git on screen nobody would see the text.
+    const chatID = getActiveId();
+    await (chatID === "" ? createSession() : switchSession(chatID));
+    $.promptInput.focus();
   }
 
   if (params.get("agent") === "planner") {
