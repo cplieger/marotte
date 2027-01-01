@@ -59,7 +59,7 @@ func (k *keyFile) State(ctx context.Context) (marotte.KeyFile, error) {
 	}
 	return marotte.KeyFile{
 		Fault: keys.Fault(), Path: keys.Path(), Reason: keys.Reason(), LaterKeyAt: later,
-		KiroSignIns: n["kiro_sign_ins"], GitAccounts: n["forge_connections"], ToolSecrets: n["tool_secrets"], Browsers: n["push_devices"],
+		KiroSignIns: n["kiro_sign_ins"], APIKeys: n["kiro_api_keys"], GitAccounts: n["forge_connections"], ToolSecrets: n["tool_secrets"], Browsers: n["push_devices"],
 	}, err
 }
 

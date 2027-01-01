@@ -31,6 +31,7 @@ beforeEach(() => {
     reason: "",
     later_key_at: 0,
     kiro_sign_ins: 1,
+    api_keys: 1,
     git_accounts: 2,
     tool_secrets: 0,
     browsers: 3,
@@ -55,6 +56,8 @@ it("names the place of the missing file, and begins anew only after a yes to wha
   await vi.waitFor(() => {
     expect(dialog()?.querySelector("dl")?.innerText.split("\n")).toEqual([
       "Sign-in to Kiro",
+      "1",
+      "API key for Kiro",
       "1",
       "Accounts at git sites",
       "2",

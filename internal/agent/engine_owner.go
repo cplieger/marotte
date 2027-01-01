@@ -141,9 +141,11 @@ type engineOwner struct {
 	source      EngineSource
 	held        *interruptSet `wiring:"optional"`
 	spawnedWith map[marotte.EngineReason]string
-	// badFlags are the flags with which the engine did not start (startedBadly).
+	// badFlags are the flags with which the last start failed, "" once one was ready.
 	badFlags string
-	ready    chan struct{}
+	// flagsLeftOut says that the ready engine runs without a person's flags.
+	flagsLeftOut bool
+	ready        chan struct{}
 	// retired closes when exited clears the engine of the generation that made it; one per ready generation.
 	retired chan struct{} `wiring:"optional"`
 	// firstReady closes when the first generation is ready and never reopens.
@@ -304,14 +306,15 @@ func (o *engineOwner) runGeneration(ctx context.Context, attempt int) (next int,
 }
 
 // startedBadly leaves a person's flags out of the next start, since kiro-cli exits on one it does not know, and no
-// setting may keep the chats down. When the start without them fails too, they were not the reason.
+// setting may keep the chats down. When the start without them fails too, they were not the reason. Once an engine is
+// ready they are tried again with the next, so that a start which failed for another reason does not cost them.
 func (o *engineOwner) startedBadly(spec *engineSpec) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.badFlags = ""
 	if len(spec.opts.ExtraArgs) > 0 {
 		o.badFlags = spec.fingerprint[reasonACPArgs]
-		slog.Warn("the agent engine did not start with the flags of Settings, Permissions; the next start leaves them out until they change", "flags", len(spec.opts.ExtraArgs))
+		slog.Warn("the agent engine did not start with the flags of Settings, Permissions; the next start leaves them out, and the one after an engine was ready tries them again", "flags", len(spec.opts.ExtraArgs))
 	}
 }
 
@@ -429,6 +432,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	o.reasons = diffReasons(o.spawnedWith, o.latest)
 	queued := len(o.reasons) > 0
 	o.startErr = nil
+	o.flagsLeftOut, o.badFlags = spec.fingerprint[reasonACPArgs] != "" && len(spec.opts.ExtraArgs) == 0, ""
 	o.state = marotte.EngineReady
 	o.since = o.now()
 	o.oomBaseline = oomBaseline{count: oomAtSpawn, known: oomKnown}
@@ -1156,7 +1160,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Unavailable:       o.unavailable,
 		HighThroughputOff: off,
 		Untrusted:         o.untrusted,
-		FlagsLeftOut:      o.state == marotte.EngineReady && o.badFlags != "" && o.spawnedWith[reasonACPArgs] == o.badFlags,
+		FlagsLeftOut:      o.state == marotte.EngineReady && o.flagsLeftOut,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}

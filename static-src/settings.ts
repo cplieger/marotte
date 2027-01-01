@@ -47,7 +47,7 @@ import { effect, el, signal, touch } from "@cplieger/reactive";
 import { adoptAPIKeySignIn, apiKeySignsIn, signInHealth } from "./signin-health.js";
 import { memoryModeError, setMemoryMode } from "./actions/memory-mode.js";
 import { skeletonTiming, type SkeletonTimingController } from "./legacy-ui/skeleton.js";
-import { showLoginModal } from "./modals.js";
+import { showKeyForm, showLoginModal } from "./modals.js";
 import type { SignInState } from "./wire/types.gen.js";
 import { initNotificationToggles } from "./settings-notifications.js";
 
@@ -492,6 +492,7 @@ export function initPostAuthUI(): void {
 }
 
 function initLogoutButton(): void {
+  maybeEl("st-use-key")?.addEventListener("click", showKeyForm);
   bindLoadingState("settings.logout", $.logoutBtn);
   bindLoadingState("settings.remove_api_key", $.logoutBtn);
   $.logoutBtn.addEventListener("click", () => {
@@ -526,7 +527,8 @@ async function loadAbout(): Promise<void> {
   const moved = maybeEl("moved-variables");
   if (moved !== null) {
     moved.classList.toggle("hidden", v.moved.length === 0);
-    moved.textContent =
+    const words = moved.querySelector(".banner-msg") ?? moved;
+    words.textContent =
       v.moved.length === 0
         ? ""
         : "These environment variables do nothing any more: " +
@@ -736,7 +738,10 @@ function bindHealthLine(): void {
 function paintAuthLine(): void {
   const state = signInHealth().peek()?.state ?? "none";
   const unhealthy = lastVerdict.state === "signed_in" ? HEALTH_LINE[state] : undefined;
-  setAuthLine(unhealthy ?? AUTH_LINE[lastVerdict.state]);
+  // A saved key that does not sign in says why.
+  const why =
+    lastVerdict.state === "unavailable" && lastVerdict.apiKey === true ? lastVerdict.reason : null;
+  setAuthLine(unhealthy ?? why ?? AUTH_LINE[lastVerdict.state]);
 }
 
 const TEXT_SIGN_OUT = "Log out";
@@ -763,6 +768,10 @@ export function renderIdentity(v: IdentityVerdict): void {
   );
   const keyed = keyedBy(v);
   adoptAPIKeySignIn(keyed);
+  const useKey = maybeEl("st-use-key");
+  if (useKey !== null) {
+    useKey.textContent = keyed ? "Enter another API key" : "Use an API key";
+  }
   $.logoutBtn.setAttribute("data-tooltip", keyed ? TEXT_REMOVE_API_KEY : TEXT_SIGN_OUT);
 }
 

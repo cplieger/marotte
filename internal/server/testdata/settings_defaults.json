@@ -89,6 +89,7 @@
   "terminal_command_timeout_ms": 0,
   "theme": "",
   "tool_catalog_url": "",
+  "tool_catalog_url_pending": false,
   "vapid_subject": "",
   "work_validation": "",
   "workflow_creator_effort": "",

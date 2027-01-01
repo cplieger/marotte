@@ -205,9 +205,11 @@ On every page, Settings included, the dot on the account button turns amber whil
 
 ### Signing in with an API key
 
-With a Kiro API key, press **Use an API key** in the sign-in dialog and paste it. marotte then signs in to Kiro with the key in place of an account, so every chat, Bot and workflow runs as the key's owner and on that plan. The key is stored encrypted in `/config`, and no page shows it again. It applies once the agent engine restarts, which happens by itself when no reply and no workflow is running.
+With a Kiro API key, press **Use an API key** in the account menu or the sign-in dialog and paste it. marotte then signs in to Kiro with the key in place of an account, so every chat, Bot and workflow runs as the key's owner and on that plan. The key is stored encrypted in `/config`, and no page shows it again. It applies once the agent engine restarts, which happens by itself when no reply and no workflow is running.
 
-The account menu then shows "API key" as the sign-in method. Entering another key replaces the saved one. **Log out** removes the key, and an account you had signed in with before is used again. While a key is saved, marotte takes no sign-in with an account.
+The account menu then shows "API key" as the sign-in method. **Enter another API key** in the menu replaces the saved one. **Log out** removes the key, and an account you had signed in with before is used again. While a key is saved, marotte takes no sign-in with an account.
+
+kiro-cli keeps the key to itself: no command, hook or MCP server of the agent gets it, and neither do git and ssh. With `KIRO_KAS_NODE_PATH` or `KIRO_KAS_SERVER_PATH` in `environment:` marotte cannot see to that, so the agent engine does not start with a key then.
 
 A backup holds no API key, so enter it again after you restore one. marotte does not read a `KIRO_API_KEY` variable in `environment:`.
 

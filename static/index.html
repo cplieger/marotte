@@ -245,6 +245,8 @@
               <svg class="ic-ui" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               <span class="sr-only">Open account usage at app.kiro.dev</span>
             </a>
+            <span class="pill-sep"></span>
+            <button type="button" id="st-use-key" class="btn-small">Use an API key</button>
           </span>
         </div>
         <div class="sidebar-footer-actions">
@@ -548,7 +550,7 @@
             </nav>
           </header>
 
-          <p id="moved-variables" class="settings-panel-intro field-error hidden" role="status"></p>
+          <div id="moved-variables" class="banner banner-warning hidden" role="status"><span class="banner-glyph" aria-hidden="true">⚠</span><span class="banner-msg"></span></div>
 
           <div class="settings-panel" data-settings-panel="general">
             <div class="page-section" id="general-about-section">
@@ -1500,7 +1502,8 @@
                     <span class="settings-save-status sr-only" data-save-status="tool_catalog_url" aria-live="polite"></span>
                   </div>
                   <input type="text" id="tool-catalog-url" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="https://tools.example.com/catalog.json" aria-describedby="tool-catalog-url-hint">
-                  <p class="section-hint" id="tool-catalog-url-hint">Where marotte gets the list of tools it can install, such as your own copy of it. Empty, the default, is the tool-catalog project on GitHub. A change counts once marotte starts again.</p>
+                  <p class="section-hint" id="tool-catalog-url-hint">Where marotte gets the list of tools it can install, such as your fork of it: an <code>https</code> address on the internet, not one in your own network. Empty, the default, is the tool-catalog project on GitHub. A change counts once marotte starts again.</p>
+                  <p class="section-hint hidden" id="tool-catalog-url-pending" role="status">marotte started with another address and uses this one once it starts again.</p>
                 </div>
               </div>
             </div>
@@ -1742,7 +1745,7 @@
                   </div>
                   <input type="text" id="acp-args" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="-v" aria-describedby="acp-args-hint">
                   <p class="section-hint" id="acp-args-hint">Added to <code>kiro-cli acp</code>, separated by spaces. When kiro-cli does not start with them, marotte leaves them out.</p>
-              <p class="section-hint field-error hidden" id="acp-args-left-out" role="status">kiro-cli did not start with these flags, so the agent engine runs without them. Change them to try again.</p>
+              <p class="section-hint field-error hidden" id="acp-args-left-out" role="status">kiro-cli did not start with these flags, so the agent engine runs without them. Its next restart tries them again.</p>
                 </div>
               </div>
             </div>

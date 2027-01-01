@@ -12,6 +12,7 @@ export function settingsPayload(overrides: Partial<EffectiveSettings> = {}): Eff
     bridge_env: [],
     acp_args: "",
     tool_catalog_url: "",
+    tool_catalog_url_pending: false,
     vapid_subject: "",
     chat_retention_days: 7,
     history_window_hours: 24,

@@ -246,8 +246,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	home := os.Getenv("HOME")
 	sshRunner := sshhosts.NewRunner(envAllow)
 	sshDir, sshOff := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
-	sshDirs, sshFiles := sshProtected(home, sshDir, append(slices.Clone(cfg.BrowseRoots), listRoots(settings.KeyBrowseRoots, set.Now().BrowseRoots, nil)...))
+	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
+	set.CheckRootsWith(func(label, dir string) error { return sensitive.CheckRoot(filebrowse.Root{Label: label, Dir: dir}) })
 	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: envAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithSettings(set), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
@@ -341,7 +342,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	obs.ReadChatBackup(backups.failing)
 	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
 
-	tools, err := wireToolsEngine(cfg, set.Now().ToolCatalogURL, h, newToolsGitHub(forgesManager.GitHub))
+	catalogURL := set.Now().ToolCatalogURL
+	tools, err := wireToolsEngine(cfg, catalogURL, h, newToolsGitHub(forgesManager.GitHub))
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +440,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithKiroCLI(kiro.cliPath, kiro.env, envAllow),
 		server.WithKiroVersion(kiro.version),
 		server.WithMovedVariables(movedStillSet()),
+		server.WithToolCatalogURL(catalogURL),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
 		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),

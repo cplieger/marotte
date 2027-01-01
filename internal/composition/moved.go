@@ -16,7 +16,7 @@ var movedVariables = []marotte.MovedVariable{
 	{Name: "MAROTTE_ALLOW_BRIDGE_ENV", Place: "Permissions, Variables that pass through"},
 	{Name: "MAROTTE_KIRO_ACP_ARGS", Place: "Permissions, Flags for kiro-cli"},
 	{Name: "MAROTTE_TOOL_CATALOG_URL", Place: "Tools, Address of the tool catalog"},
-	{Name: "KIRO_API_KEY", Place: "Sign in, Use an API key"},
+	{Name: "KIRO_API_KEY", Place: "account menu, Use an API key"},
 }
 
 // movedStillSet are those of movedVariables that somebody still sets, said once in the log.

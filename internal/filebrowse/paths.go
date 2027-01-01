@@ -255,6 +255,21 @@ func resolveGrant(r Root) (string, error) {
 	return resolved, nil
 }
 
+// CheckRoot says why r would show nothing: it cannot be opened as a root, or all of it is on the deny list.
+func (s Sensitive) CheckRoot(r Root) error {
+	mounts, errs := openMounts([]Root{r})
+	for _, m := range mounts {
+		_ = m.root.Close()
+	}
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	if s.Blocks(filepath.Join(mounts[0].dir, "x")) {
+		return fmt.Errorf("%s: marotte keeps this folder out of the file browser, because sign-ins and keys lie there", r.Label)
+	}
+	return nil
+}
+
 // mountResolved runs between a grant's resolution and its open. A var for tests, which swap a
 // component there as another writer could.
 var mountResolved = func(string) {}

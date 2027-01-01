@@ -24,7 +24,7 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 
 ## What was a variable before
 
-These variables do nothing any more. Their work is done by a setting on the page, and marotte takes nothing over from the variable. While one is still set, the log names it at each start, and so does a line at the top of **Settings**. Enter its value on the page, then remove it from `environment:`.
+These variables do nothing any more. Their work is done by a setting on the page, and marotte takes nothing over from the variable. While one is still set, the log names it at each start, and so does a notice at the top of **Settings**. Enter its value on the page, then remove it from `environment:`.
 
 | Variable | Now | Takes effect |
 | --- | --- | --- |
@@ -33,7 +33,7 @@ These variables do nothing any more. Their work is done by a setting on the page
 | `MAROTTE_KIRO_ACP_ARGS` | **Flags for kiro-cli** on the **Permissions** tab | after the agent engine restarts |
 | `MAROTTE_TOOL_CATALOG_URL` | **Address of the tool catalog** on the **Tools** tab | after marotte restarts |
 | `VAPID_SUBJECT` | **Contact address** under **Notifications** on the **General** tab | with the next notification |
-| `KIRO_API_KEY` | **Use an API key** in the sign-in dialog | after the agent engine restarts |
+| `KIRO_API_KEY` | **Use an API key** in the account menu | after the agent engine restarts |
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
@@ -63,7 +63,7 @@ marotte installs programs into the tools folder and runs them, so whoever can wr
 
 The file browser shows `/workspace`, `/config`, `/uploads` and the [folders the agent can use](#folders-the-agent-can-use-beyond-workspace), and nothing else in the container. To show another mount, enter its absolute path under **Folders in the file browser** on the **Permissions** tab in **Settings**. Separate several with commas.
 
-Mount each folder with `volumes:` first. A path with no folder behind it is refused. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
+Mount each folder with `volumes:` first. A path with no folder behind it is refused, and so is one that would show nothing because all of it stays hidden, such as a folder below the home folder `/config/home`. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
 
 ## Folders the agent can use beyond `/workspace`
 
@@ -227,7 +227,7 @@ The same start turns on Node.js's compile cache for kiro-cli's Node.js alone, so
 
 The kiro-cli process, the shell commands the agent runs and the kiro-cli commands marotte runs itself, such as `kiro-cli settings` and `kiro-cli powers`, start with a screened copy of the container's `environment:`. That holds with **Background jobs** under **Agent capabilities** in **Settings** on or off. So do the git and ssh commands marotte runs for the page, and with them the hooks and filters of a repository. A `GITHUB_TOKEN` added there for another reason does not reach any of them. The one list **Variables that pass through**, on the **Permissions** tab in **Settings**, lets a name through to all of them. The screen keeps credentials out of command output and the chat, and a command can still [read them on purpose](hardening.md#the-agents-shell-commands).
 
-marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. A Kiro API key is not handed over this way: [enter it in the sign-in dialog](features.md#signing-in-with-an-api-key).
+marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. A Kiro API key is not handed over this way: [enter it in the account menu](features.md#signing-in-with-an-api-key).
 
 An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 

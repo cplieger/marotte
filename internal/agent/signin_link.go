@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -32,14 +33,22 @@ func WithSignIn(v *signin.Vault, backend signin.BackendID) Option {
 
 // keyed reports that the running engine authenticates with the saved API key, which KAS prefers over the host callback,
 // so a change of the account is never pending against it.
-func (l signinLink) keyed() bool { return l.vault != nil && l.vault.EngineKey(l.backend) != "" }
+func (l signinLink) keyed() bool { key, _ := l.key(); return key != "" }
+
+func (l signinLink) key() (key string, number uint64) {
+	if l.vault == nil {
+		return "", 0
+	}
+	return l.vault.EngineKey(l.backend)
+}
 
 // env is what signs the next engine in beside its arguments. The vault has promoted the key by then (engineSpawned).
 func (l signinLink) env() []string {
-	if !l.keyed() {
+	key, _ := l.key()
+	if key == "" {
 		return nil
 	}
-	return []string{kirorelease.KiroAPIKeyVar + "=" + l.vault.EngineKey(l.backend)}
+	return []string{kirorelease.KiroAPIKeyVar + "=" + key}
 }
 
 func (l signinLink) apiKeyPending() bool { return l.vault != nil && l.vault.APIKeyPending(l.backend) }
@@ -80,11 +89,13 @@ type resendAccount string
 // binds to none, so it goes under the account the sign-in brings.
 func (a resendAccount) foreign(now resendAccount) bool { return a != "" && a != now }
 
-// account is the account a prompt fails under now. With no vault or with the API key the engine's account changes
-// only with a restart, so it is one account.
+// account is the account a prompt fails under now: each API key is one of its own.
 func (l signinLink) account() resendAccount {
-	if l.vault == nil || l.keyed() {
+	if l.vault == nil {
 		return "engine"
+	}
+	if key, number := l.key(); key != "" {
+		return resendAccount(fmt.Sprintf("API key %d", number))
 	}
 	id, ok := l.vault.Account(l.backend)
 	if !ok {

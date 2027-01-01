@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +32,9 @@ type fakeEngineSource struct {
 	// startErr fails every engine Start; startGate holds it open.
 	startErr  error
 	startGate chan struct{}
+	// badFlag fails a Start whose ExtraArgs hold it; flags are each Start's.
+	badFlag string
+	flags   []string
 	// afterInitialize runs inside Start between the shell timeout's two reads; onStart at its top, before the gate.
 	afterInitialize func()
 	onStart         func()
@@ -182,6 +187,10 @@ type fakeEngine struct {
 func (e *fakeEngine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.src.mu.Lock()
 	startErr, gate, after, entered := e.src.startErr, e.src.startGate, e.src.afterInitialize, e.src.onStart
+	e.src.flags = append(e.src.flags, strings.Join(o.ExtraArgs, " "))
+	if e.src.badFlag != "" && slices.Contains(o.ExtraArgs, e.src.badFlag) {
+		startErr = errors.New("exit status 2")
+	}
 	e.src.mu.Unlock()
 	if entered != nil {
 		entered()

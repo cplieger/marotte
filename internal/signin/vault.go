@@ -390,7 +390,7 @@ func (v *Vault) EngineSpawned(id BackendID) {
 		s.unreachable, s.failingSince = false, time.Time{}
 	}
 	s.effective = s.desired
-	s.key.running = v.wantedKeyLocked(s)
+	s.key.running, s.key.runningID = v.wantedKeyLocked(s), s.key.id
 	s.basis = nil
 	s.spawns++
 	s.answer = s.answerabilityLocked()

@@ -1,8 +1,10 @@
 package agent
 
 import (
-	"errors"
+	"context"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -19,40 +21,40 @@ func TestACPArgs_TheFlagsOfTheSettingsReachTheEngine(t *testing.T) {
 	}
 }
 
-// kiro-cli exits on a flag it does not know; no setting may keep the chats down.
-func TestACPArgs_FlagsTheEngineDoesNotStartWithAreLeftOutUntilTheyChange(t *testing.T) {
+// kiro-cli exits on a flag it does not know; no setting may keep the chats down. Each restart tries the flags once, so a
+// start that failed for another reason does not cost them.
+func TestACPArgs_AStartThatFailsLeavesTheFlagsOutOfTheNextAlone(t *testing.T) {
 	set := testsupport.Settings(t, `{"acp_args": "--unknown"}`)
-	rt, _, _ := newTestHub(t, WithSettings(set))
+	cs := newTestChatStore(t)
+	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
+	src.badFlag = "--unknown"
+	rt := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithSettings(set))
+	cs.wire(rt)
 	t.Cleanup(func() { shutdownHub(t, rt) })
-	o := rt.engine
-	start := func(err error) []string {
+	starts := func() []string {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return slices.Clone(src.flags)
+	}
+	want := func(leftOut bool, what string, args ...string) {
 		t.Helper()
-		spec := rt.resolveEngine(t.Context(), "/k")
-		if err != nil {
-			o.startedBadly(&spec)
+		if !testsupport.Await(func() bool {
+			st := rt.engine.status()
+			return st.State == marotte.EngineReady && st.FlagsLeftOut == leftOut && slices.Equal(starts(), args)
+		}) {
+			t.Fatalf("%s: starts with %q, status %+v; want %q and left out %v", what, starts(), rt.engine.status(), args, leftOut)
 		}
-		return spec.opts.ExtraArgs
 	}
-	bad := errors.New("exit status 2")
-	if got := start(bad); len(got) != 1 {
-		t.Fatalf("Setup: the first start has %v, want the flag", got)
+	want(true, "a flag kiro-cli does not know", "--unknown", "")
+	src.mu.Lock()
+	src.badFlag = ""
+	src.mu.Unlock()
+	rec := httptest.NewRecorder()
+	rt.handleEngineRestart(rec, nil)
+	if rec.Code >= 300 {
+		t.Fatalf("restart = %d %s", rec.Code, rec.Body)
 	}
-	if got := start(nil); len(got) != 0 {
-		t.Errorf("the next start has %v, want no flag", got)
-	}
-	spec := rt.resolveEngine(t.Context(), "/k")
-	if spec.fingerprint[reasonACPArgs] != "--unknown" {
-		t.Error("the flags left out would ask for a restart each time")
-	}
-	testsupport.Set(t, set, `{"acp_args": "-v"}`)
-	if got := start(nil); !slices.Equal(got, []string{"-v"}) {
-		t.Errorf("after the change the start has %v, want the new flag", got)
-	}
-	testsupport.Set(t, set, `{"acp_args": "--unknown"}`)
-	start(bad) // without the flag: it was not the reason
-	if got := start(nil); len(got) != 1 {
-		t.Errorf("once the start fails without the flag too, the next has %v, want it back", got)
-	}
+	want(false, "the next restart", "--unknown", "", "--unknown")
 }
 
 // A key saved while nothing runs restarts the engine by itself, which then gets the key by its environment alone.
@@ -72,6 +74,14 @@ func TestAPIKey_TheEngineRestartsForItAndGetsItByItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantEnv("KIRO_API_KEY=test-key")
+	first := s.h.signin.account()
+	if err := s.vault.SaveAPIKey(t.Context(), gateBackendID, "test-key-2"); err != nil {
+		t.Fatal(err)
+	}
+	wantEnv("KIRO_API_KEY=test-key-2")
+	if second := s.h.signin.account(); !first.foreign(second) || strings.Contains(string(second), "test-key") {
+		t.Errorf("under another key the account is %q after %q; want another one that does not name the key", second, first)
+	}
 	if !testsupport.Await(func() bool { return s.h.SignInHealth().State == marotte.SignInOK }) {
 		t.Errorf("the sign-in reads %q with a key, want ok", s.h.SignInHealth().State)
 	}

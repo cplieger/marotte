@@ -30,8 +30,9 @@ func repeats(key string, entries []string) error {
 	return nil
 }
 
-// checkNewRoots refuses a folder that is not there; one that went since it was saved does not hold the list up.
-func checkNewRoots(stored []string, raw json.RawMessage) error {
+// checkNewRoots refuses a folder that is not there or that opens does not show; one that went since it was saved does not
+// hold the list up.
+func checkNewRoots(stored []string, raw json.RawMessage, opens func(label, dir string) error) error {
 	if err := checkBrowseRoots(KeyBrowseRoots, raw); err != nil {
 		return err
 	}
@@ -42,6 +43,12 @@ func checkNewRoots(stored []string, raw json.RawMessage) error {
 		}
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 			return entryError(KeyBrowseRoots, i, "marotte finds no folder there; mount it into the container first")
+		}
+		if opens == nil {
+			continue
+		}
+		if err := opens(fmt.Sprintf("%s entry %d", KeyBrowseRoots, i+1), dir); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -4,7 +4,7 @@ This page is for anyone who needs a `kiro-cli acp` flag that marotte does not pa
 
 Only the values are added. Nothing is read as a shell command.
 
-marotte runs one agent engine for everything, so the flags reach every session on it: chats, the sessions that host workflow runs, and the short sessions marotte opens for its own reads, such as the permissions page. When kiro-cli does not start with your flags, marotte logs it, starts the engine without them and says so under the field. It tries them again once you change them.
+marotte runs one agent engine for everything, so the flags reach every session on it: chats, the sessions that host workflow runs, and the short sessions marotte opens for its own reads, such as the permissions page. When kiro-cli does not start with your flags, marotte logs it, starts the engine without them and says so under the field. Each later restart of the engine tries them again.
 
 These flags are refused when you enter them, because each one breaks the engine or does nothing:
 

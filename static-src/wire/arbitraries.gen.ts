@@ -1278,6 +1278,7 @@ const arbModel = fc.letrec<{
       kiro_defaults: fc.dictionary(fc.string({ unit: "binary" }), tie("KiroDefault"), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
       memory: fc.option(tie("DeviceMemory"), { nil: null }),
       additional_directories_refused: fc.dictionary(fc.string({ unit: "binary" }), fc.string({ unit: "binary" }), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
+      tool_catalog_url_pending: fc.boolean(),
       rejected_values: fc.dictionary(fc.string({ unit: "binary" }), fc.string({ unit: "binary" }), { maxKeys: 2, size: "small", depthIdentifier: "wiregen" }),
       time_zone: fc.string({ unit: "binary" }),
       backup_hour: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
@@ -1363,7 +1364,7 @@ const arbModel = fc.letrec<{
       vapid_subject: fc.string({ unit: "binary" }),
       hook_status_shown: fc.boolean(),
     },
-    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "rejected_values", "time_zone", "backup_hour", "backups_nightly", "backups_by_hand", "server_time_zone", "confirmed", "settings_fault", "model_picker", "theme", "last_merge_method", "rejected_keys", "model_fallbacks", "history_window_choices", "spec_planning", "work_validation", "default_v2", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "agent_ignore_files", "terminal_command_timeout_ms", "chat_message_delivery_limit", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "model_fallback_enabled", "rate_limit_retry_enabled", "mcp_wait_for_ready", "knowledge_index_type", "knowledge_include_patterns", "knowledge_exclude_patterns", "knowledge_chunking", "knowledge_max_files", "knowledge_enabled", "workspace_trust", "additional_directories", "browse_roots", "bridge_env", "acp_args", "tool_catalog_url", "supervised_default", "bot_auto_approve", "bots_by_agents_enabled", "compaction_instructions", "auto_compact_pct", "chat_retention_days", "history_window_hours", "auto_compaction_enabled", "prune_step_logs", "nightly_backup", "interrupt_mode", "guard_payload_links", "content_collection_enabled", "debug_logs", "engine_heap_mib", "high_throughput_optimizations", "auto_compact_pct_range", "compaction_instructions_max", "agent_command_memory_mib", "agent_command_memory_default_mib", "settings_epoch", "settings_revision", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "notify_bot_setup", "vapid_subject", "hook_status_shown"] },
+    { requiredKeys: ["effort_defaults", "kiro_defaults", "memory", "additional_directories_refused", "tool_catalog_url_pending", "rejected_values", "time_zone", "backup_hour", "backups_nightly", "backups_by_hand", "server_time_zone", "confirmed", "settings_fault", "model_picker", "theme", "last_merge_method", "rejected_keys", "model_fallbacks", "history_window_choices", "spec_planning", "work_validation", "default_v2", "cloudformation_safety_check", "auto_routing", "auto_delegation", "output_style", "workflow_launch", "workflow_creator_effort", "code_review_launch", "agent_ignore_files", "terminal_command_timeout_ms", "chat_message_delivery_limit", "spec_planning_ask_first", "steering_reminders_enabled", "code_analysis_enabled", "code_intelligence_enabled", "code_review_enabled", "background_jobs", "background_jobs_auto_move", "workflows_enabled", "chat_messaging_enabled", "chat_awareness_enabled", "chat_local_sessions_enabled", "model_fallback_enabled", "rate_limit_retry_enabled", "mcp_wait_for_ready", "knowledge_index_type", "knowledge_include_patterns", "knowledge_exclude_patterns", "knowledge_chunking", "knowledge_max_files", "knowledge_enabled", "workspace_trust", "additional_directories", "browse_roots", "bridge_env", "acp_args", "tool_catalog_url", "supervised_default", "bot_auto_approve", "bots_by_agents_enabled", "compaction_instructions", "auto_compact_pct", "chat_retention_days", "history_window_hours", "auto_compaction_enabled", "prune_step_logs", "nightly_backup", "interrupt_mode", "guard_payload_links", "content_collection_enabled", "debug_logs", "engine_heap_mib", "high_throughput_optimizations", "auto_compact_pct_range", "compaction_instructions_max", "agent_command_memory_mib", "agent_command_memory_default_mib", "settings_epoch", "settings_revision", "notifications_enabled", "notify_agent_finished", "notify_pr_status", "notify_run_outcome", "notify_sign_in", "notify_bot_rule", "notify_bot_setup", "vapid_subject", "hook_status_shown"] },
   ),
   ElicitationEnumOption: fc.record(
     {
@@ -2330,11 +2331,12 @@ const arbModel = fc.letrec<{
       reason: fc.string({ unit: "binary" }),
       later_key_at: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       kiro_sign_ins: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      api_keys: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       git_accounts: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       tool_secrets: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       browsers: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
     },
-    { requiredKeys: ["fault", "path", "reason", "later_key_at", "kiro_sign_ins", "git_accounts", "tool_secrets", "browsers"] },
+    { requiredKeys: ["fault", "path", "reason", "later_key_at", "kiro_sign_ins", "api_keys", "git_accounts", "tool_secrets", "browsers"] },
   ),
   KiroDefault: fc.record(
     {

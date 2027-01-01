@@ -1435,6 +1435,8 @@ export interface EffectiveSettings {
    * settings.AgentDirs.Assess refuses at this GET to its reason; an entry absent from it is granted.
    */
   additional_directories_refused: { [key: string]: string };
+  /** ToolCatalogURLPending: marotte has started with another ToolCatalogURL than the saved one. */
+  tool_catalog_url_pending: boolean;
   /** RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself. */
   rejected_values: { [key: string]: string };
   /** TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone. */
@@ -3123,6 +3125,7 @@ export interface KeyFile {
   /** LaterKeyAt is since when the store has had the key that KeyOlder misses, in unix ms, else 0. */
   later_key_at: number;
   kiro_sign_ins: number;
+  api_keys: number;
   git_accounts: number;
   /** ToolSecrets are the sign-ins and secrets of MCP servers. */
   tool_secrets: number;

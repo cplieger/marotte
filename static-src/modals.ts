@@ -302,6 +302,14 @@ export function showLoginModal(): void {
   });
 }
 
+/** Open the dialog at the box for an API key. */
+export function showKeyForm(): void {
+  showLoginModal();
+  byId("modal-sso-form").classList.add("hidden");
+  byId("modal-key-form").classList.remove("hidden");
+  byId("modal-api-key").focus();
+}
+
 /** What the administrator's options wrote into the sign-in fields; anything else there was typed. */
 const loginPrefill = { provider: "", region: "" };
 

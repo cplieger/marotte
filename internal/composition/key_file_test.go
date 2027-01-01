@@ -14,13 +14,14 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
 
 const toolSecret = "kiro.mcp.2a0a3d1d4672ffaff77fcbe95f21be210e2e444f1b152fb537773dd72a3ddf3a.tokens"
 
-// withSecret is an installation with the saved sign-in of an MCP server and a key for notifications.
+// withSecret is an installation with the saved sign-in of an MCP server, an API key for Kiro and a key for notifications.
 func withSecret(t *testing.T) (cfg *Config, key string) {
 	t.Helper()
 	cfg = stampConfig(t)
@@ -33,6 +34,13 @@ func withSecret(t *testing.T) (cfg *Config, key string) {
 	if err == nil {
 		s.BeginGeneration(1)
 		err = s.Set(t.Context(), 1, toolSecret, "made-up")
+	}
+	if err == nil {
+		lifetime, end := context.WithCancel(t.Context())
+		vault := signin.Open(lifetime, db.Setup(), db.Keys(), signinBackends()...)
+		err = vault.SaveAPIKey(t.Context(), engineBackend, "made-up-key")
+		end()
+		vault.Wait()
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +94,7 @@ func TestBuild_RunsOnWithoutItsKeyFile(t *testing.T) {
 	if !app.unhealthyBy(t, marotte.KeyMissing) || app.read(t, "/api/key-file", &state) != http.StatusOK {
 		t.Error("marotte does not say that its key file is missing")
 	}
-	if want := (marotte.KeyFile{Fault: marotte.KeyMissing, Path: key, ToolSecrets: 1}); state != want {
+	if want := (marotte.KeyFile{Fault: marotte.KeyMissing, Path: key, APIKeys: 1, ToolSecrets: 1}); state != want {
 		t.Errorf("GET /api/key-file = %+v, want %+v", state, want)
 	}
 	var changes struct{}

@@ -23,6 +23,7 @@ type KeyFile struct {
 	// LaterKeyAt is since when the store has had the key that KeyOlder misses, in unix ms, else 0.
 	LaterKeyAt  int64 `json:"later_key_at"`
 	KiroSignIns int   `json:"kiro_sign_ins"`
+	APIKeys     int   `json:"api_keys"`
 	GitAccounts int   `json:"git_accounts"`
 	// ToolSecrets are the sign-ins and secrets of MCP servers.
 	ToolSecrets int `json:"tool_secrets"`

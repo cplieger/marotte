@@ -194,7 +194,8 @@ describe("the sign-in rows and Sign out", () => {
   });
 
   it("lets an API key that cannot be read be removed", () => {
-    renderIdentity({ state: "unavailable", reason: "x", apiKey: true });
+    renderIdentity({ state: "unavailable", reason: "It waits.", apiKey: true });
+    expect(shown("st-auth"), "why it does not sign in").toBe("It waits.");
     expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out: remove the API key");
     expect(apiKeySignsIn().peek()).toBe(true);
   });

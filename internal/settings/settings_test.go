@@ -247,6 +247,21 @@ func TestPatch_SaysWhatIsWrongWithAnEntry(t *testing.T) {
 	}
 }
 
+func TestPatch_AFolderTheFileBrowserDoesNotShowIsRefused(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	s.CheckRootsWith(func(label, dir string) error {
+		if dir == "/var" {
+			return errors.New(label + ": hidden")
+		}
+		return nil
+	})
+	_, err := s.Patch(t.Context(), ByPage, patchOf(t, `{"browse_roots": ["/tmp", "/var"]}`))
+	if _, refused := errors.AsType[RefusedError](err); !refused || err.Error() != "browse_roots entry 2: hidden" {
+		t.Errorf("Patch = %v, want the browser's reason with the place", err)
+	}
+	mustPatch(t, s, `{"browse_roots": ["/tmp"]}`)
+}
+
 func TestPatch_AFolderThatWentDoesNotHoldTheListUp(t *testing.T) {
 	f, gone := newFile(t), filepath.Join(t.TempDir(), "gone")
 	plant(t, f, all.Names()[home[KeyBrowseRoots]], fmt.Sprintf(`{"browse_roots": [%q]}`, gone))

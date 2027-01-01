@@ -4,7 +4,7 @@ import { signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
 import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
-import { showLoginModal } from "./modals.js";
+import { showKeyForm, showLoginModal } from "./modals.js";
 import { setSignInMark } from "./status.js";
 import { decodeWhoamiResponse } from "./wire/decoders.gen.js";
 import type { FailureKind, SignInHealth } from "./wire/types.gen.js";
@@ -85,7 +85,7 @@ function paint(h: SignInHealth): void {
       if (h.cause === "api_key_refused") {
         showBanner(GLOBAL_BANNER, CODE, API_KEY_TEXT, "error", false, {
           label: "Enter another key",
-          onClick: showLoginModal,
+          onClick: showKeyForm,
         });
       } else {
         showBanner(GLOBAL_BANNER, CODE, SIGNED_OUT_TEXT, "error", false, link);

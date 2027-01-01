@@ -478,7 +478,7 @@ func TestAPIKey_RefusesLoginAndLogoutAndKeepsTheStoredAccount(t *testing.T) {
 		}
 	}
 	hs.vault.EngineSpawned("fake")
-	if got := hs.vault.EngineKey("fake"); got != "test-key" {
+	if got, _ := hs.vault.EngineKey("fake"); got != "test-key" {
 		t.Error("the next engine does not get the key as it was entered, without the spaces around it")
 	}
 	if rec := hs.do(http.MethodDelete, "/api/login/key", ""); rec.Code != http.StatusNoContent {
@@ -486,6 +486,18 @@ func TestAPIKey_RefusesLoginAndLogoutAndKeepsTheStoredAccount(t *testing.T) {
 	}
 	if w := hs.whoami(); w.State != whoamiSignedIn || w.Email != "a@example.com" || w.APIKey {
 		t.Errorf("without the key whoami = %+v, want the stored account, not flagged", w)
+	}
+}
+
+func TestAPIKey_OneThatWaitsIsNotSignedInAndCanGo(t *testing.T) {
+	hs := newHarness(t)
+	hs.vault.KeepAPIKeyBack(func() bool { return true })
+	hs.saveKey("test-key")
+	if w := hs.whoami(); w.State != whoamiUnavailable || !w.APIKey || w.Reason == "" {
+		t.Errorf("whoami = %+v, want the key saved, not signed in, and why", w)
+	}
+	if rec := hs.do(http.MethodDelete, "/api/login/key", ""); rec.Code != http.StatusNoContent || hs.whoami().State != whoamiSignedOut {
+		t.Errorf("DELETE = %d, then %+v; want it gone", rec.Code, hs.whoami())
 	}
 }
 

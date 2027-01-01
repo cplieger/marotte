@@ -51,6 +51,7 @@ const CODES = Object.keys(FAULTS) as Fault[];
 function again(k: KeyFile): { label: string; value: string }[] {
   const rows: [string, number][] = [
     ["Sign-in to Kiro", k.kiro_sign_ins],
+    ["API key for Kiro", k.api_keys],
     ["Accounts at git sites", k.git_accounts],
     ["Sign-ins and secrets of MCP servers", k.tool_secrets],
     ["Browsers that get notifications", k.browsers],

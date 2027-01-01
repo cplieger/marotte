@@ -81,6 +81,8 @@ func newState() *state {
 // Store is the settings.
 type Store struct {
 	file file
+	// rootOpens is CheckRootsWith's, nil without a file browser.
+	rootOpens func(label, dir string) error
 	// why the settings cannot be read or saved, nil when they can. begun says that begin is saved. Both are under mu.
 	why     error
 	publish func(context.Context, marotte.ServerEvent)
@@ -305,6 +307,10 @@ func (s *Store) KeepsClosed() bool { return s.Now().ChatRetentionDays != 0 || !s
 // RefusedError is a patch that cannot be saved, in the words the page shows.
 type RefusedError struct{ error }
 
+// CheckRootsWith has the file browser judge each new folder of KeyBrowseRoots, whose place in the list is label. It is
+// called once, before the first Patch.
+func (s *Store) CheckRootsWith(opens func(label, dir string) error) { s.rootOpens = opens }
+
 // Patch saves the keys of patch, all of them or none, for who, and answers those whose value changed. A RefusedError says
 // what is wrong with the patch, any other error that it could not be saved.
 func (s *Store) Patch(ctx context.Context, who string, patch map[string]json.RawMessage) (changed []string, err error) {
@@ -321,7 +327,7 @@ func (s *Store) Patch(ctx context.Context, who string, patch map[string]json.Raw
 		}
 	}
 	if raw, ok := patch[KeyBrowseRoots]; ok {
-		if err = checkNewRoots(s.Chosen().BrowseRoots, raw); err != nil {
+		if err = checkNewRoots(s.Chosen().BrowseRoots, raw, s.rootOpens); err != nil {
 			return nil, RefusedError{err}
 		}
 	}

@@ -17,6 +17,7 @@ const (
 	textKeySaveFailed = "marotte could not save the API key; the server log has the details."
 	textKeyShut       = "The saved API key cannot be read now; the server log has the details."
 	textKeyUnreadable = "The saved API key could not be read. Remove it, then enter it again."
+	textKeyWaits      = "The saved API key signs in once you have confirmed the settings."
 )
 
 // slotKey is the API key of one backend, which signs its engine in ahead of the account. Guarded by the slot's mutex.
@@ -27,7 +28,9 @@ type slotKey struct {
 	running string
 	// unusable is the user text for a saved key that does not open.
 	unusable string
-	saved    bool
+	// id and runningID name value and running, for who must tell one key from another.
+	id, runningID uint64
+	saved         bool
 }
 
 func keyPurpose(id BackendID) sealed.Purpose {
@@ -45,7 +48,7 @@ func (v *Vault) wantedKeyLocked(s *slot) string {
 	return s.key.value
 }
 
-// APIKey reports whether an API key is saved for the backend, and why it cannot be used.
+// APIKey reports whether an API key is saved for the backend, and why it does not sign in.
 func (v *Vault) APIKey(id BackendID) (saved bool, unusable string) {
 	s := v.slots[id]
 	if s == nil {
@@ -53,18 +56,22 @@ func (v *Vault) APIKey(id BackendID) (saved bool, unusable string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.key.value != "" && v.wantedKeyLocked(s) == "" {
+		return true, textKeyWaits
+	}
 	return s.key.saved, s.key.unusable
 }
 
-// EngineKey is the key the backend's engine runs on, "" for one that runs on the account.
-func (v *Vault) EngineKey(id BackendID) string {
+// EngineKey is the key the backend's engine runs on, "" for one that runs on the account, and a number that no other key
+// has while marotte runs.
+func (v *Vault) EngineKey(id BackendID) (key string, number uint64) {
 	s := v.slots[id]
 	if s == nil {
-		return ""
+		return "", 0
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.key.running
+	return s.key.running, s.key.runningID
 }
 
 // APIKeyPending reports whether the next engine gets another key than the running one has.
@@ -90,7 +97,7 @@ func (v *Vault) SaveAPIKey(ctx context.Context, id BackendID, key string) error 
 		return &FailureError{Text: keyText(err, textKeyNoKeySave, textKeySaveFailed), Err: err}
 	}
 	s.mu.Lock()
-	s.key.value, s.key.saved, s.key.unusable = key, key != "", ""
+	s.key.value, s.key.saved, s.key.unusable, s.key.id = key, key != "", "", v.gens.Add(1)
 	kind := s.kindLocked()
 	c := Change{Backend: id, From: kind, To: kind, AccountPending: s.accountPendingLocked(), APIKey: true}
 	t := v.ticket()
@@ -162,7 +169,7 @@ func (v *Vault) loadKeys(ctx context.Context) error {
 			s.setKey(slotKey{saved: true, unusable: textKeyUnreadable})
 			continue
 		}
-		s.setKey(slotKey{saved: true, value: string(key)})
+		s.setKey(slotKey{saved: true, value: string(key), id: v.gens.Add(1)})
 	}
 	return err
 }
@@ -171,17 +178,19 @@ func (v *Vault) loadKeys(ctx context.Context) error {
 func (s *slot) setKey(k slotKey) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k.running = s.key.running
+	k.running, k.runningID = s.key.running, s.key.runningID
 	s.key = k
 }
 
 // reloadKeys reads the saved keys again when one of them could not be used, and tells who listens.
 func (v *Vault) reloadKeys(ctx context.Context) error {
 	var shut []BackendID
-	for id := range v.slots {
-		if _, why := v.APIKey(id); why != "" {
+	for id, s := range v.slots {
+		s.mu.Lock()
+		if s.key.unusable != "" {
 			shut = append(shut, id)
 		}
+		s.mu.Unlock()
 	}
 	if len(shut) == 0 {
 		return nil
