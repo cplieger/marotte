@@ -524,7 +524,21 @@ function createTabStream(): TabFallback {
   return { stream, versions, headers };
 }
 
+/** The library names this tab by `crypto.randomUUID`, which a browser has only over HTTPS and at localhost; a page
+ *  opened at `http://<server>:9847` makes the same version 4 id from `getRandomValues`. */
+function provideRandomUUID(): void {
+  const c = crypto as { randomUUID?: Crypto["randomUUID"] };
+  c.randomUUID ??= () => {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = ((b[6] ?? 0) & 0x0f) | 0x40;
+    b[8] = ((b[8] ?? 0) & 0x3f) | 0x80;
+    const hex = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  };
+}
+
 export function init(msg: MsgHandler, status: StatusHandler): void {
+  provideRandomUUID();
   attachment?.detach();
   onMsg = msg;
   onStatus = (s) => {
