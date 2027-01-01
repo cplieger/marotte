@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -66,9 +67,10 @@ func (rt *Runtime) mcpAppUnattended(ctx context.Context, chatID marotte.ChatID) 
 }
 
 const (
-	// mcpAppCallResultBytes is KAS's 8 MiB cap on a view call's result plus room for its envelope. KAS replaces a
-	// larger result itself, so a reply past this bound is not one it meant to send.
-	mcpAppCallResultBytes = 8<<20 + 64<<10
+	// mcpAppCallLimitBytes is KAS's cap on a view call's result, mcpAppCallResultBytes the same plus room for its
+	// envelope. KAS refuses a larger result itself, so a reply past this bound is not one it meant to send.
+	mcpAppCallLimitBytes  = 8 << 20
+	mcpAppCallResultBytes = mcpAppCallLimitBytes + 64<<10
 	// mcpAppCancelBudget bounds cancelCallTool; mcpAppCancelGrace is how long a cancelled call then waits for the
 	// engine's -32800 or its result before it is filed as unknown.
 	mcpAppCancelBudget      = 5 * time.Second
@@ -299,6 +301,9 @@ func (rt *Runtime) callMcpAppTool(ctx context.Context, m *mcpAppMount, call *app
 		if rpc.Code == rpcCodeRequestCancelled {
 			call.Status = marotte.AppCallCancelled
 		}
+		if size, limit, ok := appResponseTooLarge(rpc); ok {
+			call.Status, call.ResultBytes, call.LimitBytes = marotte.AppCallError, size, limit
+		}
 		return marotte.McpAppCallLine{Error: &marotte.McpAppCallError{Code: rpc.Code, Message: rpc.Message, Data: rpc.Data}}
 	case errors.Is(err, errMcpAppSessionMoved):
 		call.Status = marotte.AppCallError
@@ -332,11 +337,24 @@ func cancelMcpAppCall(ctx context.Context, sb *sharedBridge, m *mcpAppMount, cal
 	return err == nil
 }
 
+// appResponseTooLarge reads KAS's McpAppResponseTooLargeError: the tool ran, and its result was over KAS's limit.
+func appResponseTooLarge(rpc *marotte.RPCError) (size, limit int, ok bool) {
+	var d struct {
+		ErrorType  string `json:"errorType"`
+		Bytes      int    `json:"bytes"`
+		LimitBytes int    `json:"limitBytes"`
+	}
+	if json.Unmarshal(rpc.Data, &d) != nil || d.ErrorType != "McpAppResponseTooLargeError" {
+		return 0, 0, false
+	}
+	return d.Bytes, d.LimitBytes, true
+}
+
 // appCallResultLine passes the engine's CallToolResult through, filing a tool error as an error.
 func appCallResultLine(call *marotte.EntryAppCall, raw json.RawMessage) marotte.McpAppCallLine {
 	if len(raw) > mcpAppCallResultBytes {
-		call.Status = marotte.AppCallError
-		return appCallErrorLine("The tool's result is over the 8 MiB limit for an app call.")
+		call.Status, call.ResultBytes, call.LimitBytes = marotte.AppCallError, len(raw), mcpAppCallLimitBytes
+		return appCallErrorLine(fmt.Sprintf("The tool's result is %d bytes, over the 8 MiB limit for an app call.", len(raw)))
 	}
 	var res struct {
 		IsError bool `json:"isError"`

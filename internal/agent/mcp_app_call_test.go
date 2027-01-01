@@ -339,6 +339,33 @@ func TestMcpAppCall_AnEngineRefusalReachesTheViewWithItsCode(t *testing.T) {
 	}
 }
 
+// The tool ran, so its card says how large the result was and what the limit is, not that the call was refused. The
+// error is the one kiro-cli 3.14.0 answers a result over 8 MiB with.
+func TestMcpAppCall_AResultTheEngineFindsTooLargeIsFiledWithItsSize(t *testing.T) {
+	h, cs, fb, m := consentCard(t)
+	fb.setCallResult(methodV3PermissionsExplain, explainReply("allow", false))
+	fb.setCallRPCErr(callTool, tooLargeForAnApp(9437184, 8388608))
+
+	lines := viewCall(t.Context(), t, h, m, `{"name":"refresh"}`)
+
+	if len(lines) != 1 || lines[0].Error == nil || !strings.Contains(lines[0].Error.Message, "9437184 bytes, over the 8388608-byte limit") {
+		t.Errorf("lines = %+v, want the engine's error for the view", lines)
+	}
+	if rec := onlyAppCall(t, cs); rec.Status != marotte.AppCallError || rec.ResultBytes != 9437184 || rec.LimitBytes != 8388608 {
+		t.Errorf("app_call = %+v, want an error with the size and the limit", rec)
+	}
+}
+
+// tooLargeForAnApp is kiro-cli 3.14.0's McpAppResponseTooLargeError.
+func tooLargeForAnApp(size, limit int) *marotte.RPCError {
+	return &marotte.RPCError{
+		Code:    -32000,
+		Message: fmt.Sprintf("The response is %d bytes, over the %d-byte limit for an MCP App.", size, limit),
+		Data: json.RawMessage(fmt.Sprintf(
+			`{"errorType":"McpAppResponseTooLargeError","reason":"too_large","bytes":%d,"limitBytes":%d}`, size, limit)),
+	}
+}
+
 func TestMcpAppCall_AToolErrorIsFiledAsAnError(t *testing.T) {
 	h, cs, fb, m := consentCard(t)
 	fb.setCallResult(methodV3PermissionsExplain, explainReply("allow", false))
@@ -379,6 +406,9 @@ func TestMcpAppCall_AResultPastTheEnginesCapIsAnError(t *testing.T) {
 			}
 			if len(lines) != 1 || lines[0].Error == nil || lines[0].Result != nil || rec.Status != marotte.AppCallError {
 				t.Errorf("an oversize result: lines %+v, status %s, want an error", lines, rec.Status)
+			}
+			if rec.ResultBytes != len(result) || rec.LimitBytes != 8<<20 {
+				t.Errorf("an oversize result is filed as %d bytes over %d, want %d over 8 MiB", rec.ResultBytes, rec.LimitBytes, len(result))
 			}
 		})
 	}

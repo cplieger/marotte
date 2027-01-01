@@ -206,7 +206,11 @@ func TestMcpAppMount_FallsBackWhenTheViewCannotBeRead(t *testing.T) {
 		want     string
 		reason   string
 	}{
-		"refused":       {refusal: &marotte.RPCError{Code: -32602, Message: "other-server"}, want: "resource-refused", reason: "other-server"},
+		"refused": {refusal: &marotte.RPCError{Code: -32602, Message: "other-server"}, want: "resource-refused", reason: "other-server"},
+		"over the engine's limit": {
+			refusal: tooLargeForAnApp(17825792, 16711680), want: "resource-refused",
+			reason: "17825792 bytes, over the 16711680-byte limit",
+		},
 		"no app mime":   {resource: json.RawMessage(`{"contents":[{"uri":"ui://srv/chart","mimeType":"text/html","text":"<p>x</p>"}]}`), want: "no-view"},
 		"no contents":   {resource: json.RawMessage(`{"contents":[]}`), want: "no-view"},
 		"bad blob":      {resource: json.RawMessage(`{"contents":[{"mimeType":"text/html;profile=mcp-app","blob":"%%%"}]}`), want: "no-view"},

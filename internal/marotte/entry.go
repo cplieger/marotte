@@ -605,7 +605,9 @@ type EntryAppCall struct {
 	Status           AppCallStatus   `json:"status,omitempty"`
 	ArgumentsPreview json.RawMessage `json:"arguments_preview,omitempty"`
 	ResultBytes      int             `json:"result_bytes,omitempty"`
-	More             int             `json:"more,omitempty"`
+	// LimitBytes is set when the result, ResultBytes long, was over it and never reached the view.
+	LimitBytes int `json:"limit_bytes,omitempty"`
+	More       int `json:"more,omitempty"`
 	// CancelSent is set once the view's call was cancelled and the engine told; Status is what followed.
 	CancelSent bool `json:"cancel_sent,omitempty"`
 }

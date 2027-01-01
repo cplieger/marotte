@@ -1804,6 +1804,10 @@ export const decodeEntryAppCall: Decoder<EntryAppCall> = (v) => {
     if ($v !== undefined && $v !== null) out.result_bytes = checkRange(reqNum(o, "result_bytes", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.result_bytes");
   }
   {
+    const $v = own(o, "limit_bytes");
+    if ($v !== undefined && $v !== null) out.limit_bytes = checkRange(reqNum(o, "limit_bytes", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.limit_bytes");
+  }
+  {
     const $v = own(o, "more");
     if ($v !== undefined && $v !== null) out.more = checkRange(reqNum(o, "more", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.more");
   }

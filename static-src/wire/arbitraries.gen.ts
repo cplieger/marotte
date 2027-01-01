@@ -1493,6 +1493,7 @@ const arbModel = fc.letrec<{
       status: arbAppCallStatus,
       arguments_preview: fc.jsonValue(),
       result_bytes: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      limit_bytes: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       more: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       cancel_sent: fc.boolean(),
     },

@@ -1872,6 +1872,8 @@ export interface EntryAppCall {
   status?: AppCallStatus;
   arguments_preview?: unknown;
   result_bytes?: number;
+  /** LimitBytes is set when the result, ResultBytes long, was over it and never reached the view. */
+  limit_bytes?: number;
   more?: number;
   /** CancelSent is set once the view's call was cancelled and the engine told; Status is what followed. */
   cancel_sent?: boolean;
