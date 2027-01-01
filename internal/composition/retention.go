@@ -29,6 +29,26 @@ func (s *retentionStores) prunesStepLogs(set *settings.Store) func(context.Conte
 	return func(ctx context.Context) bool { return s.byAge(ctx) && set.PrunesStepLogs(ctx) }
 }
 
+// backups is settings.Store.Backups, with none to go while the clock waits: a machine that slept has used up the day to
+// think again.
+func (s *retentionStores) backups(set *settings.Store) func(context.Context) (hour, nightly, byHand int) {
+	return func(ctx context.Context) (hour, nightly, byHand int) {
+		hour, nightly, byHand = set.Backups(ctx)
+		if s.clock.waits(ctx, time.Now()) {
+			nightly, byHand = allOf(nightly), allOf(byHand)
+		}
+		return hour, nightly, byHand
+	}
+}
+
+// allOf is n backups of which none may go. 0 stays: none is made then.
+func allOf(n int) int {
+	if n == 0 {
+		return 0
+	}
+	return settings.AllBackups
+}
+
 // wireRetention builds the retention scheduler with every hook it runs with.
 func wireRetention(appCtx context.Context, set *settings.Store, chatStore *chat.Store, h *agent.Runtime, stores *retentionStores) *archive.PurgeScheduler {
 	runs := func(ctx context.Context) agent.RunRetention {

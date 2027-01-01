@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -94,6 +95,26 @@ func (deadFile) Read(context.Context, func(context.Context, *sqlitestore.Tx) err
 
 func (deadFile) Save(context.Context, func(context.Context, *sqlitestore.Tx) error) error {
 	return errDead
+}
+
+// The day to think again is over by the clock when a machine slept through it.
+func TestBackups_NoneGoesAfterALongSleep(t *testing.T) {
+	db := testsupport.SetupDB(t, setupParts...)
+	set := settings.Open(t.Context(), db.Setup(), settings.AgentDirs{}, settings.Past{})
+	now := time.Now()
+	stores := retentionStores{clock: &ageClock{file: db.Setup(), look: clockLook{Last: now.Add(-30 * time.Hour)}}}
+	if _, nightly, byHand := stores.backups(set)(t.Context()); nightly != settings.AllBackups || byHand != settings.AllBackups {
+		t.Errorf("after 30 hours of sleep %d and %d stay, want all", nightly, byHand)
+	}
+	stores.clock = &ageClock{file: db.Setup(), look: clockLook{Last: now.Add(-time.Hour)}}
+	if _, nightly, byHand := stores.backups(set)(t.Context()); nightly != 2 || byHand != 2 {
+		t.Errorf("after an hour %d and %d stay, want the two chosen", nightly, byHand)
+	}
+	testsupport.Set(t, set, `{"nightly_backup": false}`)
+	stores.clock = &ageClock{file: db.Setup(), look: clockLook{Last: now.Add(-30 * time.Hour)}}
+	if _, nightly, _ := stores.backups(set)(t.Context()); nightly != 0 {
+		t.Errorf("switched off, %d, want none made", nightly)
+	}
 }
 
 func TestAgeClock_WithoutItsRowItWaitsADay(t *testing.T) {

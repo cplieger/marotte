@@ -331,7 +331,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopKeyLook := runBackground(appCtx, "key file", key.run)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore, set.Backups, func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
+	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
+	backups, err := newChatBackups(db, chatStore, stores.backups(set), func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +383,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
-	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
 	set.OnReadAgain(func(ctx context.Context, changed []string) {
 		asked(ctx, db) // the start could not say it
 		h.SettingsWritten(ctx, changed)
