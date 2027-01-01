@@ -352,7 +352,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	obs.ReadChatBackup(backups.failing)
 	watch := watchConditions(ctx, cfg, db, backups, own, h.Broadcast)
 	key.seen = watch.Again
 	stopKeyLook := runBackground(own.watch(appCtx, loopKeyFile), "key file", key.run)

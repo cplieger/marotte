@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
+	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/settings"
@@ -551,13 +553,32 @@ func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	}
 }
 
-// The metric behind the alert says that the last try failed, and is quiet after a good one.
+// The metric behind the alert says that the last try failed, and is quiet after a good one. A scrape asks only the last
+// look, so a disk that hangs holds none up.
 func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)
 	say(t, chats, plain, "quokka")
 	b := backupsOf(t, db, chats, true)
-	obs.ReadChatBackup(b.failing)
+	w := conditions.NewWatch(nil, b.wrong)
+	obs.ReadConditions(func(context.Context) ([]health.Condition, map[string][]string, error) {
+		all, _ := w.Now()
+		return all, nil, nil
+	})
+	t.Cleanup(func() {
+		obs.ReadConditions(func(context.Context) ([]health.Condition, map[string][]string, error) { return nil, nil, nil })
+	})
+	looked := func() string {
+		t.Helper()
+		w.Again(t.Context())
+		kept := b.kept
+		b.kept = func(context.Context) (hour, nightly, byHand int) {
+			t.Error("a scrape reads the settings")
+			return 0, 0, 0
+		}
+		defer func() { b.kept = kept }()
+		return backupMetric(t)
+	}
 	folder := filepath.Join(configDir, store.BackupDir)
 	if err := os.WriteFile(folder, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -566,12 +587,12 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	if _, err := b.Run(t.Context(), backup.Nightly, ""); err == nil {
 		t.Fatal("Run with a file in the folder's place: no error")
 	}
-	if got := backupMetric(t); got != "1" {
+	if got := looked(); got != "1" {
 		t.Errorf("after a failed try the metric = %s, want 1", got)
 	}
 	b.kept = keeps(0)
-	if got := backupMetric(t); got != "0" {
-		t.Errorf("once switched off the metric = %s, want 0 at once", got)
+	if got := looked(); got != "0" {
+		t.Errorf("once switched off the metric = %s, want 0", got)
 	}
 	b.kept = keeps(2)
 	if err := os.Remove(folder); err != nil {
@@ -580,7 +601,7 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	if _, err := b.Run(t.Context(), backup.Nightly, ""); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got := backupMetric(t); got != "0" {
+	if got := looked(); got != "0" {
 		t.Errorf("after a good one the metric = %s, want 0", got)
 	}
 }

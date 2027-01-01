@@ -166,11 +166,6 @@ func (c *chatBackups) tooMany(ctx context.Context, kind string, keep int) (lost 
 	return lost, nil
 }
 
-// failing reports that the last night has no good backup.
-func (c *chatBackups) failing() bool {
-	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(c health.Condition) bool { return c.Code != backup.CondOldStay })
-}
-
 // stands is how the backups stand. Nothing is wrong once the switch is off, also before run has taken it over.
 func (c *chatBackups) stands(ctx context.Context) backup.State {
 	s := c.State(time.Now())
