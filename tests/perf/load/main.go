@@ -55,7 +55,7 @@ func run(ctx context.Context, dir string, index bool) (err error) {
 	if dir, err = filepath.Abs(dir); err != nil {
 		return err
 	}
-	if _, there := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(there, fs.ErrNotExist) { //nolint:gosec // G703: the folder whoever runs it names
+	if _, there := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(there, fs.ErrNotExist) {
 		return errors.Join(there, fmt.Errorf("%s has a database: load makes a new one only", dir))
 	}
 	db, err := store.Open(ctx, dir, "load")
