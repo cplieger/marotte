@@ -28,6 +28,7 @@ beforeEach(() => {
   state = {
     fault: "key_file_missing",
     path: "/config/keys/marotte.key",
+    reason: "",
     kiro_sign_ins: 1,
     git_accounts: 2,
     tool_secrets: 0,
@@ -77,6 +78,17 @@ it("names the place of the missing file, and begins anew only after a yes to wha
     expect(after).toHaveBeenCalledOnce();
   });
   expect(begun).toBe(1);
+});
+
+it("says what is wrong with a file that is there, and offers no new key over it", async () => {
+  const reason = "key file not private: owned by uid 1000, not the effective uid 0. Run: chown";
+  state = { ...state, fault: "key_file_unusable", reason };
+  await showKeyFile(["key_file_unusable"], vi.fn());
+  expect(banner().text).toContain("cannot use its key file /config/keys/marotte.key");
+  expect(banner().text).toContain(`${reason}. When`);
+  expect(banner().text).not.toContain("Put it back");
+  expect(banner().act).toBeUndefined();
+  expect(m.clear).toHaveBeenCalledWith("*", ["key_file_missing", "key_file_foreign"]);
 });
 
 it("tells the file of another installation apart, and goes with the fault", async () => {

@@ -1,4 +1,4 @@
-// The banner over a key file that is missing or that of another installation, and the way on with a new one.
+// The banner over a key file that is missing, that of another installation or of no use, and the way on with a new one.
 
 import { newKeyFile } from "./actions/settings.js";
 import { apiGetTyped } from "./api-client.js";
@@ -8,24 +8,31 @@ import * as toast from "./toast.js";
 import { decodeKeyFile } from "./wire/decoders.gen.js";
 import type { KeyFault, KeyFile } from "./wire/types.gen.js";
 
-const CODE = "key_file";
-
 type Fault = Exclude<KeyFault, "">;
 
+const COST = "so no saved sign-in or secret can be used, and none can be saved.";
+
+/** What each fault says, and what the button over it does, null where no new key can be made. */
 const FAULTS: Readonly<
-  Record<Fault, { what: string; way: (path: string) => string; begin: string }>
+  Record<Fault, { says: (path: string, reason: string) => string; begin: string | null }>
 > = {
   key_file_missing: {
-    what: "marotte's key file is missing",
-    way: (path) => `Put it back at ${path}, or begin with a new one.`,
+    says: (path) =>
+      `marotte's key file is missing, ${COST} Put it back at ${path}, or begin with a new one.`,
     begin: "Begin with a new key",
   },
   key_file_foreign: {
-    what: "marotte's key file is that of another installation",
-    way: (path) => `Put the right one back at ${path}, or go on with the one that is there.`,
+    says: (path) =>
+      `marotte's key file is that of another installation, ${COST} Put the right one back at ${path}, or go on with the one that is there.`,
     begin: "Go on with this key",
   },
+  key_file_unusable: {
+    says: (path, reason) =>
+      `marotte cannot use its key file ${path}, ${COST} ${reason}. When the right file is lost for good, move this one away: then you can begin with a new key.`,
+    begin: null,
+  },
 };
+const CODES = Object.keys(FAULTS) as Fault[];
 
 /** What has to be entered again, by what it is called. */
 function again(k: KeyFile): { label: string; value: string }[] {
@@ -38,7 +45,7 @@ function again(k: KeyFile): { label: string; value: string }[] {
   return rows.filter(([, n]) => n > 0).map(([label, n]) => ({ label, value: String(n) }));
 }
 
-async function begin(fault: Fault, after: () => void): Promise<void> {
+async function begin(label: string, after: () => void): Promise<void> {
   const k = await apiGetTyped("/api/key-file", decodeKeyFile);
   if (k === null) {
     toast.error("Could not read what is saved encrypted. Try again.");
@@ -46,7 +53,7 @@ async function begin(fault: Fault, after: () => void): Promise<void> {
   }
   const details = again(k);
   const yes = await confirm({
-    title: `${FAULTS[fault].begin}?`,
+    title: `${label}?`,
     body:
       (details.length === 0
         ? "Nothing has to be entered again."
@@ -54,7 +61,7 @@ async function begin(fault: Fault, after: () => void): Promise<void> {
       (k.browsers > 0 ? " marotte forgets the browsers at once." : "") +
       ` When you still have that file, put it back at ${k.path} instead.`,
     ...(details.length === 0 ? {} : { details }),
-    confirmLabel: FAULTS[fault].begin,
+    confirmLabel: label,
     variant: "destructive",
   });
   if (yes && (await newKeyFile.dispatch()) !== null) {
@@ -68,22 +75,25 @@ let latest = 0;
 export async function showKeyFile(reasons: readonly string[], after: () => void): Promise<void> {
   latest += 1;
   const call = latest;
-  const fault = (Object.keys(FAULTS) as Fault[]).find((f) => reasons.includes(f));
+  const fault = CODES.find((f) => reasons.includes(f));
+  clearBannerCodes(
+    GLOBAL_BANNER,
+    CODES.filter((f) => f !== fault),
+  );
   if (fault === undefined) {
-    clearBannerCodes(GLOBAL_BANNER, [CODE]);
     return;
   }
   const k = await apiGetTyped("/api/key-file", decodeKeyFile);
   if (call !== latest) {
     return; // a newer look says it
   }
-  const { what, way, begin: label } = FAULTS[fault];
+  const { says, begin: label } = FAULTS[fault];
   showBanner(
     GLOBAL_BANNER,
-    CODE,
-    `${what}, so no saved sign-in or secret can be used, and none can be saved. ${way(k?.path ?? "its place")}`,
+    fault,
+    says(k?.path ?? "its place", k?.reason ?? "marotte's log says why"),
     "error",
     false,
-    { label, onClick: () => void begin(fault, after) },
+    label === null ? undefined : { label, onClick: () => void begin(label, after) },
   );
 }

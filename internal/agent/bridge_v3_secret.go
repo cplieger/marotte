@@ -22,28 +22,25 @@ import (
 
 // openSecretStore opens the one store every engine generation's sessions share, nil without a database or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-func openSecretStore(ctx context.Context, db *store.DB) *secretstore.Store {
+func openSecretStore(ctx context.Context, db *store.DB) (*secretstore.Store, error) {
 	if db == nil {
-		return nil
+		return nil, nil
 	}
-	s, err := secretstore.New(ctx, db.Setup(), db.Keys())
-	if err != nil {
-		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
-		return nil
-	}
-	return s
+	return secretstore.New(ctx, db.Setup(), db.Keys())
 }
 
 // ReopenSecretStore opens the store that could not be opened, once the key file is another one. The engine is offered it
-// at its next start, which waits until it is idle.
-func (rt *Runtime) ReopenSecretStore(ctx context.Context) {
+// at its next start, which comes as soon as it is idle.
+func (rt *Runtime) ReopenSecretStore(ctx context.Context) error {
 	if rt.inbound.secrets.Load() != nil {
-		return
+		return nil
 	}
-	if s := openSecretStore(ctx, rt.db); s != nil {
+	s, err := openSecretStore(ctx, rt.db)
+	if s != nil {
 		rt.inbound.secrets.Store(s)
-		rt.engine.refresh(ctx)
+		rt.engine.reconcile(rt.lifecycle.shutdownCtx)
 	}
+	return err
 }
 
 // IdentityProviderChange is what fences every stored organization session for a provider change, nil without a

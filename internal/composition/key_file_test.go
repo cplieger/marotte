@@ -3,6 +3,7 @@ package composition
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -142,20 +143,92 @@ func TestRunAdmin_NewKey(t *testing.T) {
 	if code, said := admin("newkey"); code != 2 || !strings.Contains(said, "marotte admin new-key") {
 		t.Errorf("an unknown verb = %d %s", code, said)
 	}
-	was := remove(t, key)
-	if code, said := admin("new-key"); code != 0 {
-		t.Fatalf("on the stopped store = %d %s", code, said)
+	remove(t, key)
+	if code, said := admin("new-key"); code != 1 || !strings.Contains(said, "marotte does not run. Start it, it also starts without its key file.") {
+		t.Errorf("of a stopped marotte = %d %s", code, said)
+	}
+	if _, err := os.Stat(key); !os.IsNotExist(err) {
+		t.Errorf("a stopped marotte has a new key (%v)", err)
+	}
+	app := runApp(t, cfg)
+	if code, said := admin("new-key"); code != 0 || app.unhealthyBy(t, marotte.KeyMissing) {
+		t.Errorf("of a running one = %d %s", code, said)
 	}
 	if code, said := admin("new-key"); code != 1 || !strings.Contains(said, "nothing was changed") {
 		t.Errorf("a second time = %d %s", code, said)
 	}
+}
 
+func TestBuild_SaysWhatIsWrongWithAKeyFileThatIsThere(t *testing.T) {
+	cfg, key := withSecret(t)
+	remove(t, key)
+	if err := os.WriteFile(key, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := runApp(t, cfg)
+	var state marotte.KeyFile
+	if !app.unhealthyBy(t, marotte.KeyUnusable) || app.read(t, "/api/key-file", &state) != http.StatusOK || !strings.Contains(state.Reason, "not a key file") {
+		t.Errorf("an empty key file: unhealthy %v, %+v", app.unhealthyBy(t, marotte.KeyUnusable), state)
+	}
+	if status, _ := app.ask(t, http.MethodPost, "/api/key-file/new", "", true); status != http.StatusInternalServerError {
+		t.Errorf("a new key over it = %d, want it refused", status)
+	}
+}
+
+// keyWorld is the key file of a store that does not run, of which secrets are sealed and the key is gone.
+func keyWorld(t *testing.T) (k *keyFile, reads *int, fail *error, key string, was []byte) {
+	t.Helper()
+	cfg, key := withSecret(t)
+	was = remove(t, key)
+	db, err := store.Open(t.Context(), cfg.ConfigDir, version.Build, setupParts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	reads, fail = new(int), new(error)
+	k = newKeyFile(t.Context(), db)
+	k.changed = func(ctx context.Context) error {
+		*reads++
+		return errors.Join(*fail, ctx.Err())
+	}
+	return k, reads, fail, key, was
+}
+
+func TestKeyFile_LooksAgainUntilEverybodyHasRead(t *testing.T) {
+	k, reads, fail, key, was := keyWorld(t)
+	logs := captureSeamLogs(t)
+	said := func() int {
+		return logs.count("saved sign-ins and secrets cannot be used, and none can be saved; marotte looks again every ten seconds")
+	}
+	k.look(t.Context())
+	k.look(t.Context())
+	if *reads != 0 || said() != 0 {
+		t.Errorf("%d reads, %d lines without a key; want none, as the start has said it", *reads, said())
+	}
 	if err := os.WriteFile(key, was, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	remove(t, key)
-	app := runApp(t, cfg)
-	if code, said := admin("new-key"); code != 0 || app.unhealthyBy(t, marotte.KeyMissing) {
-		t.Errorf("over the socket = %d %s", code, said)
+	*fail = errors.New("a made-up fault of the disk")
+	for range 3 {
+		k.look(t.Context())
+	}
+	if *reads != 3 || said() != 1 {
+		t.Errorf("%d reads, %d lines while one of them cannot read; want it tried each time and said once", *reads, said())
+	}
+	*fail = nil
+	for range 3 {
+		k.look(t.Context())
+	}
+	if *reads != 4 {
+		t.Errorf("%d reads, want none once everybody has read", *reads)
+	}
+}
+
+func TestKeyFile_BeginAnewIsDoneToItsEnd(t *testing.T) {
+	k, reads, _, _, _ := keyWorld(t)
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if err := k.BeginAnew(ctx); err != nil || *reads != 1 || !k.done {
+		t.Errorf("BeginAnew for a page that was closed = %v, %d reads, done %v", err, *reads, k.done)
 	}
 }

@@ -351,13 +351,12 @@ docker compose start marotte
 
 marotte encrypts each saved sign-in and secret with the key in `/config/keys/marotte.key`. No backup that marotte makes holds this file, so keep a copy of it in a safe place of your own.
 
-When the file is missing, or is that of another installation, marotte runs on without the saved sign-ins and saves no new one. It never makes a new key by itself while something encrypted is saved. A banner says where the file has to be, and `/healthz` answers `503` with `key_file_missing` or `key_file_foreign`. Put the right file back, and marotte goes on by itself within ten seconds.
+When the file is missing, is that of another installation, or cannot be used, such as one that belongs to another user, marotte runs on without the saved sign-ins and saves no new one. It never makes a new key by itself while something encrypted is saved. A banner says where the file has to be and what is wrong with it, and `/healthz` answers `503` with `key_file_missing`, `key_file_foreign` or `key_file_unusable`. To put the right file back, stop marotte, put the file in its place and start marotte. It also goes on by itself when you put the file there while it runs, within ten seconds.
 
-When the file is lost for good, press **Begin with a new key** in the banner. Where the file of another installation lies there, the button is **Go on with this key**. marotte first says what you have to enter again. The saved sign-ins stay until you replace them, and open again only with the file from before. The key pair for notifications and the browsers that got them are deleted, since they are of no use without it. The same works on the server, with the first line while marotte runs and with the second while it is stopped:
+When the file is lost for good, press **Begin with a new key** in the banner. Where the file of another installation lies there, the button is **Go on with this key**. marotte first says what you have to enter again. The saved sign-ins stay until you replace them, and open again only with the file from before. The key pair for notifications and the browsers that got them are deleted, since they are of no use without it. A file that cannot be used has to be moved away first. The same works on the server while marotte runs, which also starts without its key file:
 
 ```sh
 docker compose exec marotte /app/marotte admin new-key
-docker compose run --rm marotte admin new-key
 ```
 
 A program that calls the API cannot begin with a new key.

@@ -100,14 +100,15 @@ func TestReload_TakesUpWhatOpensNow(t *testing.T) {
 	keys := h.keys
 	h.keys = brokenKeys{}
 	h.open()
-	h.v.Reload(t.Context())
-	if st := h.v.Status("cb"); st.Kind != statusUnavailable {
-		t.Fatalf("cb without the key = %+v, want unavailable", st)
+	if err := h.v.Reload(t.Context()); err == nil || h.v.Status("cb").Kind != statusUnavailable {
+		t.Fatalf("Reload without the key = %v, cb %+v; want its error and unavailable", err, h.v.Status("cb"))
 	}
 	changes := make(chan Change, 4)
 	h.v.OnChange(func(c Change) { changes <- c })
 	h.v.keys = keys
-	h.v.Reload(t.Context())
+	if err := h.v.Reload(t.Context()); err != nil {
+		t.Errorf("Reload = %v", err)
+	}
 	if got := emailOf(h.v.Status("cb")); got != "alice@example.com" {
 		t.Errorf("cb = %q, want alice", got)
 	}
@@ -133,7 +134,9 @@ func TestReload_LeavesWhoeverIsSignedIn(t *testing.T) {
 	h.reopen()
 	h.signIn(fb, approval{cred: credOf(t, h.account("bob"))})
 	h.sql(`update kiro_sign_ins set credential = 'x'`)
-	h.v.Reload(t.Context())
+	if err := h.v.Reload(t.Context()); err != nil {
+		t.Errorf("Reload over a value that never opens = %v, want no reason to do it again", err)
+	}
 	if st := h.v.Status("cb"); st.Kind != statusUnavailable {
 		t.Errorf("cb = %+v, want unavailable", st)
 	}

@@ -213,9 +213,9 @@ func TestSignIn_NoSecretLiesInTheConfigFolder(t *testing.T) {
 func TestKeyFile_ASecondRepairReadsNothing(t *testing.T) {
 	h, putBack := lostKey(t)
 	putBack()
-	h.m.Reload(t.Context())
+	_ = h.m.Reload(t.Context())
 	before := h.disk.reads.Load()
-	h.m.Reload(t.Context())
+	_ = h.m.Reload(t.Context())
 	if got := h.disk.reads.Load() - before; got != 0 {
 		t.Errorf("the second repair read the rows %d times, want none", got)
 	}
@@ -228,7 +228,7 @@ func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
 	defer cancel()
 	var both sync.WaitGroup
 	for range 4 {
-		both.Go(func() { h.m.Reload(ctx) })
+		both.Go(func() { _ = h.m.Reload(ctx) })
 	}
 	signedOut(t, h, ghID)
 	h.signedIn(t, kindGitHub, "", "ghp_made-up-new", "")

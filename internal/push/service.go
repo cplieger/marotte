@@ -137,23 +137,29 @@ func New(ctx context.Context, set *settings.Store, f file, k keys, subject strin
 		// capability token; ssrf's policy deletes it (TestPushRedirectCarriesNoEndpoint).
 		CheckRedirect: ssrf.SafeRedirectPolicy(checkPushRedirect),
 	}
-	s.Reload(ctx)
+	if err := s.Reload(ctx); err != nil {
+		slog.Error("push: the key or the devices cannot be read, so push is off", "error", err)
+	}
 	return s
 }
 
-// Reload reads the key and the devices while push is off, once the key file is another one.
-func (s *Service) Reload(ctx context.Context) {
+// Reload reads the key and the devices while push is off, once the key file is another one. A saved key that does not open
+// is no error, since reading it again helps nothing.
+func (s *Service) Reload(ctx context.Context) error {
 	s.devices.Lock()
 	defer s.devices.Unlock()
 	if s.vapid.Load() != nil {
-		return
+		return nil
 	}
-	if err := s.load(ctx); err != nil {
-		slog.Error("push: the key or the devices cannot be read, so push is off", "error", err)
+	err := s.load(ctx)
+	if errors.Is(err, errShutKey) {
+		slog.Error("push: push is off", "error", err)
+		err = nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapid.Load() != nil)
+	return err
 }
 
 func checkPushRedirect(req *http.Request, via []*http.Request) error {

@@ -254,7 +254,9 @@ func open(lifetime context.Context, f file, k keys, cfg *config, backends ...Bac
 		v.slots[d.Backend] = &slot{b: b, decl: d}
 		obs.SignInBackend(string(d.Backend))
 	}
-	v.load(lifetime)
+	if err := v.load(lifetime); err != nil {
+		slog.Error("sign-in: the saved sign-in cannot be read", "error", err)
+	}
 	for _, s := range v.slots {
 		s.answer = s.answerabilityLocked()
 	}

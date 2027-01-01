@@ -149,14 +149,15 @@ func TestForget_MakesRoomForANewKey(t *testing.T) {
 
 	var k keys = noKey{}
 	off := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
+	if err := off.Reload(t.Context()); err == nil {
+		t.Error("Reload without a key = nil, so nobody does it again")
+	}
 	k = sealerOf{sealed.New([32]byte{7})}
-	off.Reload(t.Context())
-	if off.publicKey() != "" {
-		t.Error("push is on with a key that does not open")
+	if err := off.Reload(t.Context()); err != nil || off.publicKey() != "" {
+		t.Errorf("Reload with a key that does not open = %v, push on %v; want it off, and no reason to do it again", err, off.publicKey() != "")
 	}
 	forget(sealed.New([32]byte{7}))
-	off.Reload(t.Context())
-	if off.publicKey() == "" || off.publicKey() == first.publicKey() || off.HasSubscribers() {
+	if err := off.Reload(t.Context()); err != nil || off.publicKey() == "" || off.publicKey() == first.publicKey() || off.HasSubscribers() {
 		t.Errorf("public key %q, devices %v; want a new key and none", off.publicKey(), off.HasSubscribers())
 	}
 	subscribed(t, off, firefoxDevice)

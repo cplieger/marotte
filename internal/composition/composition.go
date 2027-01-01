@@ -324,11 +324,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	adminMux := http.NewServeMux()
 	forgesManager.RegisterGit(adminMux)
-	key.changed = func(ctx context.Context) {
-		vault.Reload(ctx)
-		h.ReopenSecretStore(ctx)
-		pushSvc.Reload(ctx)
-		forgesManager.Reload(ctx)
+	key.changed = func(ctx context.Context) error {
+		return errors.Join(vault.Reload(ctx), h.ReopenSecretStore(ctx), pushSvc.Reload(ctx), forgesManager.Reload(ctx))
 	}
 	key.registerNewKey(adminMux)
 	stopKeyLook := runBackground(appCtx, "key file", key.run)

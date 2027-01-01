@@ -31,7 +31,7 @@ export const arbForgeStatus: fc.Arbitrary<ForgeStatus> = fc.constantFrom("connec
 export const arbHoldPolicy: fc.Arbitrary<HoldPolicy> = fc.constantFrom("fifo", "newest");
 export const arbInterruptMode: fc.Arbitrary<InterruptMode> = fc.constantFrom("steer", "queue");
 export const arbItemKind: fc.Arbitrary<ItemKind> = fc.constantFrom("header", "message", "reasoning", "tool", "steer", "plan", "notice", "turn_failure", "turn");
-export const arbKeyFault: fc.Arbitrary<KeyFault> = fc.constantFrom("", "key_file_missing", "key_file_foreign");
+export const arbKeyFault: fc.Arbitrary<KeyFault> = fc.constantFrom("", "key_file_missing", "key_file_foreign", "key_file_unusable");
 export const arbKiroNoticeSeverity: fc.Arbitrary<KiroNoticeSeverity> = fc.constantFrom("info", "warning", "critical");
 export const arbKnowledgeIndexingPhase: fc.Arbitrary<KnowledgeIndexingPhase> = fc.constantFrom("started", "completed");
 export const arbKnowledgeIndexingStatus: fc.Arbitrary<KnowledgeIndexingStatus> = fc.constantFrom("success", "failed");
@@ -2301,12 +2301,13 @@ const arbModel = fc.letrec<{
     {
       fault: arbKeyFault,
       path: fc.string({ unit: "binary" }),
+      reason: fc.string({ unit: "binary" }),
       kiro_sign_ins: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       git_accounts: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       tool_secrets: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       browsers: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
     },
-    { requiredKeys: ["fault", "path", "kiro_sign_ins", "git_accounts", "tool_secrets", "browsers"] },
+    { requiredKeys: ["fault", "path", "reason", "kiro_sign_ins", "git_accounts", "tool_secrets", "browsers"] },
   ),
   KiroDefault: fc.record(
     {

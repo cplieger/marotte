@@ -45,8 +45,8 @@ func rawParams(t *testing.T, v any) json.RawMessage {
 // in the file, and the next start that opens it would serve that grant beside the new provider.
 func TestIdentityProviderChange_AFailedOpenRefusesTheChange(t *testing.T) {
 	rt := &Runtime{inbound: &inbound{}, db: testsupport.ChatDB(t, t.TempDir())}
-	if rt.inbound.secrets.Store(openSecretStore(t.Context(), rt.db)); rt.inbound.secrets.Load() != nil {
-		t.Fatal("openSecretStore() opened a store without its table")
+	if err := rt.ReopenSecretStore(t.Context()); err == nil || rt.inbound.secrets.Load() != nil {
+		t.Fatalf("ReopenSecretStore over a store without its table = %v, want its error", err)
 	}
 	begin := rt.IdentityProviderChange()
 	if begin == nil {
@@ -690,9 +690,25 @@ func TestIdentityProviderChange_AFencedGenerationIsARestartReason(t *testing.T) 
 	}
 }
 
-// Once the key file is another one, the engine that started without the store is restarted to get it.
-func TestReopenSecretStore_IsARestartReason(t *testing.T) {
+// Once the key file is another one, the engine that started without the store is restarted to get it: at once when it is
+// idle, else when its work is over.
+func TestReopenSecretStore_RestartsTheEngine(t *testing.T) {
 	t.Parallel()
+	db := withoutItsKey(t)
+	h, _ := reopenFixture(t, WithStore(db))
+	awaitBoot(h)
+	if _, err := db.Keys().BeginAnew(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ReopenSecretStore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	assertOneRestart(t, h, fakeSourceOf(t, h))
+}
+
+// withoutItsKey is a store with a saved secret whose key file is gone.
+func withoutItsKey(t *testing.T) *store.DB {
+	t.Helper()
 	dir := t.TempDir()
 	open := func() *store.DB {
 		db, err := store.Open(t.Context(), dir, "test", secretstore.Part)
@@ -715,18 +731,24 @@ func TestReopenSecretStore_IsARestartReason(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db = open()
+	return open()
+}
+
+func TestReopenSecretStore_IsARestartReason(t *testing.T) {
+	t.Parallel()
+	db := withoutItsKey(t)
 	h, _ := reopenFixture(t, WithStore(db))
 	awaitBoot(h)
 	executingLease(t, h, "wf_1")
-	h.ReopenSecretStore(t.Context())
-	if st := h.engine.status(); st.Restart.Pending || h.inbound.secrets.Load() != nil {
-		t.Fatalf("status = %+v while the key file is missing, want nothing new", st.Restart)
+	if err := h.ReopenSecretStore(t.Context()); err == nil || h.engine.status().Restart.Pending || h.inbound.secrets.Load() != nil {
+		t.Fatalf("while the key file is missing = %v, %+v; want its error and nothing new", err, h.engine.status().Restart)
 	}
 	if _, err := db.Keys().BeginAnew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	h.ReopenSecretStore(t.Context())
+	if err := h.ReopenSecretStore(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	want := []marotte.EngineReason{marotte.EngineReasonSecretStore}
 	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, want) {
 		t.Errorf("status = %+v, want a restart pending for %v alone", st.Restart, want)

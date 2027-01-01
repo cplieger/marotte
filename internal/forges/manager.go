@@ -397,21 +397,29 @@ func (m *Manager) Load(ctx context.Context) {
 }
 
 // Reload is the Load while no row can be used: it notifies once when any row's view changed. Once another load
-// has repaired that, it does nothing, since its rows would lack who has signed in since.
-func (m *Manager) Reload(ctx context.Context) {
+// has repaired that, it does nothing, since its rows would lack who has signed in since. The error is why they still
+// cannot be used.
+func (m *Manager) Reload(ctx context.Context) error {
 	m.loading.Lock()
 	m.mu.RLock()
 	healthy := m.health == ""
 	m.mu.RUnlock()
-	changed := !healthy && m.load(ctx)
-	m.loading.Unlock()
 	if healthy {
-		return
+		m.loading.Unlock()
+		return nil
 	}
+	changed := m.load(ctx)
+	m.loading.Unlock()
 	m.reconcileGit(ctx)
 	if changed {
 		m.notify(ctx, Change{})
 	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.health != "" {
+		return errors.New(m.health)
+	}
+	return nil
 }
 
 // load reads the rows and puts them in place of those in memory. The caller holds loading.

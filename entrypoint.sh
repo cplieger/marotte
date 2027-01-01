@@ -32,8 +32,8 @@ restore_tmp_mode() {
 
 restore_tmp_mode /tmp
 
-# The commands for the server (internal/composition/backup.go, key_file.go) work on the database while marotte is stopped,
-# and need nothing of what follows.
+# The commands for the server (internal/composition/backup.go, key_file.go) need nothing of what follows: store works on
+# the database while marotte is stopped, and admin asks the marotte that runs.
 case "${1:-}" in
   store | admin) exec /app/marotte "$@" ;;
 esac

@@ -56,7 +56,7 @@ export type InterruptMode = "steer" | "queue";
 
 export type ItemKind = "header" | "message" | "reasoning" | "tool" | "steer" | "plan" | "notice" | "turn_failure" | "turn";
 
-export type KeyFault = "" | "key_file_missing" | "key_file_foreign";
+export type KeyFault = "" | "key_file_missing" | "key_file_foreign" | "key_file_unusable";
 
 export type KiroNoticeSeverity = "info" | "warning" | "critical";
 
@@ -249,7 +249,7 @@ export const ENUM_VALUES = {
   HoldPolicy: ["fifo", "newest"],
   InterruptMode: ["steer", "queue"],
   ItemKind: ["header", "message", "reasoning", "tool", "steer", "plan", "notice", "turn_failure", "turn"],
-  KeyFault: ["", "key_file_missing", "key_file_foreign"],
+  KeyFault: ["", "key_file_missing", "key_file_foreign", "key_file_unusable"],
   KiroNoticeSeverity: ["info", "warning", "critical"],
   KnowledgeIndexingPhase: ["started", "completed"],
   KnowledgeIndexingStatus: ["success", "failed"],
@@ -3081,6 +3081,8 @@ export interface KeyFile {
   fault: KeyFault;
   /** Path is where the file has to be on the server. */
   path: string;
+  /** Reason is what is wrong with a file that cannot be used, and what helps. */
+  reason: string;
   kiro_sign_ins: number;
   git_accounts: number;
   /** ToolSecrets are the sign-ins and secrets of MCP servers. */

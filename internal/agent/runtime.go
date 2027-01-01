@@ -721,7 +721,11 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 		signIns: h.mcpRegistry, stepRun: h.router.StepRun,
 		openTabs: tabLister(h.tabs),
 	}
-	h.inbound.secrets.Store(openSecretStore(lc.shutdownCtx, h.db))
+	secrets, shut := openSecretStore(lc.shutdownCtx, h.db)
+	if shut != nil {
+		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", shut)
+	}
+	h.inbound.secrets.Store(secrets)
 	h.mcpRegistry.clientSecrets = func() bool { return h.inbound.secrets.Load() != nil }
 	h.mcpRegistry.credentials = func() []string { return h.inbound.secrets.Load().Credentials() }
 	h.shellMgr = newShellManager(lc.shutdownCtx, workDir)

@@ -88,7 +88,7 @@ func keyText(err error, lead, other string) string {
 }
 
 // load reads what is saved into each slot that has no sign-in yet.
-func (v *Vault) load(ctx context.Context) {
+func (v *Vault) load(ctx context.Context) error {
 	var rows []saved
 	err := v.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
 		rows, err = sqlitestore.All(ctx, tx, func(rs *sql.Rows) (r saved, err error) {
@@ -102,11 +102,10 @@ func (v *Vault) load(ctx context.Context) {
 		seal, err = v.sealer(ctx)
 	}
 	if err != nil {
-		slog.Error("sign-in: the saved sign-in cannot be read", "error", err)
 		for _, s := range v.slots {
 			v.takeSaved(s, nil, keyText(err, textNoKey, textShut))
 		}
-		return
+		return err
 	}
 	for id, s := range v.slots {
 		if !slices.ContainsFunc(rows, func(r saved) bool { return r.backend == id }) {
@@ -131,6 +130,7 @@ func (v *Vault) load(ctx context.Context) {
 		}
 		v.takeSaved(s, &record{cred: c, gen: v.gens.Add(1), lapsed: r.lapsed}, "")
 	}
+	return nil
 }
 
 // takeSaved gives s the saved record, or the reason why it has none, unless somebody has signed in meanwhile.
@@ -143,7 +143,8 @@ func (v *Vault) takeSaved(s *slot, r *record, unavailable string) {
 }
 
 // Reload reads the saved sign-ins again that could not be used, once the key file is another one, and tells who listens.
-func (v *Vault) Reload(ctx context.Context) {
+// The error is why they cannot be read now either.
+func (v *Vault) Reload(ctx context.Context) error {
 	from := map[BackendID]StatusKind{}
 	for id, s := range v.slots {
 		s.mu.Lock()
@@ -153,9 +154,11 @@ func (v *Vault) Reload(ctx context.Context) {
 		s.mu.Unlock()
 	}
 	if len(from) == 0 {
-		return
+		return nil
 	}
-	v.load(ctx)
+	if err := v.load(ctx); err != nil {
+		return err
+	}
 	for id := range from {
 		s := v.slots[id]
 		s.mu.Lock()
@@ -166,6 +169,7 @@ func (v *Vault) Reload(ctx context.Context) {
 		v.deliver(t, c)
 		v.deliverAnswer(at, id, a)
 	}
+	return nil
 }
 
 // save makes the file hold r for backend id, nothing for a nil r. An error means it holds what it held.

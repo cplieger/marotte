@@ -52,6 +52,9 @@ type keys interface {
 // errOff refuses a device while push is off.
 var errOff = errors.New("notifications are off, because their key or the devices could not be read; the server log says why")
 
+// errShutKey is a saved key that another key file sealed.
+var errShutKey = errors.New("the saved key for notifications does not open with the key file")
+
 var errNotSaved = errors.New("this browser could not be saved for notifications; the server log says why")
 
 func deviceID(endpoint string) string {
@@ -120,7 +123,7 @@ func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string)
 	if text != "" {
 		raw, _, err := seal.OpenAtRest(purpose("private", ""), text)
 		if err != nil {
-			return nil, fmt.Errorf("the saved key for notifications does not open with the key file: %w", err)
+			return nil, fmt.Errorf("%w: %w", errShutKey, err)
 		}
 		return pairOf(raw)
 	}

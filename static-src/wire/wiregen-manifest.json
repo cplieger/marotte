@@ -7895,6 +7895,16 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyUnusable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "KiroDefault"
       },
       "ts": {

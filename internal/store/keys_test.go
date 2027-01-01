@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -182,35 +183,111 @@ func TestKeys_AFileOfAnotherInstallationSealsNothing(t *testing.T) {
 	if n, err := d.Keys().Sealed(t.Context()); err != nil || !maps.Equal(n, map[string]int{"ones": 1, "twos": 1}) {
 		t.Errorf("Sealed = %v (%v), want one row of each table", n, err)
 	}
-	putKey(t, dir, own)
+	replaceKey(t, dir, own)
 	if _, err := d.Keys().Sealer(t.Context()); err != nil || d.Keys().Fault() != marotte.KeyFine {
 		t.Errorf("Sealer with the right file = %v, fault %q", err, d.Keys().Fault())
 	}
 }
 
-// A store that cannot say what it holds is not an empty one.
-func TestKeys_NoNewKeyWhileTheStoreCannotBeAsked(t *testing.T) {
+// Nothing is sealed in chats.db, so a damaged one is no reason to shut the sign-ins.
+func TestKeys_GoesByWhatMarotteDBSays(t *testing.T) {
 	dir := sealedStore(t)
-	own := moved(t, dir)
+	own, other := moved(t, dir), moved(t, sealedStore(t))
 	if err := os.WriteFile(filepath.Join(dir, DirName, ChatsFile+".db"), []byte("no database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d := openSetup(t, dir)
-	for name, use := range map[string]func(context.Context) (*sealed.Sealer, error){"Sealer": d.Keys().Sealer, "BeginAnew": d.Keys().BeginAnew} {
-		if _, err := use(t.Context()); err == nil {
-			t.Errorf("%s made a key", name)
+	for _, step := range []struct {
+		key  []byte
+		want marotte.KeyFault
+	}{{nil, marotte.KeyMissing}, {other, marotte.KeyForeign}, {own, marotte.KeyFine}} {
+		if step.key != nil {
+			replaceKey(t, dir, step.key)
+		}
+		if _, err := d.Keys().Sealer(t.Context()); (err == nil) != (step.want == marotte.KeyFine) || d.Keys().Fault() != step.want {
+			t.Errorf("Sealer = %v, fault %q; want %q", err, d.Keys().Fault(), step.want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, keyPath)); !os.IsNotExist(err) {
-		t.Errorf("the key file: %v, want none", err)
+}
+
+// replaceKey puts another key file in the place of the one in dir, as mv does.
+func replaceKey(t *testing.T, dir string, key []byte) {
+	t.Helper()
+	path := filepath.Join(dir, keyPath)
+	if err := errors.Join(os.WriteFile(path+".new", key, 0o600), os.Rename(path+".new", path)); err != nil {
+		t.Fatal(err)
 	}
+}
+
+// Nobody seals with a key that the store has not checked, or a new one whose name it does not have.
+func TestKeys_CountsOnlyOnceTheStoreSaidSo(t *testing.T) {
+	t.Run("a key file is there", func(t *testing.T) {
+		dir := sealedStore(t)
+		replaceKey(t, dir, moved(t, sealedStore(t)))
+		d := openSetup(t, dir)
+		set := d.set
+		d.set, d.setup.why = nil, sqlitestore.ErrBusy
+		if seal, err := d.Keys().Sealer(t.Context()); err == nil || seal != nil || d.Keys().Fault() != marotte.KeyFine || d.Keys().ID() != "" {
+			t.Errorf("Sealer = %v, %v, fault %q; want no key, and no fault of the key file", seal, err, d.Keys().Fault())
+		}
+		d.set, d.setup.why = set, nil
+		if _, err := d.Keys().Sealer(t.Context()); err == nil || d.Keys().Fault() != marotte.KeyForeign {
+			t.Errorf("Sealer once the store answers = %v, fault %q; want the foreign file told", err, d.Keys().Fault())
+		}
+	})
+	t.Run("the right one comes while the store is busy", func(t *testing.T) {
+		dir := sealedStore(t)
+		own := moved(t, dir)
+		putKey(t, dir, moved(t, sealedStore(t)))
+		d := openSetup(t, dir)
+		set := d.set
+		d.set, d.setup.why = nil, sqlitestore.ErrBusy
+		if _, err := d.Keys().Sealer(t.Context()); err == nil {
+			t.Error("Sealer = nil while the store is busy")
+		}
+		d.set, d.setup.why = set, nil
+		replaceKey(t, dir, own)
+		if _, err := d.Keys().Sealer(t.Context()); err != nil {
+			t.Errorf("Sealer = %v, want the file that lies there now", err)
+		}
+	})
+	t.Run("a new one", func(t *testing.T) {
+		d := openSetup(t, t.TempDir())
+		undo := storetest.RefuseSaves(t, d.setup.db, errors.New("the disk is full"))
+		if seal, err := d.Keys().Sealer(t.Context()); err == nil || seal != nil {
+			t.Errorf("Sealer = %v, %v; want none before its name is saved", seal, err)
+		}
+		undo()
+		if _, err := d.Keys().Sealer(t.Context()); err != nil {
+			t.Errorf("Sealer with room again = %v", err)
+		}
+	})
+}
+
+// The library writes back what it opens, so a file that was refused is not opened again and again: the right one could
+// come in between.
+func TestKeys_OpensAForeignFileOnce(t *testing.T) {
+	dir := sealedStore(t)
+	own := moved(t, dir)
 	putKey(t, dir, moved(t, sealedStore(t)))
-	if _, err := d.Keys().Sealer(t.Context()); err == nil || d.Keys().Fault() != marotte.KeyForeign {
-		t.Errorf("with the file of another installation = %v, fault %q; want it told from the file that opens", err, d.Keys().Fault())
+	d := openSetup(t, dir)
+	look := func() os.FileInfo {
+		t.Helper()
+		if _, err := d.Keys().Sealer(t.Context()); err == nil || !strings.Contains(err.Error(), "another installation") {
+			t.Fatalf("Sealer = %v, want the foreign file told", err)
+		}
+		fi, err := os.Stat(filepath.Join(dir, keyPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi
 	}
-	putKey(t, dir, own)
-	if _, err := d.Keys().Sealer(t.Context()); err != nil || d.Keys().Fault() != marotte.KeyFine {
-		t.Errorf("Sealer = %v, want the key that is there: what it opens is needed more than ever", err)
+	if one, two := look(), look(); !os.SameFile(one, two) || !one.ModTime().Equal(two.ModTime()) {
+		t.Error("the second look wrote the file again")
+	}
+	replaceKey(t, dir, own)
+	if _, err := d.Keys().Sealer(t.Context()); err != nil {
+		t.Errorf("Sealer with the right file moved in = %v", err)
 	}
 }
 
@@ -271,21 +348,65 @@ func TestKeys_BeginAnew(t *testing.T) {
 	}
 }
 
-func TestKeys_AFileThatIsNoKeyIsLeftAlone(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, keyPath)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
+// A file that is there and no good is a fault of its own, with what to do about it.
+func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spoil func(path string) error
+		says  string
+	}{
+		"empty":    {func(path string) error { return os.WriteFile(path, nil, 0o600) }, "not a key file this release reads"},
+		"no key":   {func(path string) error { return os.WriteFile(path, []byte("not a key"), 0o600) }, "not a key file this release reads"},
+		"a link":   {func(path string) error { return os.Symlink("/dev/null", path) }, "a symlink"},
+		"a folder": {func(path string) error { return os.Mkdir(path, 0o700) }, "not a regular file"},
+		"not ours": {func(path string) error {
+			return errors.Join(os.WriteFile(path, []byte("x"), 0o600), os.Chown(path, 12345, -1))
+		}, "chown -R "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if name == "not ours" && os.Geteuid() != 0 {
+				t.Skip("only root gives a file away")
+			}
+			dir := sealedStore(t)
+			own := moved(t, dir)
+			path := filepath.Join(dir, keyPath)
+			if err := tc.spoil(path); err != nil {
+				t.Fatal(err)
+			}
+			was, _ := os.Lstat(path)
+			d := openSetup(t, dir)
+			for who, use := range map[string]func(context.Context) (*sealed.Sealer, error){"Sealer": d.Keys().Sealer, "BeginAnew": d.Keys().BeginAnew} {
+				_, err := use(t.Context())
+				if err == nil || !strings.Contains(err.Error(), path) || d.Keys().Fault() != marotte.KeyUnusable || !strings.Contains(d.Keys().Reason(), tc.says) {
+					t.Errorf("%s = %v, fault %q, reason %q; want %q", who, err, d.Keys().Fault(), d.Keys().Reason(), tc.says)
+				}
+				if who == "BeginAnew" && !strings.Contains(err.Error(), "move the file away first") {
+					t.Errorf("BeginAnew = %v, want the way to a new key", err)
+				}
+			}
+			if now, err := os.Lstat(path); err != nil || !os.SameFile(was, now) {
+				t.Errorf("the file was written over (%v)", err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if _, _ = d.Keys().Sealer(t.Context()); d.Keys().Fault() != marotte.KeyMissing || d.Keys().Reason() != "" {
+				t.Errorf("with it gone: fault %q, reason %q", d.Keys().Fault(), d.Keys().Reason())
+			}
+			putKey(t, dir, own)
+			if _, err := d.Keys().Sealer(t.Context()); err != nil {
+				t.Errorf("Sealer with the right file = %v", err)
+			}
+		})
 	}
-	if err := os.WriteFile(path, []byte("not a key"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d := openSetup(t, dir)
-	if _, err := d.Keys().Sealer(t.Context()); err == nil || !strings.Contains(err.Error(), path) {
-		t.Errorf("Sealer = %v, want an error naming the file", err)
-	}
-	if got, _ := os.ReadFile(path); string(got) != "not a key" {
-		t.Error("the file was written over")
+}
+
+// Whoever asks may be gone before the answer, as a page that was closed, and that says nothing of the file.
+func TestKeys_AnAskerWhoLeavesIsNoFault(t *testing.T) {
+	d := openSetup(t, sealedStore(t))
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err := d.Keys().Sealer(ctx); err != nil || d.Keys().Fault() != marotte.KeyFine {
+		t.Errorf("Sealer = %v, fault %q", err, d.Keys().Fault())
 	}
 }
 
@@ -302,7 +423,7 @@ func TestClosingWhileTheKeyIsBeingOpened(t *testing.T) {
 		_, _ = db.Keys().Sealer(t.Context()) // the end alone counts: the file may be closed by then
 	}()
 	for open := false; !open && db.keys.mu.TryLock(); runtime.Gosched() {
-		open = db.keys.held != nil // it was too quick to be met on its way
+		open = db.keys.file != nil // it was too quick to be met on its way
 		db.keys.mu.Unlock()
 	}
 	closed := make(chan error, 1)
