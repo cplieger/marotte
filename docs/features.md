@@ -119,6 +119,12 @@ When a rule's turn launches a workflow run, the turn that wakes the Bot after th
 
 **Bot turns**, under **Notifications** on the **General** tab, notifies you when a Bot finishes a turn one of its rules started, or the turn after a run it launched. It is off by default. A rule that could not deliver its prompt notifies you under **Agent finished**.
 
+An agent can set up Bots for you once **Agents may set up Bots** is on under **Permissions** in **Settings**. It is off by default, and until then an agent that is asked for a Bot names that switch. With it on, an agent in a chat can create a Bot, try its rules, start it and change any Bot you have. A sub-agent or a workflow step counts as the chat that started it. A Bot cannot set up or change Bots, itself included. What a Bot does uses your credits like any chat, also after you close the chat that made it.
+
+A Bot an agent makes has no more rights than that chat and a new one: it gets the narrower of their two permission profiles, and **Supervised** when one of the two has it. An agent cannot turn **Supervised** off, and a change it makes to a started Bot leaves the Bot's permission profile as it is. **This Bot** on the Bot's Advanced page says which chat's agent made it and when, and which one changed it last, until you save the Bot yourself. Exporting the Bot leaves both lines out.
+
+**Bots set up by agents**, under **Notifications** on the **General** tab, notifies you when an agent starts a Bot, or changes one that is started. Pressing the notification opens the Bot. It is on by default, and a draft tells you nothing.
+
 A Bot reports the state of a pull request, a CI run or a workflow run only after reading it in the same turn. It does the same before it asks you to act on one. An automatic turn that finds nothing new answers in one short line, unless its prompt asks for a report.
 
 ## Agent control
@@ -354,11 +360,11 @@ Rows under **Knowledge base search** on the **General** tab choose the index typ
 
 ## Notifications
 
-marotte can be installed as an app from the browser. It then sends notifications when a turn finishes, a Bot finishes a turn one of its rules started or the turn after a run it launched, a pull request's checks settle, a workflow run ends or stays paused because marotte stopped resuming it, a step of a running workflow shows no activity for an hour, or the agent needs permission, even with the tab closed. Browsers allow this only over HTTPS or on `localhost`.
+marotte can be installed as an app from the browser. It then sends notifications when a turn finishes, a Bot finishes a turn one of its rules started or the turn after a run it launched, an agent starts or changes a Bot, a pull request's checks settle, a workflow run ends or stays paused because marotte stopped resuming it, a step of a running workflow shows no activity for an hour, or the agent needs permission, even with the tab closed. Browsers allow this only over HTTPS or on `localhost`.
 
 marotte also notifies you when the Kiro sign-in has been failing for 2 minutes, or when it ends without you signing out. That notification comes once per problem, and again only after the sign-in works and then fails again.
 
-The turn, Bot turn, pull request, workflow run and Kiro sign-in notifications each have a switch on the **General** tab in **Settings**. Turns, workflow runs and the Kiro sign-in are on by default. Bot turns are off by default, because a Bot's rules can start a turn every few minutes, and pull requests too, because the forge already shows their checks. Pull request notifications work on GitHub, GitLab, Gitea, Forgejo and Codeberg, once the pull request's CI reports a result. The permission notice has no switch, because nothing else tells you off-screen that a turn is waiting on you.
+The turn, Bot turn, Bots set up by agents, pull request, workflow run and Kiro sign-in notifications each have a switch on the **General** tab in **Settings**. Turns, Bots set up by agents, workflow runs and the Kiro sign-in are on by default. Bot turns are off by default, because a Bot's rules can start a turn every few minutes, and pull requests too, because the forge already shows their checks. Pull request notifications work on GitHub, GitLab, Gitea, Forgejo and Codeberg, once the pull request's CI reports a result. The permission notice has no switch, because nothing else tells you off-screen that a turn is waiting on you.
 
 A device still receiving the live stream gets no push. One of its open pages shows the notification: the one you are using, else the one you saw last. None does when one of its pages shows the chat or run it is about. A notification raised within about 30 seconds of locking a phone is held and sent once the stream goes quiet. It is dropped once it was shown on that device, once someone answers the request it announces, or once its time runs out. Opening its chat on any device drops it too, and so does opening its run once the run has ended. Opening a tab drops no request, nothing about a run still going or paused, and no pull request or rule notification.
 
