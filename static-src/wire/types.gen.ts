@@ -3612,6 +3612,8 @@ export interface MCPStatusResponse {
 export interface MCPToolIdentity {
   server_name: string;
   tool_name: string;
+  /** PowerName is the installed Power whose server the tool call reached through that Power. */
+  power_name?: string;
 }
 
 /** Match is one chat that matched, with the evidence for showing it. */

@@ -2632,6 +2632,7 @@ const arbModel = fc.letrec<{
     {
       server_name: fc.string({ unit: "binary" }),
       tool_name: fc.string({ unit: "binary" }),
+      power_name: fc.string({ unit: "binary" }),
     },
     { requiredKeys: ["server_name", "tool_name"] },
   ),

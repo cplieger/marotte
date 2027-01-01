@@ -121,6 +121,8 @@ const (
 type MCPToolIdentity struct {
 	ServerName string `json:"server_name"`
 	ToolName   string `json:"tool_name"`
+	// PowerName is the installed Power whose server the tool call reached through that Power.
+	PowerName string `json:"power_name,omitempty"`
 }
 
 // AskSubagent names the sub-agent that raised a permission ask or a question, and is absent when the chat's own

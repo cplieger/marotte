@@ -94,14 +94,17 @@ func mcpCallIdentity(serverName, title string) *marotte.MCPToolIdentity {
 	if serverName == "" || !ok {
 		return nil
 	}
-	var tool string
-	if power, after, found := strings.Cut(rest, "/"+serverName+"/"); found && !strings.Contains(power, "/") {
-		tool = after
-	} else if after, found := strings.CutPrefix(rest, serverName+"/"); found {
-		tool = after
+	if power, tool, found := strings.Cut(rest, "/"+serverName+"/"); found && !strings.Contains(power, "/") {
+		return mcpIdentity(power, serverName, tool)
 	}
-	return mcpIdentity(serverName, tool)
+	if tool, found := strings.CutPrefix(rest, serverName+"/"); found {
+		return mcpIdentity("", serverName, tool)
+	}
+	return nil
 }
+
+// powerResource starts the resource id of an installed Power's member.
+const powerResource = "power::"
 
 // envelopeIdentity reads the id a `tool_call` envelope carries in rawInput.tool_id. KAS titles
 // an envelope whose tool it has not loaded "Tool Call", so this id is all such a frame names.
@@ -117,12 +120,16 @@ func envelopeIdentity(rawInput json.RawMessage) (string, *marotte.MCPToolIdentit
 	if name, ok := strings.CutPrefix(in.ToolID, "builtin::"); ok {
 		return envelopeBuiltin(name), nil
 	}
-	id, member := in.ToolID, false
-	for _, kind := range [...]string{"power::", "plugin::"} {
+	id, power, member := in.ToolID, "", false
+	for _, kind := range [...]string{powerResource, "plugin::"} {
 		if rest, ok := strings.CutPrefix(id, kind); ok {
-			_, id, member = strings.Cut(rest, "::")
+			var name string
+			name, id, member = strings.Cut(rest, "::")
 			if !member {
 				return "", nil
+			}
+			if kind == powerResource {
+				power = name
 			}
 			break
 		}
@@ -134,7 +141,7 @@ func envelopeIdentity(rawInput json.RawMessage) (string, *marotte.MCPToolIdentit
 	server, tool, isMCP := strings.Cut(rest, "::")
 	switch {
 	case isMCP:
-		return "", mcpIdentity(server, tool)
+		return "", mcpIdentity(power, server, tool)
 	case member:
 		return "", nil
 	default:
@@ -155,10 +162,10 @@ func envelopeBuiltin(id string) string {
 	return id
 }
 
-func mcpIdentity(serverName, toolName string) *marotte.MCPToolIdentity {
+func mcpIdentity(powerName, serverName, toolName string) *marotte.MCPToolIdentity {
 	server, tool := displayText(serverName), displayText(toolName)
 	if server == "" || tool == "" {
 		return nil
 	}
-	return &marotte.MCPToolIdentity{ServerName: server, ToolName: tool}
+	return &marotte.MCPToolIdentity{ServerName: server, ToolName: tool, PowerName: displayText(powerName)}
 }

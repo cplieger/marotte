@@ -4100,6 +4100,10 @@ export const decodeMCPToolIdentity: Decoder<MCPToolIdentity> = (v) => {
     server_name: reqStr(o, "server_name", "$.mcp_tool_identity"),
     tool_name: reqStr(o, "tool_name", "$.mcp_tool_identity"),
   };
+  {
+    const $v = own(o, "power_name");
+    if ($v !== undefined && $v !== null) out.power_name = reqStr(o, "power_name", "$.mcp_tool_identity");
+  }
   return out;
 };
 

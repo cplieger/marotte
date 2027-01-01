@@ -38,14 +38,18 @@ export function buildElicitationCard(
       payload.message !== undefined && payload.message !== "" ? payload.message : "Input requested",
     ),
   );
-  if (payload.mcp_tool !== undefined) {
+  const mcp = payload.mcp_tool;
+  if (mcp !== undefined) {
     body.appendChild(
       el(
         "span",
         { className: "elicitation-origin" },
         "from ",
-        el("span", { className: "elicitation-origin-server" }, payload.mcp_tool.server_name),
+        el("span", { className: "elicitation-origin-server" }, mcp.server_name),
         " MCP integration",
+        mcp.power_name === undefined ? "" : ` of the ${mcp.power_name} Power`,
+        ", tool ",
+        el("code", null, mcp.tool_name),
       ),
     );
   }
