@@ -48,8 +48,8 @@ github.com/cplieger/go/yamlenv v1.2.0-dev.3 h1:vldPj67uiD6Ov7UvV8Q36OksIuLZtob6d
 github.com/cplieger/go/yamlenv v1.2.0-dev.3/go.mod h1:ghKYqIZdSzVozHLkF/GUyErF2t9oK3GxV2K7PsLfOjs=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.251 h1:i3cCE+wU083lMp8EDx2V/BwyLY1iFhjTzEYUg8OXBB4=
 github.com/cplieger/toolbelt/v3 v3.16.0-dev.251/go.mod h1:BOPiwTKjrvQubtTY+JedNPlzbIp+u4Xv4jmSEoSTpg4=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148 h1:WjWAovZLzjACV6MS9YdoAIc6teeGcAg7j78xlgfo8jc=
-github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148/go.mod h1:WivoGoczlqGgkvclHZco9250ZZzcCaIiLov/my6wJgQ=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.155 h1:g4Nq4PqpbfCRy90mT/vXZHHSWxiQtOCmiJRZepweLCs=
+github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.155/go.mod h1:MxCvPlRSAZxNbaJmgPC712+N7QjW1FsgDoqQJEkXc1s=
 github.com/creack/pty v1.1.25 h1:CYUNp4Mcd7W4CVCy+zlsCp/bN3L0VVm0VbYDt/FqJK0=
 github.com/creack/pty v1.1.25/go.mod h1:08sCNb52WyoAwi2QDyzUCTgcvVFhUzewun7wtTfvcwE=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
