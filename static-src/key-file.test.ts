@@ -29,6 +29,7 @@ beforeEach(() => {
     fault: "key_file_missing",
     path: "/config/keys/marotte.key",
     reason: "",
+    later_key_at: 0,
     kiro_sign_ins: 1,
     git_accounts: 2,
     tool_secrets: 0,
@@ -85,10 +86,29 @@ it("says what is wrong with a file that is there, and offers no new key over it"
   state = { ...state, fault: "key_file_unusable", reason };
   await showKeyFile(["key_file_unusable"], vi.fn());
   expect(banner().text).toContain("cannot use its key file /config/keys/marotte.key");
-  expect(banner().text).toContain(`${reason}. When`);
+  expect(banner().text).toContain(`${reason}.`);
   expect(banner().text).not.toContain("Put it back");
   expect(banner().act).toBeUndefined();
-  expect(m.clear).toHaveBeenCalledWith("*", ["key_file_missing", "key_file_foreign"]);
+  expect(m.clear).toHaveBeenCalledWith("*", [
+    "key_file_missing",
+    "key_file_foreign",
+    "key_file_older",
+  ]);
+});
+
+it("names a file from before by the day of the one it needs, and says what of it is lost", async () => {
+  state = { ...state, fault: "key_file_older", later_key_at: new Date(2026, 2, 3, 12).getTime() };
+  await showKeyFile(["key_file_older"], vi.fn());
+  expect(banner().text).toMatch(/is of .*Mar.*2026,/);
+  banner().act.onClick();
+  await vi.waitFor(() => {
+    expect(dialog()?.innerText).toMatch(/saved since .*Mar.* has to be entered again/);
+  });
+  expect(dialog()?.querySelector("dl")).toBeNull();
+  press("cancel");
+  await vi.waitFor(() => {
+    expect(dialog()).toBeNull();
+  });
 });
 
 it("tells the file of another installation apart, and goes with the fault", async () => {

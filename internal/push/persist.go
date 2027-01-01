@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/cplieger/go/core/sealed"
@@ -52,9 +51,6 @@ type keys interface {
 // errOff refuses a device while push is off.
 var errOff = errors.New("notifications are off, because their key or the devices could not be read; the server log says why")
 
-// errShutKey is a saved key that another key file sealed.
-var errShutKey = errors.New("the saved key for notifications does not open with the key file")
-
 var errNotSaved = errors.New("this browser could not be saved for notifications; the server log says why")
 
 func deviceID(endpoint string) string {
@@ -76,7 +72,7 @@ func (s *Service) load(ctx context.Context) error {
 	key, devices, err := s.saved(ctx)
 	var pair *vapidPair
 	if err == nil {
-		pair, err = s.takeKey(ctx, seal, key)
+		pair, err = s.takeKey(ctx, seal, key, devices)
 	}
 	if err != nil {
 		return err
@@ -117,15 +113,16 @@ func (s *Service) saved(ctx context.Context) (key string, devices map[string]str
 	return key, devices, err
 }
 
-// takeKey takes the saved key, or makes one. A key that does not open is kept, since another key file may lie there by
-// mistake, and no backup holds it.
-func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string) (*vapidPair, error) {
+// takeKey takes the saved key, or makes one. One that does not open is of a key file that a person has given up, since the
+// store has said that this is the last one. No push service takes what marotte sends to its devices without it, so they go
+// with it.
+func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string, devices map[string]string) (*vapidPair, error) {
 	if text != "" {
 		raw, _, err := seal.OpenAtRest(purpose("private", ""), text)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errShutKey, err)
+		if err == nil {
+			return pairOf(raw)
 		}
-		return pairOf(raw)
+		slog.Warn("push: the saved key for notifications does not open any more, so marotte makes a new one; turn notifications on again in each browser", "error", err)
 	}
 	priv, err := ecdh.P256().GenerateKey(rand.Reader)
 	if err != nil {
@@ -135,13 +132,15 @@ func (s *Service) takeKey(ctx context.Context, seal *sealed.Sealer, text string)
 		return nil, err
 	}
 	err = s.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, execErr := tx.ExecContext(ctx, `
+		_, devErr := tx.ExecContext(ctx, `delete from push_devices`)
+		_, keyErr := tx.ExecContext(ctx, `
 insert into push_key(one, private) values(1, ?) on conflict(one) do update set private = excluded.private`, text)
-		return execErr
+		return errors.Join(devErr, keyErr)
 	})
 	if err != nil {
 		return nil, err
 	}
+	clear(devices)
 	slog.Info("push: generated VAPID keys")
 	return pairOf(priv.Bytes())
 }
@@ -157,27 +156,6 @@ func pairOf(raw []byte) (*vapidPair, error) {
 		return nil, err
 	}
 	return &vapidPair{signs: signs, public: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())}, nil
-}
-
-// Forget deletes the saved key and the devices, when the key does not open with seal: with another one no push service
-// takes what marotte sends to them. The next Reload, or start, makes a new key.
-func Forget(ctx context.Context, f file, seal *sealed.Sealer) error {
-	return f.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		text, found, err := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (text string, err error) {
-			err = rs.Scan(&text)
-			return text, err
-		},
-			`select private from push_key where private is not null`)
-		if err != nil || !found {
-			return err
-		}
-		if _, _, openErr := seal.OpenAtRest(purpose("private", ""), text); openErr == nil {
-			return nil
-		}
-		_, keyErr := tx.ExecContext(ctx, `delete from push_key`)
-		_, devErr := tx.ExecContext(ctx, `delete from push_devices`)
-		return errors.Join(keyErr, devErr)
-	})
 }
 
 // Subscribe saves a device. One that is there is replaced.

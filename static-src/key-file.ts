@@ -1,9 +1,11 @@
-// The banner over a key file that is missing, that of another installation or of no use, and the way on with a new one.
+// The banner over a key file that is missing, that of another installation, one from before or of no use, and the way on
+// with a new one.
 
 import { newKeyFile } from "./actions/settings.js";
 import { apiGetTyped } from "./api-client.js";
 import { clearBannerCodes, GLOBAL_BANNER, showBanner } from "./banner-stack.js";
 import { confirm } from "./confirm.js";
+import { formatShortDate } from "./locale-time.js";
 import * as toast from "./toast.js";
 import { decodeKeyFile } from "./wire/decoders.gen.js";
 import type { KeyFault, KeyFile } from "./wire/types.gen.js";
@@ -14,7 +16,7 @@ const COST = "so no saved sign-in or secret can be used, and none can be saved."
 
 /** What each fault says, and what the button over it does, null where no new key can be made. */
 const FAULTS: Readonly<
-  Record<Fault, { says: (path: string, reason: string) => string; begin: string | null }>
+  Record<Fault, { says: (path: string, k: KeyFile | null) => string; begin: string | null }>
 > = {
   key_file_missing: {
     says: (path) =>
@@ -26,12 +28,23 @@ const FAULTS: Readonly<
       `marotte's key file is that of another installation, ${COST} Put the right one back at ${path}, or go on with the one that is there.`,
     begin: "Go on with this key",
   },
+  key_file_older: {
+    says: (path, k) =>
+      `marotte's key file is one from before. The one it needs is of ${day(k)}, ${COST} Put that one back at ${path}, or go on with the one that is there.`,
+    begin: "Go on with this key",
+  },
   key_file_unusable: {
-    says: (path, reason) =>
-      `marotte cannot use its key file ${path}, ${COST} ${reason}. When the right file is lost for good, move this one away: then you can begin with a new key.`,
+    says: (path, k) =>
+      `marotte cannot use its key file ${path}, ${COST} ${k?.reason ?? "marotte's log says why"}.`,
     begin: null,
   },
 };
+
+/** Since when marotte has had the key that is missing. */
+function day(k: KeyFile | null): string {
+  return k === null ? "a later day" : formatShortDate(k.later_key_at, { year: true });
+}
+
 const CODES = Object.keys(FAULTS) as Fault[];
 
 /** What has to be entered again, by what it is called. */
@@ -51,13 +64,16 @@ async function begin(label: string, after: () => void): Promise<void> {
     toast.error("Could not read what is saved encrypted. Try again.");
     return;
   }
-  const details = again(k);
+  const older = k.fault === "key_file_older";
+  const details = older ? [] : again(k);
   const yes = await confirm({
     title: `${label}?`,
     body:
-      (details.length === 0
-        ? "Nothing has to be entered again."
-        : "Then these have to be entered again. What is saved of them now opens only with the key file from before.") +
+      (older
+        ? `Each sign-in and secret saved since ${day(k)} has to be entered again, and opens only with the key file of then. What is older opens.`
+        : details.length === 0
+          ? "Nothing has to be entered again."
+          : "Then these have to be entered again. What is saved of them now opens only with the key file from before.") +
       (k.browsers > 0 ? " marotte forgets the browsers at once." : "") +
       ` When you still have that file, put it back at ${k.path} instead.`,
     ...(details.length === 0 ? {} : { details }),
@@ -91,7 +107,7 @@ export async function showKeyFile(reasons: readonly string[], after: () => void)
   showBanner(
     GLOBAL_BANNER,
     fault,
-    says(k?.path ?? "its place", k?.reason ?? "marotte's log says why"),
+    says(k?.path ?? "its place", k),
     "error",
     false,
     label === null ? undefined : { label, onClick: () => void begin(label, after) },

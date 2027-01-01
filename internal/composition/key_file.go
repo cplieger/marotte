@@ -13,7 +13,6 @@ import (
 	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/ownersock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/push"
 	"github.com/cplieger/marotte/internal/store"
 )
 
@@ -44,7 +43,6 @@ type keyFile struct {
 func newKeyFile(ctx context.Context, db *store.DB) *keyFile {
 	k := &keyFile{db: db}
 	_, err := db.Keys().Sealer(ctx)
-	k.done = err == nil
 	k.say(err)
 	return k
 }
@@ -55,26 +53,34 @@ func (k *keyFile) Fault() marotte.KeyFault { return k.db.Keys().Fault() }
 func (k *keyFile) State(ctx context.Context) (marotte.KeyFile, error) {
 	keys := k.db.Keys()
 	n, err := keys.Sealed(ctx)
+	later := int64(0)
+	if at := keys.Newer(); !at.IsZero() {
+		later = at.UnixMilli()
+	}
 	return marotte.KeyFile{
-		Fault: keys.Fault(), Path: keys.Path(), Reason: keys.Reason(),
+		Fault: keys.Fault(), Path: keys.Path(), Reason: keys.Reason(), LaterKeyAt: later,
 		KiroSignIns: n["kiro_sign_ins"], GitAccounts: n["forge_connections"], ToolSecrets: n["tool_secrets"], Browsers: n["push_devices"],
 	}, err
 }
 
-// BeginAnew is a person's word that the key from before is lost. It is done to its end also when the person leaves.
+// BeginAnew is a person's word that the last key is lost. It is done to its end also when the person leaves.
 func (k *keyFile) BeginAnew(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), newKeyBudget)
 	defer cancel()
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	err := beginNewKey(ctx, k.db)
+	err := k.db.Keys().BeginAnew(ctx)
+	if err == nil {
+		slog.Info("marotte goes on with a new key file: what was sealed with another one has to be entered again", "path", k.db.Keys().Path())
+	}
 	if err == nil || errors.Is(err, store.ErrKeyFits) {
 		k.readAgain(ctx)
 	}
 	return err
 }
 
-// run looks for a key until ctx ends, so a file that was put back counts without a restart.
+// run looks for a key until ctx ends, so a file that was put back counts without a restart. The first look has everybody
+// read once more, since one of them can have met a busy store at the start.
 func (k *keyFile) run(ctx context.Context) {
 	for every := time.NewTicker(keyLook); ; {
 		select {
@@ -123,27 +129,6 @@ func (k *keyFile) say(err error) {
 	k.said = now
 }
 
-// beginNewKey makes the new key. What was sealed stays, but the key pair for notifications with its devices goes, since
-// marotte can never send to them without it.
-func beginNewKey(ctx context.Context, db *store.DB) error {
-	seal, err := db.Keys().BeginAnew(ctx)
-	fits := errors.Is(err, store.ErrKeyFits)
-	if fits { // a try before this one may have ended ahead of the next step
-		seal, err = db.Keys().Sealer(ctx)
-	}
-	if err != nil {
-		return err
-	}
-	if err := push.Forget(ctx, db.Setup(), seal); err != nil {
-		return fmt.Errorf("the new key counts, but the key for notifications of before could not be deleted (%w). Do the same again", err)
-	}
-	if fits {
-		return store.ErrKeyFits
-	}
-	slog.Info("marotte began with a new key file: each sign-in and secret has to be entered again", "path", db.Keys().Path())
-	return nil
-}
-
 // registerNewKey serves the command on mux, which only the owner's socket may serve.
 func (k *keyFile) registerNewKey(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+newKeyRoute, func(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +146,7 @@ func (k *keyFile) registerNewKey(mux *http.ServeMux) {
 // RunAdmin runs the command and answers the exit code.
 func RunAdmin(ctx context.Context, args []string, out, errs io.Writer) int {
 	if len(args) != 1 || args[0] != newKeyVerb {
-		_, _ = fmt.Fprintf(errs, "usage: marotte %s %s\n\n%s begins with a new key file when the one of before is lost for good. "+
+		_, _ = fmt.Fprintf(errs, "usage: marotte %s %s\n\n%s begins with a new key file, or goes on with the one that is there, when the right one is lost for good. "+
 			"Each sign-in and secret has to be entered again then. When you still have the file, put it back instead.\n", AdminCommand, newKeyVerb, newKeyVerb)
 		return 2
 	}
@@ -176,7 +161,7 @@ func RunAdmin(ctx context.Context, args []string, out, errs io.Writer) int {
 		_, _ = fmt.Fprintf(errs, "marotte has no new key: %v.\n", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(out, "marotte has a new key. Sign in again to Kiro, each account at a git site and each MCP server, and turn notifications on again in each browser.")
+	_, _ = fmt.Fprintln(out, "marotte goes on with its key file. Enter again what does not open with it: the sign-in to Kiro, to each account at a git site and to each MCP server, and notifications in each browser.")
 	return 0
 }
 

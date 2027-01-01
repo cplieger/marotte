@@ -8,6 +8,7 @@ const (
 	KeyFine    KeyFault = ""
 	KeyMissing KeyFault = "key_file_missing" // and something is sealed with it
 	KeyForeign KeyFault = "key_file_foreign" // it is that of another installation
+	KeyOlder   KeyFault = "key_file_older"   // it is from before a later one that is missing (KeyFile.LaterKeyAt)
 	// KeyUnusable is a file that is there, or cannot be made, and that marotte cannot use (KeyFile.Reason).
 	KeyUnusable KeyFault = "key_file_unusable"
 )
@@ -18,9 +19,11 @@ type KeyFile struct {
 	// Path is where the file has to be on the server.
 	Path string `json:"path"`
 	// Reason is what is wrong with a file that cannot be used, and what helps.
-	Reason      string `json:"reason"`
-	KiroSignIns int    `json:"kiro_sign_ins"`
-	GitAccounts int    `json:"git_accounts"`
+	Reason string `json:"reason"`
+	// LaterKeyAt is since when the store has had the key that KeyOlder misses, in unix ms, else 0.
+	LaterKeyAt  int64 `json:"later_key_at"`
+	KiroSignIns int   `json:"kiro_sign_ins"`
+	GitAccounts int   `json:"git_accounts"`
 	// ToolSecrets are the sign-ins and secrets of MCP servers.
 	ToolSecrets int `json:"tool_secrets"`
 	// Browsers are those that get notifications.

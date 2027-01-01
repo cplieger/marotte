@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -23,11 +22,13 @@ import (
 // of its own that no backup of the store holds.
 const keyPath = "keys/marotte.key"
 
-// keyWait bounds the wait for another program that holds the key file.
-const keyWait = 10 * time.Second
+// keyWait bounds the wait for another program that holds the key file. A var for a test.
+var keyWait = 10 * time.Second
 
 // ErrKeyFits means that nobody has to begin with a new key.
 var ErrKeyFits = errors.New("the key file is there and fits what is saved, so nothing was changed")
+
+var errUnknown = errors.New("the store cannot say now")
 
 // Keys is that key.
 type Keys struct {
@@ -36,18 +37,15 @@ type Keys struct {
 	// parts are those of marotte.db, for Sealed.
 	parts []sqlitestore.Part
 	fault atomic.Pointer[keyFault]
-	// file is open. It serves nobody before the store has said that it fits what is saved.
+	// file is nil until the store has said that it fits what is saved.
 	file *sealed.KeyFile
-	fits bool
-	// seen is the file that was opened last, as it lay there then.
-	seen os.FileInfo
 	mu   sync.Mutex
 }
 
-// keyFault is why there is no key. reason is for KeyUnusable, in words.
+// keyFault is why there is no key. reason is for KeyUnusable, in words, and newer for KeyOlder.
 type keyFault struct {
+	newer  time.Time
 	name   marotte.KeyFault
-	err    error
 	reason string
 }
 
@@ -73,136 +71,130 @@ func (k *Keys) Reason() string {
 	return ""
 }
 
+// Newer is since when the store has had a later key than the one of the file, zero when that is the last.
+func (k *Keys) Newer() (at time.Time) {
+	if f := k.fault.Load(); f != nil {
+		return f.newer
+	}
+	return at
+}
+
 // Sealer answers what seals and opens the secrets, once the store has said that it fits what is saved. It makes a file
-// only while nothing is sealed yet, and answers no key of another installation, so neither a lost file nor a wrong one
-// leads to secrets of two keys. The error is a sentence for the page. No save may be under way in the caller.
-func (k *Keys) Sealer(ctx context.Context) (*sealed.Sealer, error) { return k.look(ctx, false) }
-
-// BeginAnew is for a person who has given up the key from before: it makes a new one, or takes the one of another
-// installation that lies there. What is saved stays, and opens again only with the old file.
-func (k *Keys) BeginAnew(ctx context.Context) (*sealed.Sealer, error) { return k.look(ctx, true) }
-
-// look finds out whether the key file fits what is saved. With anew one that does not is no fault. It goes on when the
-// caller leaves, as a page that is closed: what is half done would say something wrong of the file.
-func (k *Keys) look(ctx context.Context, anew bool) (*sealed.Sealer, error) {
+// only while nothing is sealed yet, and answers no key of another installation and none from before the last one, so
+// neither a lost file nor a wrong one leads to secrets of two keys. The error is a sentence for the page. No save may be
+// under way in the caller.
+func (k *Keys) Sealer(ctx context.Context) (*sealed.Sealer, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	fitted := k.fits
-	if !fitted {
-		limited, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyWait)
-		defer cancel()
-		var err error
-		if fitted, err = k.find(limited, anew); err != nil {
+	if k.file == nil {
+		if err := k.find(ctx, false); err != nil {
 			return nil, err
 		}
-	}
-	if anew && fitted {
-		return nil, ErrKeyFits
 	}
 	return k.file.Sealer(), nil
 }
 
-// find opens the key file and asks the store about it. fitted is false for a key that is new to the store. The caller
-// holds mu.
-func (k *Keys) find(ctx context.Context, anew bool) (fitted bool, err error) {
-	if shut := k.open(ctx, anew); shut != nil {
-		return false, shut
+// BeginAnew is for a person who has given up the last key: it makes a new one, or takes the one that lies there. What is
+// saved stays, and opens again only with its own file.
+func (k *Keys) BeginAnew(ctx context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.file != nil {
+		return ErrKeyFits
 	}
-	there := k.file.Sealer().KeyIDs() != (sealed.KeyIDs{})
+	return k.find(ctx, true)
+}
+
+// find asks the store about the key file and opens it once it fits, or with anew all the same, where a file that fits is
+// ErrKeyFits. The first look writes nothing, so whoever puts the right file in its place meanwhile loses nothing. It goes
+// on when the caller leaves, as a page that is closed: what is half done would say something wrong of the file. The
+// caller holds mu.
+func (k *Keys) find(ctx context.Context, anew bool) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyWait)
+	defer cancel()
+	there, err := sealed.OpenKeyFileReadOnly(ctx, k.path, sealed.WithLogger(slog.New(slog.DiscardHandler)))
+	if err != nil && !errors.Is(err, sealed.ErrNoKey) {
+		return k.unusable(err)
+	}
+	wrong := k.misfit(ctx, there)
+	if wrong != nil && (!anew || errors.Is(wrong, errUnknown)) {
+		return wrong
+	}
+	file, err := sealed.OpenKeyFile(ctx, k.path, sealed.WithLogger(slog.Default()))
+	if err != nil {
+		return k.unusable(err)
+	}
+	if file.Sealer().KeyIDs() != there.KeyIDs() {
+		return errors.Join(fmt.Errorf("the key file %s was replaced just now. Try again", k.path), file.Close())
+	}
+	isNew := there.KeyIDs() == sealed.KeyIDs{}
+	if isNew {
+		if err := file.Create(ctx); err != nil {
+			return errors.Join(k.unusable(err), file.Close())
+		}
+	}
+	if isNew || wrong != nil {
+		if err := k.ask(func(set *sqlitestore.Set) error { return set.NewKey(ctx, file.Sealer()) }); err != nil {
+			return errors.Join(k.unknown(err), file.Close())
+		}
+	}
+	k.file = file
+	k.fault.Store(nil)
+	if anew && wrong == nil && !isNew {
+		return ErrKeyFits
+	}
+	return nil
+}
+
+// misfit is why the key of there does not fit what is saved, nil when it does and errUnknown while the store cannot say.
+func (k *Keys) misfit(ctx context.Context, there *sealed.Opener) error {
 	var fits sqlitestore.Key
-	err = k.ask(func(set *sqlitestore.Set) (err error) {
-		fits, err = set.CheckKey(ctx, k.file.Sealer())
+	err := k.ask(func(set *sqlitestore.Set) (err error) {
+		fits, err = set.CheckKey(ctx, there)
 		return err
 	})
 	switch {
+	case fits.Foreign:
+		return k.refuse(keyFault{name: marotte.KeyForeign}, "is that of another installation, and what is saved encrypted opens with no other than its own. Put the right file back")
+	case !fits.Newer.IsZero():
+		return k.refuse(keyFault{name: marotte.KeyOlder, newer: fits.Newer}, "is one from before, and what was saved encrypted since "+fits.Newer.Format(time.DateOnly)+" opens only with a later one. Put that one back")
 	case err != nil:
-	case fits.Foreign && !anew:
-		return false, k.refuse(marotte.KeyForeign, "", fmt.Errorf("the key file %s is that of another installation, and what is saved encrypted opens with no other than its own. Put the right file back", k.path))
-	case fits.Sealed > 0 && !there && !anew:
-		return false, k.refuse(marotte.KeyMissing, "", fmt.Errorf("the key file %s is missing, and what is saved encrypted opens with no other. Put it back", k.path))
-	case !there:
-		if err = k.file.Create(ctx); err != nil {
-			return false, k.unusable(err)
-		}
-		fallthrough
-	default:
-		err = k.ask(func(set *sqlitestore.Set) error { return set.NewKey(ctx, k.file.Sealer()) })
+		return k.unknown(err)
+	case fits.Sealed > 0 && there.KeyIDs() == sealed.KeyIDs{}:
+		return k.refuse(keyFault{name: marotte.KeyMissing}, "is missing, and what is saved encrypted opens with no other. Put it back")
 	}
-	if err != nil {
-		if !there {
-			err = errors.Join(err, k.drop())
-		}
-		return false, fmt.Errorf("the store cannot say now whether the key file %s fits what is saved (%w)", k.path, err)
-	}
-	k.fits = true
-	k.fault.Store(nil)
-	return there && !fits.Foreign, nil
+	return nil
 }
 
-// open opens the file, unless it is open. The library writes back what it opens, so a foreign file is not opened a second
-// time: the right one could come in between. The caller holds mu.
-func (k *Keys) open(ctx context.Context, anew bool) (err error) {
-	if k.unchanged() {
-		if k.file != nil {
-			return nil
-		}
-		if k.Fault() == marotte.KeyForeign && !anew {
-			return k.fault.Load().err
-		}
-	}
-	err = k.drop()
-	if err == nil {
-		k.file, err = sealed.OpenKeyFile(ctx, k.path, sealed.WithLogger(slog.Default()))
-	}
-	if err == nil {
-		k.seen, _ = os.Lstat(k.path) // as the library has written it again
-		return nil
-	}
-	k.seen, err = nil, k.unusable(err)
-	if anew {
-		err = fmt.Errorf("%w. To begin with a new key, move the file away first", err)
-	}
-	return err
+// unknown is no fault of the key file.
+func (k *Keys) unknown(err error) error {
+	return fmt.Errorf("%w whether the key file %s fits what is saved (%w)", errUnknown, k.path, err)
 }
 
-// unchanged reports whether the file of the last open still lies there. The caller holds mu.
-func (k *Keys) unchanged() bool {
-	now, err := os.Lstat(k.path)
-	return err == nil && k.seen != nil && os.SameFile(now, k.seen) && now.Size() == k.seen.Size() && now.ModTime().Equal(k.seen.ModTime())
-}
-
-// unusable is the fault of a file that the library cannot open or make. The caller holds mu.
+// unusable is the fault of a file that the library cannot open or make.
 func (k *Keys) unusable(err error) error {
 	dir := filepath.Dir(k.path)
+	away := ". When the right file is lost for good, move this one away: then you can begin with a new key"
 	help := "Check the disk, and that marotte can write in the folder " + dir
-	switch {
+	switch why := sealed.UnusableReason(err); {
+	case why == "damaged":
+		help = "Put the right file in its place" + away
+	case why == "wrong_owner", why == "no_access":
+		help = fmt.Sprintf("Give the folder to marotte's user, on the server: docker compose exec -u 0 marotte sh -c 'chown -R %d %s && chmod -R u+rwX %s'", os.Geteuid(), dir, dir)
 	case errors.Is(err, sealed.ErrKeyFileInUse):
 		help = "Another program holds it. Stop that program"
-	case errors.Is(err, sealed.ErrKeyFileFormat):
-		help = "Put the right file in its place"
-	case errors.Is(err, sealed.ErrUnsafeKeyFile), errors.Is(err, fs.ErrPermission):
-		help = fmt.Sprintf("It has to be the file itself, and belong to marotte's user. On the server, run: chown -R %d %s && chmod -R u+rwX %s", os.Geteuid(), dir, dir)
+	case errors.Is(err, sealed.ErrUnsafeKeyFile):
+		help = "Put the file itself in its place" + away
 	}
 	why := strings.TrimPrefix(err.Error(), "sealed: ")
 	reason := strings.ToUpper(why[:1]) + why[1:] + ". " + help
-	return k.refuse(marotte.KeyUnusable, reason, fmt.Errorf("the key file %s cannot be used. %s", k.path, reason))
+	return k.refuse(keyFault{name: marotte.KeyUnusable, reason: reason}, "cannot be used. "+reason)
 }
 
-// refuse says what is wrong and lets go of the file. The caller holds mu.
-func (k *Keys) refuse(name marotte.KeyFault, reason string, err error) error {
-	err = errors.Join(err, k.drop())
-	k.fault.Store(&keyFault{name: name, err: err, reason: reason})
-	return err
-}
-
-// drop closes the file. The caller holds mu.
-func (k *Keys) drop() error {
-	file := k.file
-	k.file, k.fits = nil, false
-	if file == nil {
-		return nil
-	}
-	return file.Close()
+// refuse says what is wrong with the key file.
+func (k *Keys) refuse(f keyFault, says string) error {
+	k.fault.Store(&f)
+	return fmt.Errorf("the key file %s %s", k.path, says)
 }
 
 // ask runs fn over the store. A fault of chats.db alone does not count, since nothing in it is sealed.
@@ -252,7 +244,7 @@ func (k *Keys) Sealed(ctx context.Context) (map[string]int, error) {
 func (k *Keys) ID() string {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if !k.fits {
+	if k.file == nil {
 		return ""
 	}
 	return k.file.Sealer().KeyIDs().Current
@@ -261,5 +253,10 @@ func (k *Keys) ID() string {
 func (k *Keys) close() error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.drop()
+	file := k.file
+	k.file = nil
+	if file == nil {
+		return nil
+	}
+	return file.Close()
 }

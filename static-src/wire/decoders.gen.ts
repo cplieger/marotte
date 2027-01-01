@@ -31,7 +31,7 @@ const FORGE_STATUSS = ["connected", "retrying", "refused", "reconnect", "unusabl
 const HOLD_POLICYS = ["fifo", "newest"] as const;
 const INTERRUPT_MODES = ["steer", "queue"] as const;
 const ITEM_KINDS = ["header", "message", "reasoning", "tool", "steer", "plan", "notice", "turn_failure", "turn"] as const;
-const KEY_FAULTS = ["", "key_file_missing", "key_file_foreign", "key_file_unusable"] as const;
+const KEY_FAULTS = ["", "key_file_missing", "key_file_foreign", "key_file_older", "key_file_unusable"] as const;
 const KIRO_NOTICE_SEVERITYS = ["info", "warning", "critical"] as const;
 const KNOWLEDGE_INDEXING_PHASES = ["started", "completed"] as const;
 const KNOWLEDGE_INDEXING_STATUSS = ["success", "failed"] as const;
@@ -3479,6 +3479,7 @@ export const decodeKeyFile: Decoder<KeyFile> = (v) => {
     fault: reqOneOf(o, "fault", KEY_FAULTS, "$.key_file"),
     path: reqStr(o, "path", "$.key_file"),
     reason: reqStr(o, "reason", "$.key_file"),
+    later_key_at: checkRange(reqNum(o, "later_key_at", "$.key_file"), -9007199254740991, 9007199254740991, "$.key_file.later_key_at"),
     kiro_sign_ins: checkRange(reqNum(o, "kiro_sign_ins", "$.key_file"), -9007199254740991, 9007199254740991, "$.key_file.kiro_sign_ins"),
     git_accounts: checkRange(reqNum(o, "git_accounts", "$.key_file"), -9007199254740991, 9007199254740991, "$.key_file.git_accounts"),
     tool_secrets: checkRange(reqNum(o, "tool_secrets", "$.key_file"), -9007199254740991, 9007199254740991, "$.key_file.tool_secrets"),

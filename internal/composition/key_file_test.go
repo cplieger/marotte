@@ -224,6 +224,66 @@ func TestKeyFile_LooksAgainUntilEverybodyHasRead(t *testing.T) {
 	}
 }
 
+// One of them can have met a busy store at the start, with a key file that fits.
+func TestKeyFile_TheFirstLookHasEverybodyReadOnceMore(t *testing.T) {
+	cfg, _ := withSecret(t)
+	db, err := store.Open(t.Context(), cfg.ConfigDir, version.Build, setupParts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	k, reads := newKeyFile(t.Context(), db), 0
+	k.changed = func(context.Context) error { reads++; return nil }
+	for range 3 {
+		k.look(t.Context())
+	}
+	if reads != 1 {
+		t.Errorf("%d reads, want one", reads)
+	}
+}
+
+func TestBuild_TellsAKeyFileFromBefore(t *testing.T) {
+	cfg, key := withSecret(t)
+	was := remove(t, key)
+	app := runApp(t, cfg)
+	if status, _ := app.ask(t, http.MethodPost, "/api/key-file/new", "", true); status != http.StatusNoContent {
+		t.Fatalf("a new key = %d", status)
+	}
+	app.stop()
+	later := remove(t, key)
+	put := func(data []byte) {
+		t.Helper()
+		if err := errors.Join(os.WriteFile(key+".new", data, 0o600), os.Rename(key+".new", key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(was)
+	every := keyLook
+	keyLook = 50 * time.Millisecond
+	t.Cleanup(func() { keyLook = every })
+	app = runApp(t, cfg)
+	var state marotte.KeyFile
+	app.read(t, "/api/key-file", &state)
+	if !app.unhealthyBy(t, marotte.KeyOlder) || state.Fault != marotte.KeyOlder || time.Since(time.UnixMilli(state.LaterKeyAt)) > time.Hour {
+		t.Errorf("an old key file: %+v", state)
+	}
+	put(later)
+	waitFor(t, "the later key", func() bool { return !app.unhealthyBy(t, marotte.KeyOlder) })
+	app.stop()
+
+	put(was)
+	app = runApp(t, cfg)
+	t.Setenv(configDirVar, cfg.ConfigDir)
+	var said strings.Builder
+	if code := RunAdmin(t.Context(), []string{"new-key"}, &said, &said); code != 0 || app.unhealthyBy(t, marotte.KeyOlder) {
+		t.Errorf("admin new-key over it = %d %s", code, &said)
+	}
+	var push struct{ PublicKey string }
+	if status := app.read(t, "/api/push/vapid-key", &push); status != http.StatusOK {
+		t.Errorf("notifications under it = %d", status)
+	}
+}
+
 func TestKeyFile_BeginAnewIsDoneToItsEnd(t *testing.T) {
 	k, reads, _, _, _ := keyWorld(t)
 	ctx, leave := context.WithCancel(t.Context())

@@ -74,7 +74,7 @@ func (InterruptMode) Values() []string {
 }
 
 func (KeyFault) Values() []string {
-	return strings.Split(",key_file_missing,key_file_foreign,key_file_unusable", ",")
+	return strings.Split(",key_file_missing,key_file_foreign,key_file_older,key_file_unusable", ",")
 }
 
 func (KiroNoticeSeverity) Values() []string {

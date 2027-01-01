@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -264,30 +265,22 @@ func TestKeys_CountsOnlyOnceTheStoreSaidSo(t *testing.T) {
 	})
 }
 
-// The library writes back what it opens, so a file that was refused is not opened again and again: the right one could
-// come in between.
-func TestKeys_OpensAForeignFileOnce(t *testing.T) {
+// A look writes nothing and takes no lease, so whoever puts the right file there meanwhile loses nothing.
+func TestKeys_ALookLeavesAFileThatDoesNotFitAlone(t *testing.T) {
 	dir := sealedStore(t)
-	own := moved(t, dir)
+	moved(t, dir)
 	putKey(t, dir, moved(t, sealedStore(t)))
 	d := openSetup(t, dir)
-	look := func() os.FileInfo {
-		t.Helper()
-		if _, err := d.Keys().Sealer(t.Context()); err == nil || !strings.Contains(err.Error(), "another installation") {
-			t.Fatalf("Sealer = %v, want the foreign file told", err)
-		}
-		fi, err := os.Stat(filepath.Join(dir, keyPath))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return fi
+	was, err := os.Stat(filepath.Join(dir, keyPath))
+	if err = errors.Join(err, os.Remove(filepath.Join(dir, keyPath)+".lock")); err != nil {
+		t.Fatal(err)
 	}
-	if one, two := look(), look(); !os.SameFile(one, two) || !one.ModTime().Equal(two.ModTime()) {
-		t.Error("the second look wrote the file again")
+	if _, err := d.Keys().Sealer(t.Context()); err == nil || d.Keys().Fault() != marotte.KeyForeign {
+		t.Fatalf("Sealer = %v, want the foreign file told", err)
 	}
-	replaceKey(t, dir, own)
-	if _, err := d.Keys().Sealer(t.Context()); err != nil {
-		t.Errorf("Sealer with the right file moved in = %v", err)
+	all, err := os.ReadDir(filepath.Dir(filepath.Join(dir, keyPath)))
+	if now, statErr := os.Stat(filepath.Join(dir, keyPath)); statErr != nil || !os.SameFile(was, now) || !was.ModTime().Equal(now.ModTime()) || err != nil || len(all) != 1 {
+		t.Errorf("the look wrote: %v (%v, %v)", all, err, statErr)
 	}
 }
 
@@ -323,10 +316,10 @@ func TestKeys_BeginAnew(t *testing.T) {
 			if _, err := d.Keys().Sealer(t.Context()); err == nil {
 				t.Fatal("the fault is not there")
 			}
-			if _, err := d.Keys().BeginAnew(t.Context()); err != nil || d.Keys().Fault() != marotte.KeyFine {
+			if err := d.Keys().BeginAnew(t.Context()); err != nil || d.Keys().Fault() != marotte.KeyFine {
 				t.Fatalf("BeginAnew = %v, fault %q", err, d.Keys().Fault())
 			}
-			if _, err := d.Keys().BeginAnew(t.Context()); !errors.Is(err, ErrKeyFits) {
+			if err := d.Keys().BeginAnew(t.Context()); !errors.Is(err, ErrKeyFits) {
 				t.Errorf("a second one = %v, want ErrKeyFits", err)
 			}
 			if n, err := d.Keys().Sealed(t.Context()); err != nil || n["ones"] != 1 {
@@ -341,8 +334,15 @@ func TestKeys_BeginAnew(t *testing.T) {
 			shut(t, d)
 			putKey(t, dir, own)
 			d = openSetup(t, dir)
+			day := time.Now().Format(time.DateOnly)
+			if _, err := d.Keys().Sealer(t.Context()); err == nil || !strings.Contains(err.Error(), day) || d.Keys().Fault() != marotte.KeyOlder || time.Since(d.Keys().Newer()) > time.Hour {
+				t.Errorf("with the file of before, found again = %v, fault %q of %v; want the later one missed by its day", err, d.Keys().Fault(), d.Keys().Newer())
+			}
+			if err := d.Keys().BeginAnew(t.Context()); err != nil || !d.Keys().Newer().IsZero() {
+				t.Errorf("going on with it = %v", err)
+			}
 			if _, err := d.Keys().Sealer(t.Context()); err != nil {
-				t.Errorf("with the file of before, found again = %v, want it to count", err)
+				t.Errorf("Sealer after that = %v", err)
 			}
 		})
 	}
@@ -360,7 +360,7 @@ func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
 		"a folder": {func(path string) error { return os.Mkdir(path, 0o700) }, "not a regular file"},
 		"not ours": {func(path string) error {
 			return errors.Join(os.WriteFile(path, []byte("x"), 0o600), os.Chown(path, 12345, -1))
-		}, "chown -R "},
+		}, "docker compose exec -u 0 marotte sh -c 'chown -R "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "not ours" && os.Geteuid() != 0 {
@@ -374,13 +374,14 @@ func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
 			}
 			was, _ := os.Lstat(path)
 			d := openSetup(t, dir)
-			for who, use := range map[string]func(context.Context) (*sealed.Sealer, error){"Sealer": d.Keys().Sealer, "BeginAnew": d.Keys().BeginAnew} {
-				_, err := use(t.Context())
+			sealer := func(ctx context.Context) error { _, err := d.Keys().Sealer(ctx); return err }
+			for who, use := range map[string]func(context.Context) error{"Sealer": sealer, "BeginAnew": d.Keys().BeginAnew} {
+				err := use(t.Context())
 				if err == nil || !strings.Contains(err.Error(), path) || d.Keys().Fault() != marotte.KeyUnusable || !strings.Contains(d.Keys().Reason(), tc.says) {
 					t.Errorf("%s = %v, fault %q, reason %q; want %q", who, err, d.Keys().Fault(), d.Keys().Reason(), tc.says)
 				}
-				if who == "BeginAnew" && !strings.Contains(err.Error(), "move the file away first") {
-					t.Errorf("BeginAnew = %v, want the way to a new key", err)
+				if away := strings.Contains(err.Error(), "move this one away"); away == (name == "not ours") {
+					t.Errorf("%s = %v; the way to a new key is for a file that is no key alone", who, err)
 				}
 			}
 			if now, err := os.Lstat(path); err != nil || !os.SameFile(was, now) {
@@ -397,6 +398,43 @@ func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
 				t.Errorf("Sealer with the right file = %v", err)
 			}
 		})
+	}
+}
+
+// That another program holds it is no fault of the file.
+func TestKeys_AFileThatAnotherProgramHolds(t *testing.T) {
+	dir := sealedStore(t)
+	d := openSetup(t, dir)
+	wait := keyWait
+	keyWait = 50 * time.Millisecond
+	t.Cleanup(func() { keyWait = wait })
+	held, err := sealed.OpenKeyFile(t.Context(), d.Keys().Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Keys().BeginAnew(t.Context()); err == nil || !strings.Contains(err.Error(), "Stop that program") || strings.Contains(err.Error(), "move this one away") {
+		t.Errorf("BeginAnew = %v, want the other program told alone", err)
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Keys().BeginAnew(t.Context()); !errors.Is(err, ErrKeyFits) {
+		t.Errorf("BeginAnew once it is free = %v, want ErrKeyFits", err)
+	}
+	if _, err := d.Keys().Sealer(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// The names are those of health, for whoever reads /healthz of each app.
+func TestKeyFault_HasTheNamesOfHealth(t *testing.T) {
+	for fault, code := range map[marotte.KeyFault]health.Code{
+		marotte.KeyMissing: health.KeyFileMissing(), marotte.KeyForeign: health.KeyFileForeign(),
+		marotte.KeyOlder: health.KeyFileOlder(), marotte.KeyUnusable: health.KeyFileUnusable(),
+	} {
+		if string(fault) != code.Name {
+			t.Errorf("%q, want %q", fault, code.Name)
+		}
 	}
 }
 

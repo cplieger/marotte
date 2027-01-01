@@ -143,8 +143,7 @@ func New(ctx context.Context, set *settings.Store, f file, k keys, subject strin
 	return s
 }
 
-// Reload reads the key and the devices while push is off, once the key file is another one. A saved key that does not open
-// is no error, since reading it again helps nothing.
+// Reload reads the key and the devices while push is off, once the key file is another one.
 func (s *Service) Reload(ctx context.Context) error {
 	s.devices.Lock()
 	defer s.devices.Unlock()
@@ -152,10 +151,6 @@ func (s *Service) Reload(ctx context.Context) error {
 		return nil
 	}
 	err := s.load(ctx)
-	if errors.Is(err, errShutKey) {
-		slog.Error("push: push is off", "error", err)
-		err = nil
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slog.Info("push: ready", "subscribers", len(s.subs), "healthy", s.vapid.Load() != nil)

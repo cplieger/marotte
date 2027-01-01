@@ -108,59 +108,33 @@ func TestTheKeyAndTheDevicesSurviveARestart(t *testing.T) {
 	wantDevices(t, second, "after a restart", chromeDevice)
 }
 
-// Another key file can lie there by mistake, and no backup holds the key for notifications.
-func TestAKeyThatDoesNotOpenIsKept(t *testing.T) {
+// The store answers a key only when it is the last one, so a saved key that does not open with it is given up, and its
+// devices are of no use. marotte sends again without a restart.
+func TestAKeyThatDoesNotOpenMakesRoomForANewOne(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
 	first := serviceOn(t.Context(), t, db)
 	subscribed(t, first, chromeDevice)
 	kept := savedKey(t, db)
-	statement(t, db, "update push_key set private = 'sealed with another key'")
-	if s := serviceOn(t.Context(), t, db); s.publicKey() != "" || s.HasSubscribers() {
-		t.Errorf("public key %q, want push off", s.publicKey())
-	}
-	if now := savedKey(t, db); now != "sealed with another key" {
-		t.Errorf("the row now holds %q", now)
-	}
-	statement(t, db, "update push_key set private = ?", kept)
-	again := serviceOn(t.Context(), t, db)
-	if again.publicKey() != first.publicKey() {
-		t.Error("the key is another one once the key file is back, so every browser is left behind")
-	}
-	wantDevices(t, again, "once the key file is back", chromeDevice)
-}
-
-// Under a new key the devices are of no use, and marotte sends again without a restart.
-func TestForget_MakesRoomForANewKey(t *testing.T) {
-	db := testsupport.SetupDB(t, Part)
-	first := serviceOn(t.Context(), t, db)
-	subscribed(t, first, chromeDevice)
-	seal, err := db.Keys().Sealer(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	forget := func(k *sealed.Sealer) {
-		t.Helper()
-		if err := Forget(t.Context(), db.Setup(), k); err != nil {
-			t.Fatal(err)
-		}
-	}
-	forget(seal)
-	wantDevices(t, serviceOn(t.Context(), t, db), "with the key that fits", chromeDevice)
 
 	var k keys = noKey{}
 	off := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
-	if err := off.Reload(t.Context()); err == nil {
-		t.Error("Reload without a key = nil, so nobody does it again")
+	if err := off.Reload(t.Context()); err == nil || savedKey(t, db) != kept {
+		t.Errorf("Reload without a key file = %v, and the saved key is %q; want it kept and read again", err, savedKey(t, db))
 	}
 	k = sealerOf{sealed.New([32]byte{7})}
-	if err := off.Reload(t.Context()); err != nil || off.publicKey() != "" {
-		t.Errorf("Reload with a key that does not open = %v, push on %v; want it off, and no reason to do it again", err, off.publicKey() != "")
-	}
-	forget(sealed.New([32]byte{7}))
+	text := pushLogs(t)
 	if err := off.Reload(t.Context()); err != nil || off.publicKey() == "" || off.publicKey() == first.publicKey() || off.HasSubscribers() {
-		t.Errorf("public key %q, devices %v; want a new key and none", off.publicKey(), off.HasSubscribers())
+		t.Errorf("Reload = %v, public key %q, devices %v; want a new key and none", err, off.publicKey(), off.HasSubscribers())
+	}
+	if said := text.String(); strings.Count(said, "turn notifications on again in each browser") != 1 || strings.Contains(said, "a saved device") {
+		t.Errorf("the log says\n%s\nwant once what to do", said)
 	}
 	subscribed(t, off, firefoxDevice)
+	again := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
+	if again.publicKey() != off.publicKey() {
+		t.Error("the new key was not saved")
+	}
+	wantDevices(t, again, "after a restart", firefoxDevice)
 }
 
 type sealerOf struct{ s *sealed.Sealer }
