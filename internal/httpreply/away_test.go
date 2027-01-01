@@ -1,0 +1,34 @@
+package httpreply
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/marotte/internal/conditions"
+	"github.com/cplieger/marotte/internal/store"
+)
+
+func TestServerError_TellsDataThatIsAway(t *testing.T) {
+	for code, err := range map[string]error{
+		sqlitestore.CondLost: fmt.Errorf("%w: %w", store.ErrNoSetup, sqlitestore.ErrLost), sqlitestore.CondGone: sqlitestore.ErrGone,
+		sqlitestore.CondUnknown: sqlitestore.ErrUnknown, sqlitestore.CondFailing: sqlitestore.ErrFull, store.Unreadable: store.ErrUnavailable,
+	} {
+		rec := httptest.NewRecorder()
+		ServerError(rec, "the chat could not be saved", fmt.Errorf("save: %w", err))
+		says := cmp.Or(ownWords[code], conditions.Detail(code))
+		if body := rec.Body.String(); rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" ||
+			!strings.Contains(body, `"code":"`+code+`"`) || !strings.Contains(body, "the chat could not be saved. "+says) {
+			t.Errorf("%v = %d %s, want 503 with %s and what helps", err, rec.Code, body, code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	if ServerError(rec, "the chat could not be saved", errors.New("a bug")); rec.Code != http.StatusInternalServerError {
+		t.Errorf("another error = %d, want 500", rec.Code)
+	}
+}

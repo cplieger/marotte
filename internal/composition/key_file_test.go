@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/secretstore"
 	"github.com/cplieger/marotte/internal/signin"
@@ -111,6 +113,43 @@ func TestBuild_RunsOnWithoutItsKeyFile(t *testing.T) {
 	waitFor(t, "the file that was put back", func() bool { return !app.unhealthyBy(t, marotte.KeyMissing) })
 	var push struct{ PublicKey string }
 	waitFor(t, "notifications", func() bool { return app.read(t, "/api/push/vapid-key", &push) == http.StatusOK })
+}
+
+// A program has to know that the same request can pass later.
+func TestBuild_RefusesASaveWhoseStoreOrKeyIsAway(t *testing.T) {
+	refused := func(app *runningApp, method, path, body, code string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, app.url+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", app.url)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		said, _ := io.ReadAll(res.Body)
+		if res.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(said), `"`+code+`"`) {
+			t.Errorf("%s %s = %d %s, want 503 with %s", method, path, res.StatusCode, said, code)
+		}
+	}
+	cfg, key := withSecret(t)
+	remove(t, key)
+	app := runApp(t, cfg)
+	refused(app, http.MethodPut, "/api/login/key", `{"key":"made-up-key"}`, string(marotte.KeyMissing))
+
+	live := filepath.Join(cfg.ConfigDir, store.DirName)
+	if err := os.Rename(live, live+".away"); err != nil {
+		t.Fatal(err)
+	}
+	refused(app, http.MethodPatch, "/api/settings", `{"chat_retention_days":31}`, sqlitestore.CondGone)
+	refused(app, http.MethodPost, "/api/command", `{"type":"create_chat"}`, sqlitestore.CondGone)
+	refused(app, http.MethodDelete, "/api/login/key", "", sqlitestore.CondGone)
+	if err := os.Rename(live+".away", live); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestBuild_ANewKeyTakesAPerson(t *testing.T) {

@@ -214,7 +214,7 @@ func (k *Keys) refuse(f keyFault, says string) error {
 		f.since = was.since
 	}
 	k.fault.Store(&f)
-	return fmt.Errorf("the key file %s %s", k.path, says)
+	return &keyRefusedError{fault: f.name, says: "the key file " + k.path + " " + says}
 }
 
 // ask runs fn over the store. A fault of chats.db alone does not count, since nothing in it is sealed.

@@ -42,7 +42,7 @@ export const saveSteering = apiAction<{ content: string; etag: string }, string>
   error: "Could not save steering",
 });
 
-/** internal/auth/auth_logout.go's 500, the saved sign-in kept, so nothing is signed out, and its 503, the sign-out
+/** internal/auth/auth_logout.go's answer with the saved sign-in kept, so nothing is signed out, and that of a sign-out
  *  not confirmed in time. */
 const SIGN_OUT_NOT_SAVED = "sign_out_not_saved";
 const SIGN_OUT_IN_DOUBT = "sign_out_in_doubt";

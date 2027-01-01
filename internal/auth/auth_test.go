@@ -347,15 +347,15 @@ func TestLogout_ClearsTheVault(t *testing.T) {
 	}
 }
 
-func TestLogout_RemoveFailureIs500AndKeepsTheAccount(t *testing.T) {
+func TestLogout_ARemovalThatFailsKeepsTheAccount(t *testing.T) {
 	hs := newHarness(t)
 	hs.signIn("a@example.com")
 	if err := hs.db.Close(t.Context()); err != nil {
 		t.Fatalf("Setup: %v", err)
 	}
 	rec := hs.do(http.MethodPost, "/api/logout", "")
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "still signed in") || !strings.Contains(rec.Body.String(), codeSignOutNotSaved) {
-		t.Errorf("logout over a closed store = %d %s, want 500 naming the kept sign-in", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "still signed in") || !strings.Contains(rec.Body.String(), codeSignOutNotSaved) {
+		t.Errorf("logout over a closed store = %d %s, want 503 naming the kept sign-in", rec.Code, rec.Body.String())
 	}
 	if w := hs.whoami(); w.State != whoamiSignedIn {
 		t.Errorf("after a failed logout whoami = %+v, want still signed in", w)

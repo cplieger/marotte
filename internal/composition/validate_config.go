@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -34,7 +35,9 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 		errs = append(errs, err)
 	}
 
-	if info, err := os.Stat(cfg.WorkDir); err != nil {
+	if info, err := os.Stat(cfg.WorkDir); errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, notMounted(workDirVar, cfg.WorkDir, "workspace"))
+	} else if err != nil {
 		errs = append(errs, fmt.Errorf("KIRO_WORK_DIR: %w", pathless.Cause(err)))
 	} else if !info.IsDir() {
 		errs = append(errs, errors.New("KIRO_WORK_DIR: not a directory"))
@@ -44,6 +47,17 @@ func validateConfig(ctx context.Context, cfg *Config) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// notMounted is for a folder that is not there, which in a container says that nobody mounted it. It names the folder when
+// that is the usual one or lies in a folder that is there, so a credential pasted into the wrong variable is never shown.
+func notMounted(envVar, dir, usual string) error {
+	above := filepath.Dir(dir)
+	info, err := os.Stat(above)
+	if dir != "/"+usual && (above == "/" || err != nil || !info.IsDir()) {
+		return fmt.Errorf("%s: no such file or directory. The folder it names is not mounted. Mount one there in compose.yaml, under volumes", envVar)
+	}
+	return fmt.Errorf("%s: no such file or directory: %s is not mounted. Add this line to compose.yaml, under volumes: - \"/opt/appdata/marotte/%s:%s\"", envVar, dir, usual, dir)
 }
 
 // checkWorkDirOutsideConfig refuses a workspace that is or contains the config directory, compared
@@ -81,6 +95,9 @@ var probeWritable = filesafe.ProbeWritable
 
 func checkDirWritable(ctx context.Context, dir, envVar string) error {
 	info, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return notMounted(envVar, dir, "config")
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", envVar, pathless.Cause(err))
 	}

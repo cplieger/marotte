@@ -190,8 +190,11 @@ func MethodNotAllowed(w http.ResponseWriter, method string, more ...string) {
 
 // InternalError writes a 500 with {"error": "internal error"} and logs
 // the actual error at slog.Error for correlation. Never exposes internal
-// error details to HTTP clients.
+// error details to HTTP clients. One that is Away is answered as that.
 func InternalError(w http.ResponseWriter, err error) {
+	if WriteAway(w, "", err) {
+		return
+	}
 	if err != nil {
 		slog.Error("httpreply: internal error", "error", err)
 	}
@@ -201,8 +204,11 @@ func InternalError(w http.ResponseWriter, err error) {
 // ServerError writes a 500 with a caller-specified client-visible message
 // and logs the actual error at slog.Error. Use when the handler wants to
 // surface a safe, specific message (e.g. "save failed") while still
-// logging the raw error for debugging.
+// logging the raw error for debugging. One that is Away is answered as that.
 func ServerError(w http.ResponseWriter, clientMsg string, err error) {
+	if WriteAway(w, clientMsg, err) {
+		return
+	}
 	if err != nil {
 		slog.Error("httpreply: server error", "client_msg", clientMsg, "error", err)
 	}

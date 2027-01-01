@@ -145,6 +145,7 @@ func (f *File) take(set *sqlitestore.Set, err error) {
 	if err != nil {
 		f.why = fmt.Errorf("%w: %v", f.shut, err)
 		if errors.Is(err, sqlitestore.ErrLost) {
+			f.why = fmt.Errorf("%w: %w", f.shut, sqlitestore.ErrLost)
 			return // whoever runs marotte says it once (LostText)
 		}
 		slog.Error(f.without, "error", f.why, "hint", storecmd.Explain(appName, err))

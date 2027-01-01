@@ -17,6 +17,9 @@ func (s *Server) handleKeyFile(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := s.keyFile.State(r.Context())
 	if err != nil {
+		if httpreply.WriteAway(w, "what is saved encrypted could not be counted", err) {
+			return
+		}
 		slog.Error("what is sealed with the key file could not be counted", "error", err)
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSON("what is saved encrypted could not be counted; the server log says why"))
 		return

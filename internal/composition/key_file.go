@@ -166,7 +166,7 @@ func RunAdmin(ctx context.Context, args []string, out, errs io.Writer) int {
 		_, _ = fmt.Fprintf(errs, "marotte has no new key: %v.\n", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(out, "marotte goes on with its key file. Enter again what does not open with it: the sign-in to Kiro, to each account at a git site and to each MCP server, and notifications in each browser.")
+	_, _ = fmt.Fprintln(out, "marotte goes on with its key file. Enter again what does not open with it: the sign-in to Kiro or its API key, to each account at a git site and to each MCP server, and notifications in each browser.")
 	return 0
 }
 

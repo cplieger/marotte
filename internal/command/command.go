@@ -269,7 +269,8 @@ type errorResponse struct {
 }
 
 // writeError writes a JSON error response at the status the handler chose (a StatusError*
-// error's code and reason, else 500).
+// error's code and reason, else 500). A 500 behind which marotte's data or its key file is away is a 503 with the code of
+// that as its reason.
 // rpcerr.Text (rather than err.Error()) unwraps a bridge Call's -32603
 // "Internal error" to the real cause in error.data; it is a no-op for an
 // ordinary Go error.
@@ -282,7 +283,12 @@ func writeError(w http.ResponseWriter, err error) {
 		resp.CurrentHash = se.currentHash
 		resp.Fields = se.fields
 	}
-	httpserver.WriteJSONStatus(w, statusOf(err), resp)
+	status := statusOf(err)
+	if code, says, away := httpreply.Away(err); away && status == http.StatusInternalServerError {
+		status, resp.Error, resp.Reason = http.StatusServiceUnavailable, says, cmp.Or(resp.Reason, code)
+		httpreply.RetryAway(w)
+	}
+	httpserver.WriteJSONStatus(w, status, resp)
 }
 
 // maxCallerLabelRunes caps an API caller's label, which the turn header draws on one line beside "Sent by".

@@ -46,6 +46,6 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(textSignOutInDoubt, codeSignOutInDoubt))
 	default:
 		slog.Error("logout: the saved sign-in could not be removed", "error", err)
-		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(textSignOutNotSaved, codeSignOutNotSaved))
+		httpreply.WriteNotSaved(w, textSignOutNotSaved, codeSignOutNotSaved, err)
 	}
 }
