@@ -99,8 +99,8 @@ func TestCmdBotSave_AnAgentSaysWhoItIs(t *testing.T) {
 		code    int
 		says    string
 	}{
-		"no session":              {"", nil, http.StatusBadRequest, "$KIRO_SESSION_ID"},
-		"a session no chat holds": {"sess-gone", nil, http.StatusBadRequest, "$KIRO_SESSION_ID"},
+		"no session":              {"", nil, http.StatusBadRequest, "say who saves"},
+		"a session no chat holds": {"sess-gone", nil, http.StatusBadRequest, "no chat holds"},
 		"one that cannot be told": {"sess-own", errors.New("unread"), http.StatusServiceUnavailable, "unread"},
 		"another Bot's":           {"sess-other", nil, http.StatusForbidden, "a Bot cannot set up"},
 		"the Bot's own":           {"sess-self", nil, http.StatusForbidden, "itself included"},

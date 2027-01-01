@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/notice"
 )
 
 // A run's bound waits on the run cell's query slot; a notice never waits past the run read's own deadline for it.
@@ -44,5 +45,22 @@ func TestNotify_RaisesAtPositionZeroWhenTheRunBoundTimesOut(t *testing.T) {
 	awaitRunPush(t, fp)
 	if got := fp.positions(); !slices.Equal(got, []uint64{0}) {
 		t.Errorf("Raise positions = %v, want [0]", got)
+	}
+}
+
+// An agent's change of a Bot is told to a person who has read all of the Bot's transcript, since that does not show it.
+func TestNotify_ABotAnAgentSetUpIsNotReadWithItsTranscript(t *testing.T) {
+	t.Parallel()
+	h, fp := newRunPushHub(t)
+	h.coord.readBound = func(context.Context, marotte.TabKind, string) uint64 { return 7 }
+	for _, n := range []marotte.NotificationPayload{
+		notice.TurnFinished(notice.ChatTarget("c-bot", "Morning plan"), ""),
+		notice.BotChanged(notice.ChatTarget("c-bot", "Morning plan"), "Plan", []string{"goal"}),
+	} {
+		h.coord.Notify(t.Context(), "c-bot", &n)
+		awaitRunPush(t, fp)
+	}
+	if got := fp.positions(); !slices.Equal(got, []uint64{7, 0}) {
+		t.Errorf("Raise positions = %v, want [7 0]", got)
 	}
 }
