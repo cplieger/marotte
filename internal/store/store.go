@@ -168,8 +168,14 @@ func (d *DB) Lost() bool {
 	return d.set != nil && d.set.Lost()
 }
 
-// LostText is for a person while Lost says so.
-func LostText() string { return storecmd.Explain(appName, sqlitestore.ErrLost) }
+// LostText is for a person while Lost says so, and left is where something of the store that is gone still lies.
+func (d *DB) LostText(ctx context.Context) (text string, left []string) {
+	left, err := sqlitestore.Left(ctx, d.cfg)
+	if err != nil {
+		slog.Warn("what is left of the data cannot be looked at", "error", err)
+	}
+	return storecmd.Explain(appName, sqlitestore.ErrLost), left
+}
 
 // StartFresh is a person's word to begin with nothing. The files open at the next start. What Kiro kept until now can
 // belong to the chats that are gone, so the store counts as made now.

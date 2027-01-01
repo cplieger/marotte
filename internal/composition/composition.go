@@ -180,7 +180,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
 	if db.Lost() {
-		slog.Error("the data is gone: until a person has chosen on the page between a backup and a fresh start, no agent and no Bot starts, no backup is made and nothing is deleted", "hint", store.LostText())
+		hint, left := db.LostText(ctx)
+		slog.Error("the data is gone: until a person has chosen on the page between a backup and a fresh start, no agent and no Bot starts, no backup is made and nothing is deleted", "left", left, "hint", hint)
 	}
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)

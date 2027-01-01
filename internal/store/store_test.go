@@ -619,6 +619,9 @@ func TestOpen_ChatsThatAreGoneAreNotNew(t *testing.T) {
 			}
 
 			d, before := open(t, dir), time.Now().Add(-time.Second)
+			if text, left := d.LostText(t.Context()); !strings.Contains(text, "store restore") || len(left) != 1 || !strings.HasPrefix(filepath.Join(dir, sign), left[0]) {
+				t.Errorf("LostText = %q, left %q; want the command, and the place of %s", text, left, sign)
+			}
 			if err := d.StartFresh(t.Context()); err != nil || d.Lost() {
 				t.Fatalf("StartFresh = %v, still lost %v", err, d.Lost())
 			}
