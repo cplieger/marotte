@@ -169,9 +169,7 @@ function answerEditor(
 ): { send: HTMLButtonElement; pick: PickFn } {
   const input = askEditor({
     rows: hasOptions ? "1" : "3",
-    placeholder: hasOptions
-      ? "Your own answer, or a note to your choice\u2026"
-      : "Type your answer\u2026",
+    placeholder: hasOptions ? "Your answer, or a note\u2026" : "Type your answer\u2026",
     label: hasOptions ? "Your own answer, or a note to your choice" : "Your answer",
   });
   const send = el(
