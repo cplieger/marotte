@@ -45,33 +45,12 @@ RUN set -e; \
     printf '{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[{"bom-ref":"ripgrep@%s","type":"application","name":"ripgrep","version":"%s","purl":"pkg:cargo/ripgrep@%s?download_url=%s&checksum=sha256:%s"}]}\n' \
       "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$RIPGREP_VERSION" "$url" "$rg_sha" > /out/usr/share/sbom/ripgrep.cdx.json
 
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS go
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS go
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
-# hadolint ignore=DL3008
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates curl && rm -rf /var/lib/apt/lists/*
-
-# The digests come from go.dev's release index, so Renovate's custom datasources
-# rewrite the version and both shas as one group.
-# renovate: datasource=golang-version depName=golang
-ARG GO_VERSION=1.27.5
-# renovate: datasource=custom.golang-amd64 depName=golang-amd64
-ARG GO_SHA256_AMD64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  # go1.27.5
-# renovate: datasource=custom.golang-arm64 depName=golang-arm64
-ARG GO_SHA256_ARM64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb  # go1.27.5
-RUN ARCH=$(dpkg --print-architecture) && \
-    case "$ARCH" in \
-      amd64) GO_SHA256="$GO_SHA256_AMD64" ;; \
-      arm64) GO_SHA256="$GO_SHA256_ARM64" ;; \
-      *) echo "ERROR unsupported-arch: no Go digest pinned for $ARCH" >&2; exit 1 ;; \
-    esac && \
-    curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL \
-      -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" && \
-    printf '%s  /tmp/go.tar.gz\n' "$GO_SHA256" | sha256sum -c - && \
-    tar -C /usr/local -xzf /tmp/go.tar.gz && rm /tmp/go.tar.gz
-ENV PATH="/usr/local/go/bin:${PATH}"
+# The golang image sets GOTOOLCHAIN=local. With auto, a go.mod that asks for a newer toolchain gets it, checked against
+# the checksum database.
+ENV GOTOOLCHAIN=auto
 
 FROM go AS ssm
 
@@ -155,8 +134,7 @@ RUN CGO_ENABLED=0 KIROSEARCH_REQUIRE_RG=1 GOPROXY=off \
 # verify pass fails the build unless every required-tools.txt name resolves
 # for linux amd64 and arm64.
 ARG TOOL_CATALOG_URL=https://github.com/cplieger/tool-catalog/releases/latest/download/tool-catalog.json
-# `go tool`, not `go run <pkg>@<version>`: the latter resolves outside the
-# module and can fall through to GOPROXY=direct, which needs git this stage lacks.
+# `go tool`, not `go run <pkg>@<version>`, which resolves outside the module.
 # GOPROXY=off keeps the step offline.
 RUN curl --proto '=https' --proto-redir '=https' --tlsv1.2 --connect-timeout 20 --max-time 300 --retry 7 --retry-max-time 150 --retry-all-errors -fsSL -o /tmp/tool-catalog.json "${TOOL_CATALOG_URL}" && \
     GOFLAGS=-mod=readonly GOPROXY=off go tool toolcatalog \
@@ -235,7 +213,7 @@ RUN set -e; mkdir -p static/vendor/fonts; \
       printf '%s  static/vendor/fonts/%s\n' "$asset_sha" "$dest" | sha256sum -c -; \
     done
 
-# BUILD_VERSION is stamped into internal/version.Build; the release workflow
+# BUILD_VERSION is stamped into internal/version.stamped; the release workflow
 # passes the tag. tsc --noEmit is the type gate (esbuild does not typecheck), then
 # cmd/bundle bundles through esbuild's Go API.
 ARG BUILD_VERSION=dev
@@ -245,7 +223,7 @@ ARG BUILD_VERSION=dev
 # floors come from the vendored wire-compatibility.json, the server's from
 # scripts/wirecheck. Built, not `go run`: the exit code is the contract (0 ok,
 # 1 floor violated, 2 gate broken), and `go run` collapses it to 1.
-RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=tmpfs,target=/tmp/wirecheck-bin \
     WIRE_MANIFEST=static-src/node_modules/@cplieger/web-terminal-engine/wire-compatibility.json && \
     test -f "$WIRE_MANIFEST" || { echo "wire-floor-gate: $WIRE_MANIFEST missing from the vendored engine artifact (fix the gate, do not bump a pin)" >&2; exit 2; } && \
@@ -260,7 +238,7 @@ RUN /tmp/package/lib/tsc --project static-src/tsconfig.build.json --noEmit && \
 # The -X path must be go.mod's full module path: a wrong one is discarded
 # silently and ships the "dev" fallback.
 RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags="-s -w -X github.com/cplieger/marotte/internal/version.Build=${BUILD_VERSION}" \
+    -ldflags="-s -w -X github.com/cplieger/marotte/internal/version.stamped=${BUILD_VERSION}" \
     -o /app/marotte .
 
 COPY scripts/collect-licenses.sh scripts/
