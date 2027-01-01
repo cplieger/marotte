@@ -220,7 +220,8 @@ async function adoptIdentity(v: IdentityVerdict, workspace: Promise<boolean>): P
     showLoginModal();
     return;
   }
-  if (v.state === "unavailable") {
+  // A saved API key that does not sign in says why in the account menu, and what it waits for has a notice of its own.
+  if (v.state === "unavailable" && v.apiKey !== true) {
     toastError(`Could not confirm who is signed in. ${v.reason}`, {
       label: "Retry",
       onClick: () => {

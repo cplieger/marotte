@@ -8,6 +8,9 @@ import { resetActionFramework } from "./actions/__test-helpers__/action-test-set
 import { signedIn } from "./__test-helpers__/identity.js";
 import type * as BannerStack from "./banner-stack.js";
 
+/** What GET /api/whoami answers; null is no answer. */
+const mockGetTyped = vi.hoisted(() => vi.fn(async (): Promise<unknown> => null));
+
 // Everything `settings.ts` reaches that touches network, shell, file browser or chat view.
 vi.mock("./modals.js", () => ({ initAllModals: vi.fn(), showLoginModal: vi.fn() }));
 // The COMPLETE tabs mock: Browser Mode links ESM for real, so a partial factory fails once
@@ -40,8 +43,7 @@ vi.mock("./settings-integrations.js", () => ({
 vi.mock("./api-client.js", () => ({
   apiGet: vi.fn(async () => null),
   apiPost: vi.fn(),
-  // Linked, never called here: the MCP panel settings.ts imports reads through it.
-  apiGetTyped: vi.fn(),
+  apiGetTyped: mockGetTyped,
 }));
 vi.mock("./governance.js", () => ({
   onGovernanceChange: vi.fn(),
@@ -198,6 +200,16 @@ describe("the sign-in rows and Sign out", () => {
     expect(shown("st-auth"), "why it does not sign in").toBe("It waits.");
     expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out: remove the API key");
     expect(apiKeySignsIn().peek()).toBe(true);
+  });
+
+  it("asks again who is signed in once the sign-in moves under a key that waited", async () => {
+    renderIdentity({ state: "unavailable", reason: "It waits.", apiKey: true });
+    mockGetTyped.mockResolvedValueOnce({ state: "signed_in", auth: "API key", apiKey: true });
+    adoptSignInHealth({ state: "ok", version: { boot_ms: 0, seq: 1 } });
+    await vi.waitFor(() => {
+      expect(shown("st-signin-method")).toBe("API key");
+    });
+    expect(shown("st-auth")).toBeNull();
   });
 
   it("hides every sign-in row and offers Sign out again for the arms that name nobody", () => {

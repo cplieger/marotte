@@ -732,6 +732,14 @@ function bindHealthLine(): void {
   effect(() => {
     touch(signInHealth());
     paintAuthLine();
+    if (lastVerdict.state === "unavailable" && lastVerdict.apiKey === true) {
+      // The key signs in now, or another one is there.
+      void resolveIdentity().then((v) => {
+        if (v.state === "signed_in") {
+          renderIdentity(v);
+        }
+      });
+    }
   });
 }
 
