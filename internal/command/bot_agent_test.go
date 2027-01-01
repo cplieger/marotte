@@ -272,18 +272,30 @@ func TestCmdBotSave_TheRecordAndThePersonKnowTheAgent(t *testing.T) {
 	}
 	const own = "Plan the week"
 	save(func(*marotte.BotSaveCommand) {})
-	look("a draft", own, "")
+	look("a draft", own, own)
 	setChat(t, roles, "c-own", func(c *marotte.Chat) { c.Name = "Renamed" })
 	save(func(p *marotte.BotSaveCommand) { p.Start = true })
-	look("the start", own, "", "CI watcher: An agent in \u201cRenamed\u201d started this Bot")
+	look("the start", own, "Renamed", "CI watcher: An agent in \u201cRenamed\u201d started this Bot")
 	if n := len(fakes.kickoffs); n != 1 || fakes.kickoffs[0].Caller == nil || fakes.kickoffs[0].Caller.Label != "an agent in Renamed" {
 		t.Errorf("the first message: %d, %+v; want it sent by the agent", n, fakes.kickoffs)
 	}
 	save(func(*marotte.BotSaveCommand) {})
-	look("a save of the same", own, "")
-	save(func(p *marotte.BotSaveCommand) { p.Goal, p.Steering, p.Memory = "New", "s", false })
-	b := look("a change", own, "Renamed", "CI watcher: An agent in \u201cRenamed\u201d changed its goal, steering and memory")
-
-	saveBot(t, roles, "c-bot", new(marotte.BotSaveCommand{Name: "CI watcher", Goal: b.Goal, Steering: b.Steering, BaseVersion: b.SpecVersion}))
+	look("a save of the same", own, "Renamed")
+	byHand := func() {
+		t.Helper()
+		b := botOf(t, roles.chats, "c-bot").Bot
+		saveBot(t, roles, "c-bot", new(marotte.BotSaveCommand{Name: "CI watcher", Goal: b.Goal, Steering: b.Steering, Memory: b.Memory, BaseVersion: b.SpecVersion}))
+		if got := botOf(t, roles.chats, "c-bot").Bot.SpecVersion; got != b.SpecVersion+1 {
+			t.Errorf("a person's save of what an agent saved moved the version from %d to %d, want one on", b.SpecVersion, got)
+		}
+	}
+	byHand()
 	look("a person's save of the same", own, "")
+	save(func(*marotte.BotSaveCommand) {})
+	look("an agent's save of what the person saved", own, "")
+	save(func(p *marotte.BotSaveCommand) { p.Goal, p.Steering, p.Memory = "New", "s", false })
+	look("a change", own, "Renamed", "CI watcher: An agent in \u201cRenamed\u201d changed its goal, steering and memory")
+
+	byHand()
+	look("a person's save of the change", own, "")
 }

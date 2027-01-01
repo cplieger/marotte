@@ -597,8 +597,9 @@ export interface Bot {
   /** Rules are the Bot's rules in the user's order, each its spec beside the engine's status. */
   rules?: Rule[];
   /**
-   * MadeBy is the agent that set the Bot up before its start, and ChangedBy the one that changed it last since; a
-   * person's save takes ChangedBy away.
+   * MadeBy is the agent that set the Bot up before its start. ChangedBy is the one that saved it last, with the same At
+   * when that was the save that made it; while it is there no request is approved unattended, and a person's save
+   * takes it away.
    */
   made_by?: BotAgent;
   changed_by?: BotAgent;

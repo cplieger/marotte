@@ -408,7 +408,12 @@ func writeBotSave(
 	var w botWrite
 	var refused error
 	write := marotte.BotWriter(func(c *marotte.Chat, _ bool) bool {
-		return s != nil && putBotSave(c, s, &w)
+		if s == nil {
+			return false
+		}
+		wrote := putBotSave(c, s, &w)
+		now := c.BotView()
+		return s.sign(c, read.Started, diffBotViews(read, &now)) || wrote
 	})
 	if _, err := chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists || c.Bot == nil {
@@ -418,12 +423,6 @@ func writeBotSave(
 		wrote := write(c, exists)
 		now := c.BotView()
 		w.changes = diffBotViews(read, &now)
-		if s != nil {
-			b := *c.Bot
-			if s.sign(&b, read.Started, w.changes, time.Now().UnixMilli()) {
-				c.Bot, wrote = &b, true
-			}
-		}
 		w.version = c.Bot.SpecVersion
 		w.chain = c.SessionChain()
 		rec := *c

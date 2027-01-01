@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/marotte"
@@ -101,24 +102,27 @@ func limitAgent(ctx context.Context, roles *botRoles, cur *marotte.Chat, s *botS
 	return nil
 }
 
-// sign notes who saved b, whose changes are changes: an agent's on a Bot that has not started makes it, a later one
-// changes it, and a person's save takes that away. It reports whether it wrote.
-func (s *botSave) sign(b *marotte.Bot, started bool, changes botChanges, now int64) bool {
+// sign notes who saved c's Bot: an agent whose save changed it, or found a draft no agent had made, and a person's save
+// takes that away. It reports whether it wrote.
+func (s *botSave) sign(c *marotte.Chat, started bool, changes botChanges) bool {
+	b := *c.Bot
 	switch {
 	case s.maker == nil:
-		was := b.ChangedBy
 		b.ChangedBy = nil
-		return was != nil
-	case started && len(changes) == 0, !started && b.MadeBy != nil:
+		if c.Bot.ChangedBy == nil {
+			return false
+		}
+	case len(changes) == 0 && (started || b.MadeBy != nil):
 		return false
-	}
-	by := s.maker.BotAgent
-	by.At = now
-	if started {
+	default:
+		by := s.maker.BotAgent
+		by.At = time.Now().UnixMilli()
 		b.ChangedBy = &by
-	} else {
-		b.MadeBy = &by
+		if !started && b.MadeBy == nil {
+			b.MadeBy = &by
+		}
 	}
+	c.Bot = &b
 	return true
 }
 
