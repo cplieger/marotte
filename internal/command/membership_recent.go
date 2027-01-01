@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/watched"
 )
 
 // recentExpiryRetry is how long RunRecentExpiry waits after a failed write before it tries again.
@@ -55,7 +55,7 @@ func (m *Membership) RunRecentExpiry(ctx context.Context) {
 	}
 	var retryAt time.Time
 	for {
-		watched.Turned(ctx)
+		beat.Turned(ctx)
 		if retryAt.IsZero() {
 			retryAt = m.applyStaleWindow(ctx)
 		}
@@ -101,7 +101,7 @@ func (m *Membership) sleepRecent(ctx context.Context, due time.Time, armed bool)
 	select {
 	case <-ctx.Done():
 		return sleepEnded
-	case <-watched.Tick(ctx):
+	case <-beat.Tick(ctx):
 		return sleepWoken
 	case <-m.recentWake:
 		return sleepWoken

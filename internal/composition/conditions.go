@@ -16,7 +16,9 @@ import (
 // read-only means it.
 func ownFolders(cfg *Config) []conditions.Folder {
 	all := []conditions.Folder{
-		{ID: "config", Path: cfg.ConfigDir}, {ID: "home", Path: os.Getenv("HOME")}, {ID: "kiro_home", Path: workspace.KiroHome()},
+		{ID: "config", Path: cfg.ConfigDir},
+		{ID: "home", Path: os.Getenv("HOME")},
+		{ID: "kiro_home", Path: workspace.KiroHome()},
 		{ID: "uploads", Path: marotte.DefaultUploadDir},
 	}
 	if dir, err := cfg.Tools.use(); err == nil && dir != "" {
@@ -25,18 +27,21 @@ func ownFolders(cfg *Config) []conditions.Folder {
 	return all
 }
 
+// isShut says that a file of db does not open, which err knows, for another reason than a loss. That has a condition.
+func isShut(db *store.DB, err func() error) func() bool {
+	return func() bool { return err() != nil && !db.Lost() }
+}
+
 // watchConditions looks at all that can be wrong with marotte once, and returns what goes on looking. The page is told of
 // each change.
-func watchConditions(ctx context.Context, cfg *Config, db *store.DB, backups *chatBackups, own *ownLoops, tell func(context.Context, marotte.ServerEvent)) (*conditions.Watch, error) {
+func watchConditions(ctx context.Context, cfg *Config, db *store.DB, backups *chatBackups, own *ownLoops, tell func(context.Context, marotte.ServerEvent)) *conditions.Watch {
 	folders := ownFolders(cfg)
-	w, err := conditions.NewWatch(
+	w := conditions.NewWatch(
 		func(ctx context.Context) {
 			tell(ctx, marotte.NewEvent(marotte.EventConditionsChanged, "", marotte.ConditionsChangedPayload{}))
 		},
-		db.Conditions, db.Keys().Conditions, db.Setup().Unconfirmed, backups.wrong, conditions.Folders(folders...), own.wrong)
-	if err != nil {
-		return nil, err
-	}
+		db.Conditions, db.Keys().Conditions, db.Setup().Unconfirmed, backups.wrong, conditions.Folders(folders...), own.wrong,
+	)
 	ids := map[string][]string{conditions.SubjectFile: db.Files()}
 	for _, f := range folders {
 		ids[conditions.SubjectFolder] = append(ids[conditions.SubjectFolder], f.ID)
@@ -46,5 +51,5 @@ func watchConditions(ctx context.Context, cfg *Config, db *store.DB, backups *ch
 	}
 	obs.ReadConditions(func(context.Context) ([]health.Condition, map[string][]string, error) { return own.now(w), ids, nil })
 	w.Again(ctx)
-	return w, nil
+	return w
 }

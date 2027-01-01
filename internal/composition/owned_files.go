@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/cplieger/marotte/internal/watched"
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 const toolsManifestName = "tools.json"
@@ -25,7 +25,7 @@ func startToolsWatch(ctx context.Context, tools *toolsSlot) (stop func()) {
 				return
 			case <-ticker.C:
 				tools.tick(ctx)
-				watched.Turned(ctx)
+				beat.Turned(ctx)
 			}
 		}
 	})

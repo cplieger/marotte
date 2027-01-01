@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/conditions"
-	"github.com/cplieger/marotte/internal/watched"
 )
 
 // The names of marotte's jobs that somebody counts on, in /healthz and /metrics.
@@ -58,27 +58,28 @@ type ownLoops struct {
 	since map[string]time.Time
 }
 
-func newOwnLoops() (*ownLoops, error) {
+// newOwnLoops panics over a lease in the table above that health does not take.
+func newOwnLoops() *ownLoops {
 	// The verdict of all is asked nowhere: /healthz has a check for each, and the log a line for each.
 	all, err := health.NewLoops(health.NewStatus(health.WithLogger(slog.New(slog.DiscardHandler))), health.LoopsOptions{})
 	if err != nil {
-		return nil, err
+		panic(err)
 	}
 	o := &ownLoops{all: all, by: map[string]*health.Loop{}, since: map[string]time.Time{}}
 	for _, j := range ownJobs {
 		lp, err := all.Add(j.id, j.lease)
 		if err != nil {
-			return nil, err
+			panic(err)
 		}
 		lp.Beat() // none hangs before it has begun
 		o.by[j.id] = lp
 	}
-	return o, nil
+	return o
 }
 
 // watch gives the loop that runs on the answer to the lease of job.
 func (o *ownLoops) watch(ctx context.Context, job string) context.Context {
-	return watched.With(ctx, o.by[job])
+	return beat.With(ctx, o.by[job])
 }
 
 // run holds the loops to their leases until ctx ends.

@@ -8,17 +8,14 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/conditions"
-	"github.com/cplieger/marotte/internal/watched"
 )
 
 // A job that hangs is named by /healthz, /metrics and the page, and one that waits for its next turn is none.
 func TestOwnLoops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		own, err := newOwnLoops()
-		if err != nil {
-			t.Fatal(err)
-		}
+		own := newOwnLoops()
 		ctx, stop := context.WithCancel(t.Context())
 		go own.run(ctx)
 		var hangs atomic.Value
@@ -29,18 +26,15 @@ func TestOwnLoops(t *testing.T) {
 					select {
 					case <-ctx.Done():
 						return
-					case <-watched.Tick(ctx):
+					case <-beat.Tick(ctx):
 						if j.id != hangs.Load() {
-							watched.Turned(ctx)
+							beat.Turned(ctx)
 						}
 					}
 				}
 			}()
 		}
-		w, err := conditions.NewWatch(nil, own.wrong)
-		if err != nil {
-			t.Fatal(err)
-		}
+		w := conditions.NewWatch(nil, own.wrong)
 		red := func() (why []string) {
 			for _, c := range own.checks() {
 				if !c.Signal.Healthy() {

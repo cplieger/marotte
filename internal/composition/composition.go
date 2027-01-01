@@ -29,6 +29,7 @@ import (
 	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
@@ -59,7 +60,6 @@ import (
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/version"
-	"github.com/cplieger/marotte/internal/watched"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -171,10 +171,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
-	own, err := newOwnLoops()
-	if err != nil {
-		return nil, err
-	}
+	own := newOwnLoops()
 
 	// Backgrounded: the listener binds first, so a first-boot download is an unready verdict rather
 	// than a missing server. Below Install because its early returns log synchronously.
@@ -356,10 +353,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, err
 	}
 	obs.ReadChatBackup(backups.failing)
-	watch, err := watchConditions(ctx, cfg, db, backups, own, h.Broadcast)
-	if err != nil {
-		return nil, err
-	}
+	watch := watchConditions(ctx, cfg, db, backups, own, h.Broadcast)
 	key.seen = watch.Again
 	stopKeyLook := runBackground(own.watch(appCtx, loopKeyFile), "key file", key.run)
 	stopConditions := runBackground(own.watch(appCtx, loopConditions), "what is wrong with marotte", watch.Run)
@@ -466,8 +460,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithToolCatalogURL(catalogURL),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
-		server.WithChatsUnavailable(func() bool { return db.Err() != nil && !db.Lost() }),
-		server.WithSetupUnavailable(func() bool { return db.Setup().Err() != nil && !db.Lost() }),
+		server.WithChatsUnavailable(isShut(db, db.Err)),
+		server.WithSetupUnavailable(isShut(db, db.Setup().Err)),
 		server.WithConditions(func() []health.Condition { return own.now(watch) }, slices.Concat(watch.Checks(), own.checks())),
 		server.WithStartFresh(func(ctx context.Context) error { return startFresh(ctx, db, again) }),
 		server.WithAuthUnavailable(h.SignInRefused),
@@ -1214,8 +1208,8 @@ func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runti
 			select {
 			case <-confirmed:
 				waits = false
-			case <-watched.Tick(bctx):
-				watched.Turned(bctx)
+			case <-beat.Tick(bctx):
+				beat.Turned(bctx)
 			case <-bctx.Done():
 				return
 			}

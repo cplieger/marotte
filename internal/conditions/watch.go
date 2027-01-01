@@ -2,6 +2,7 @@ package conditions
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"sync"
@@ -9,7 +10,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/health/v2"
-	"github.com/cplieger/marotte/internal/watched"
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 // Every is how often Run looks.
@@ -41,12 +42,12 @@ type seen struct {
 }
 
 // NewWatch makes one. It has seen nothing until the first Again.
-func NewWatch(changed func(context.Context), looks ...Look) (*Watch, error) {
+func NewWatch(changed func(context.Context), looks ...Look) *Watch {
 	said, err := health.NewConditionLog(Codes, health.ConditionLogOptions{Detail: Detail})
 	if err != nil {
-		return nil, err
+		panic(err) // the options above are not what health takes
 	}
-	return &Watch{changed: changed, said: said, looks: looks}, nil
+	return &Watch{changed: changed, said: said, looks: looks}
 }
 
 // Now is what the last look found, and when it was.
@@ -70,7 +71,7 @@ func (w *Watch) Run(ctx context.Context) {
 			return
 		case <-tick.C:
 			w.Again(ctx)
-			watched.Turned(ctx)
+			beat.Turned(ctx)
 		}
 	}
 }
@@ -81,16 +82,18 @@ func (w *Watch) Again(ctx context.Context) {
 	defer w.mu.Unlock()
 	var all []health.Condition
 	var unasked []string
-	why := ""
+	var closed []error
 	for _, look := range w.looks {
 		wrong, open, err := look(ctx)
 		if ctx.Err() != nil {
 			return // marotte stops, and nobody could say anything
 		}
 		all, unasked = append(all, wrong...), append(unasked, open...)
-		if err != nil {
-			why += err.Error() + "\n"
-		}
+		closed = append(closed, err)
+	}
+	why := ""
+	if err := errors.Join(closed...); err != nil {
+		why = err.Error()
 	}
 	if why != w.why && why != "" {
 		slog.Warn("something of what can be wrong cannot be asked now, so what was known of it stands", "codes", unasked, "error", why)

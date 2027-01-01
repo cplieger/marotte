@@ -3,9 +3,10 @@ package forges
 import (
 	"context"
 	"errors"
-	"github.com/cplieger/marotte/internal/watched"
 	"log/slog"
 	"time"
+
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 // keeperInterval is how often the keeper starts a pass.
@@ -31,13 +32,13 @@ func (k *Keeper) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		k.pass(ctx)
-		watched.Turned(ctx)
+		beat.Turned(ctx)
 		for waits := true; waits; {
 			select {
 			case <-ctx.Done():
 				return
-			case <-watched.Tick(ctx):
-				watched.Turned(ctx)
+			case <-beat.Tick(ctx):
+				beat.Turned(ctx)
 			case <-tick.C:
 				waits = false
 			}

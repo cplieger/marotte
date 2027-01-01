@@ -44,10 +44,7 @@ func TestWatch(t *testing.T) {
 	var unasked []string
 	var why error
 	told := 0
-	w, err := NewWatch(func(context.Context) { told++ }, func(context.Context) ([]health.Condition, []string, error) { return wrong, unasked, why })
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := NewWatch(func(context.Context) { told++ }, func(context.Context) ([]health.Condition, []string, error) { return wrong, unasked, why })
 	red := func() (names []string) {
 		for _, c := range w.Checks() {
 			if !c.Signal.Healthy() {
@@ -56,7 +53,7 @@ func TestWatch(t *testing.T) {
 		}
 		return names
 	}
-	look := func(name string, want []string, wantRed []string, wantTold int) {
+	look := func(name string, want, wantRed []string, wantTold int) {
 		t.Helper()
 		w.Again(t.Context())
 		all, at := w.Now()

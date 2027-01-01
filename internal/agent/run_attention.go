@@ -18,9 +18,9 @@ import (
 
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/watched"
 	"github.com/cplieger/marotte/internal/workflow"
 )
 
@@ -241,7 +241,7 @@ func (a *runAttention) loop(ctx context.Context, done <-chan struct{}) {
 			return
 		case <-t.C:
 			a.tick()
-			watched.Turned(ctx)
+			beat.Turned(ctx)
 		}
 	}
 }

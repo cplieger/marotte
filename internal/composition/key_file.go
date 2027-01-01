@@ -12,9 +12,9 @@ import (
 
 	"github.com/cplieger/go/core/envx"
 	"github.com/cplieger/go/ownersock"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
-	"github.com/cplieger/marotte/internal/watched"
 )
 
 // AdminCommand is the subcommand for what only the server's owner decides. It asks the marotte that runs.
@@ -90,7 +90,7 @@ func (k *keyFile) run(ctx context.Context) {
 			return
 		case <-every.C:
 			k.look(ctx)
-			watched.Turned(ctx)
+			beat.Turned(ctx)
 		}
 	}
 }

@@ -2,10 +2,11 @@ package kirosession
 
 import (
 	"context"
-	"github.com/cplieger/marotte/internal/watched"
 	"log/slog"
 	"maps"
 	"time"
+
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 // Holder is a record that names KAS sessions marotte will load again. An error means it could not name everything it
@@ -59,9 +60,9 @@ func (s *OrphanSweep) Run(ctx context.Context, gate <-chan struct{}) {
 			return
 		case <-ticker.C:
 			s.once(ctx)
-		case <-watched.Tick(ctx):
+		case <-beat.Tick(ctx):
 		}
-		watched.Turned(ctx)
+		beat.Turned(ctx)
 	}
 }
 

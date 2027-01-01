@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
-	"github.com/cplieger/marotte/internal/watched"
 )
 
 // PurgeResult reports one pass; the scheduler times its next wake-up from it. NextDeadline is the
@@ -169,15 +169,15 @@ func (p *PurgeScheduler) loop(ctx context.Context) {
 		case <-p.stopCh:
 			stopTimer(timer)
 			return
-		case <-watched.Tick(ctx):
-			watched.Turned(ctx)
+		case <-beat.Tick(ctx):
+			beat.Turned(ctx)
 			continue
 		case <-p.triggerCh:
 		case <-timerC:
 		}
 		stopTimer(timer)
 		timer, timerC = p.purgeAndReschedule(ctx)
-		watched.Turned(ctx)
+		beat.Turned(ctx)
 	}
 }
 

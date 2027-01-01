@@ -1,6 +1,6 @@
-// Package watched lets a loop show that it still turns, so /healthz can name one that hangs. Whoever starts the loop puts
+// Package beat lets a loop show that it still turns, so /healthz can name one that hangs. Whoever starts the loop puts
 // its health.Loop into the context; without one everything here does nothing.
-package watched
+package beat
 
 import (
 	"context"
