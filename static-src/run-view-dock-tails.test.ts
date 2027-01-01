@@ -187,6 +187,37 @@ describe("an in-flight step the pane does not show", () => {
   });
 });
 
+describe("a step whose model fell back", () => {
+  it("names both models on its page as soon as the switch arrives", async () => {
+    showOnlyView(runView);
+    showRun(WF);
+    refreshRun(WF);
+    await flush();
+    openRunTurn(WF, {
+      id: "t-b-0",
+      turn: "t-b",
+      lane: "",
+      kind: "turn_open",
+      payload: { source: "workflow_step", node_path: `${WF}:b`, n: 1 },
+      seq: 0,
+      ts: 0,
+    });
+    const facts = (): string => runView.querySelector(".ev-d-facts")?.textContent ?? "";
+    expect(facts()).not.toContain("fell back from");
+    appendRunEntry(WF, {
+      id: "t-b-1",
+      turn: "t-b",
+      lane: "",
+      kind: "model_fallback",
+      payload: { from: "model-a", to: "model-b", scope: "session", trigger: "refusal" },
+      seq: 1,
+      ts: 1,
+    });
+    await flush();
+    expect(facts()).toContain("model-b, fell back from model-a");
+  });
+});
+
 // Each case reads a run of its own: a shown run's tail cells outlive `forgetRun`.
 function readWithOpenEntry(wf: string): unknown {
   const read = runRead(wf) as { step_starts: Record<string, Record<string, unknown>> };

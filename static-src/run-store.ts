@@ -6,7 +6,7 @@ import { apiGetOrError, apiGetTyped } from "./api-client.js";
 import { createMirror } from "./mirror.js";
 import { nodePathKey, nodePathSegment } from "./run-node-key.js";
 import { forgetSubject, observeStamp } from "./subject-versions.js";
-import { turnOpenOf, type TurnSource } from "./turns.js";
+import { appliedFallback, payloadOf, turnOpenOf, type TurnSource } from "./turns.js";
 import { settleWorkflowMessages, turnsInOrder } from "./workflow-delivery.js";
 import { forgetStepTails, seedStepTails } from "./run-step-tail.js";
 import {
@@ -1859,7 +1859,18 @@ interface RunLog {
   /** One version per step path, beside the state cells rather than inside them: a step's entries
    *  and the run's tree move on different clocks, and a frame repaints only its own step's readers. */
   pathVersions: Map<string, Signal<number>>;
+  /** The model switch in force per step path, replaced whole when one moves, so a page reads it without
+   *  waking on a step's text. */
+  switches: Signal<StepModelSwitches>;
 }
+
+/** A model that took over a step, and the one before it. */
+export interface StepModelSwitch {
+  readonly from: string;
+  readonly to: string;
+}
+
+export type StepModelSwitches = ReadonlyMap<string, StepModelSwitch>;
 
 const runLogs = new Map<string, RunLog>();
 
@@ -1872,6 +1883,7 @@ function log(workflowID: string): RunLog {
       holes: new Set(),
       byPath: new Map(),
       pathVersions: new Map(),
+      switches: signal<StepModelSwitches>(new Map()),
     };
     runLogs.set(workflowID, l);
   }
@@ -1896,6 +1908,53 @@ function bumpLog(workflowID: string, turnID: string): void {
     const c = pathCell(l, path);
     c.value = c.peek() + 1;
   }
+}
+
+/** The switch a step's held turns leave in force: the newest of the step itself, never its sub-agents', and one
+ *  for a single turn only while that turn is the newest. */
+function switchOf(l: RunLog, nodePath: string): StepModelSwitch | undefined {
+  const ids = l.byPath.get(nodePath) ?? [];
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const entries = l.turns.get(ids[i] ?? "")?.entries ?? [];
+    for (let j = entries.length - 1; j >= 0; j--) {
+      const e = entries[j];
+      const p = e === undefined ? undefined : payloadOf(e, "model_fallback");
+      if (
+        e === undefined ||
+        p === undefined ||
+        (e.lane ?? "") !== "" ||
+        !appliedFallback(e) ||
+        p.to === p.from
+      ) {
+        continue;
+      }
+      if (i === ids.length - 1 || p.scope === "session") {
+        return { from: p.from, to: p.to ?? "" };
+      }
+    }
+  }
+  return undefined;
+}
+
+function noteSwitch(l: RunLog, nodePath: string): void {
+  const held = l.switches.peek();
+  const was = held.get(nodePath);
+  const now = switchOf(l, nodePath);
+  if (was?.from === now?.from && was?.to === now?.to) {
+    return;
+  }
+  const next = new Map(held);
+  if (now === undefined) {
+    next.delete(nodePath);
+  } else {
+    next.set(nodePath, now);
+  }
+  l.switches.value = next;
+}
+
+/** The model switches of a run's steps by node path, tracked: only steps whose log this page holds have one. */
+export function runStepSwitches(workflowID: string): StepModelSwitches {
+  return log(workflowID).switches.value;
 }
 
 /** Subscribe to one step's turns, in the order they opened: a frame of another step does not
@@ -2041,6 +2100,7 @@ export function openRunTurn(workflowID: string, entry: Entry): void {
     });
     ids.splice(near < 0 ? ids.length : near, 0, entry.turn);
     l.byPath.set(path, ids);
+    noteSwitch(l, path);
   }
   stampRunTurn(workflowID, entry.turn, state);
   bumpLog(workflowID, entry.turn);
@@ -2070,6 +2130,9 @@ export function appendRunEntry(workflowID: string, entry: Entry): void {
     return;
   }
   state.entries.push(entry);
+  if (entry.kind === "model_fallback") {
+    noteSwitch(l, turnOpenOf(state)?.node_path ?? "");
+  }
   if (entry.kind === "steer") {
     logObserver?.steer(workflowID, turnOpenOf(state)?.node_path ?? "", entry);
   }

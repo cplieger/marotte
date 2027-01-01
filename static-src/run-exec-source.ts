@@ -11,6 +11,8 @@ import {
   resumeSentence,
   type RunNode,
   type RunState,
+  type StepModelSwitch,
+  type StepModelSwitches,
   stopSentence,
   autoResumeStopSentence,
 } from "./run-store.js";
@@ -276,6 +278,13 @@ function modelView(node: RunNode): { model: string | undefined; notOffered: stri
   return { model, notOffered: undefined };
 }
 
+/** The Model fact: the model the step runs or ran on, and the one it fell back from. */
+function modelFact(node: RunNode, switched: StepModelSwitch | undefined): string | undefined {
+  return switched === undefined
+    ? modelView(node).model
+    : `${switched.to}, fell back from ${switched.from}`;
+}
+
 function pinnedModelFact(node: RunNode): string | undefined {
   const { model, notOffered } = modelView(node);
   if (notOffered === undefined) {
@@ -294,6 +303,7 @@ function stepFacts(
   plan: PlanEntry | undefined,
   watch: WatchResult | undefined,
   include: Include | undefined,
+  switched: StepModelSwitch | undefined,
 ): ExecFact[] {
   const facts: ExecFact[] = [];
   const add = (label: string, value: string | undefined, mono = false): void => {
@@ -302,7 +312,7 @@ function stepFacts(
     }
   };
   add("Agent", node.agentName);
-  add("Model", modelView(node).model);
+  add("Model", modelFact(node, switched));
   add("Pinned model", pinnedModelFact(node));
   add("Effort", node.effortLevel);
   // KAS's own statement of WHY the node ended, which is different information from its status: a
@@ -410,6 +420,7 @@ function subtitleOf(
   watch: WatchResult | undefined,
   done: boolean,
   detail: string | undefined,
+  switched: StepModelSwitch | undefined,
 ): string {
   const bits: string[] = [];
   if (kind === "repeat") {
@@ -437,7 +448,9 @@ function subtitleOf(
       bits.push(node.agentName);
     }
     const { model, notOffered } = modelView(node);
-    if (model !== undefined) {
+    if (switched !== undefined) {
+      bits.push(switched.to, `fell back from ${switched.from}`);
+    } else if (model !== undefined) {
       bits.push(model);
     }
     if (notOffered !== undefined) {
@@ -490,6 +503,7 @@ interface FoldContext {
   /** Whether the server flagged the running run's open step turns silent (`silent_since`). */
   silent: boolean;
   ends: StepEnds;
+  switches: StepModelSwitches;
   /** How many paused steps of the whole tree carry each node id. */
   pausedIDs: ReadonlyMap<string, number>;
   /** Each state node's last fold, valid while every input above but `ends` is unchanged. */
@@ -518,6 +532,7 @@ export interface ExecFoldMemo {
     asked: AskedSteps;
     pausedIDs: ReadonlyMap<string, number>;
     ends: StepEnds;
+    switches: StepModelSwitches;
     catalog: number;
     held: WeakMap<RunNode, HeldFold>;
   };
@@ -569,6 +584,7 @@ function heldFolds(
     last.plan === plan &&
     last.catalog === catalog &&
     last.run === ctx.run &&
+    last.switches === ctx.switches &&
     sameAsked(last.asked, ctx.asked) &&
     sameCounts(last.pausedIDs, ctx.pausedIDs);
   const held = reuse ? last.held : new WeakMap<RunNode, HeldFold>();
@@ -581,6 +597,7 @@ function heldFolds(
       asked: ctx.asked,
       pausedIDs: ctx.pausedIDs,
       ends: ctx.ends,
+      switches: ctx.switches,
       catalog,
       held,
     };
@@ -809,11 +826,12 @@ function foldNode(node: RunNode, ctx: FoldContext, at: Placed): ExecNode {
       ? watchResult(node.capturedOutput)
       : undefined;
   const detail = pendingEnd?.text ?? heldLaneText(node, kind, ctx.run);
-  const sub = subtitleOf(node, kind, plan, watch, settled(state), detail);
+  const switched = ctx.switches.get(address);
+  const sub = subtitleOf(node, kind, plan, watch, settled(state), detail, switched);
   if (sub !== "") {
     out.subtitle = sub;
   }
-  const facts = stepFacts(node, plan, watch, include);
+  const facts = stepFacts(node, plan, watch, include, switched);
   if (facts.length > 0) {
     out.facts = facts;
   }
@@ -979,6 +997,9 @@ function planNotice(u: RunPlanUpdate): { text: string; failed: boolean } {
   };
 }
 
+/** One object, since the memo compares the map it folded with by identity. */
+const NO_SWITCHES: StepModelSwitches = new Map();
+
 /** Fold KAS's `inspect` reply into the exec view's model. With a `memo`, every node whose inputs
  *  did not move since that memo's last fold is the same object it was then. */
 export function runToExec(
@@ -988,6 +1009,7 @@ export function runToExec(
   focus = "",
   ends: StepEnds = new Map(),
   memo?: ExecFoldMemo,
+  switches: StepModelSwitches = NO_SWITCHES,
 ): ExecRun {
   // A sequence root is a container KAS names after the workflow itself, so its children are the
   // run's real top level (one group around everything is an indent for no information). The plan's
@@ -1000,6 +1022,7 @@ export function runToExec(
     run: state.status ?? "unknown",
     silent: state.status === "running" && state.silentSince !== undefined,
     ends,
+    switches,
     pausedIDs: countPausedSteps(root),
   };
   const ctx: FoldContext = { ...whole, ...heldFolds(memo, whole, plan) };
