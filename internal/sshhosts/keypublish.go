@@ -327,12 +327,13 @@ func (t *keyTx) stagingWhole() bool {
 	return true
 }
 
-// generateStage is step 2's Generate: ssh-keygen writes id and id.pub into k, the child's working directory.
+// generateStage is step 2's Generate: ssh-keygen writes id and id.pub into k, the child's working directory. P-384 is
+// OpenSSH's own default since 10.7, named here because the image's ssh-keygen is older.
 func generateStage(runner Runner, name string) keyStage {
 	return func(ctx context.Context, k *os.File) error {
 		ctx, cancel := context.WithTimeout(ctx, keygenTimeout)
 		defer cancel()
-		out, err := runner.Run(ctx, &Cmd{Bin: binKeygen, Args: []string{"-q", "-t", "ed25519", "-N", "", "-C", name, "-f", stagedPrivate}, Dir: k})
+		out, err := runner.Run(ctx, &Cmd{Bin: binKeygen, Args: []string{"-q", "-t", "ecdsa", "-b", "384", "-N", "", "-C", name, "-f", stagedPrivate}, Dir: k})
 		if err != nil {
 			return fmt.Errorf("ssh-keygen: %w", err)
 		}
