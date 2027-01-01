@@ -340,9 +340,8 @@ export function initLoginModal(onLoggedIn: () => void): void {
   const ssoSubmit = byId<HTMLButtonElement>("modal-sso-submit");
   const providerInput = byId<HTMLInputElement>("modal-provider");
   const regionInput = byId<HTMLInputElement>("modal-region");
-  const keyForm = byId<HTMLDivElement>("modal-key-form");
+  const keyForm = byId<HTMLFormElement>("modal-key-form");
   const keyInput = byId<HTMLInputElement>("modal-api-key");
-  const keySubmit = byId<HTMLButtonElement>("modal-key-submit");
   const status = byId<HTMLDivElement>("modal-status");
   const modal = $.loginModal;
   holdUnsaved(
@@ -397,12 +396,9 @@ export function initLoginModal(onLoggedIn: () => void): void {
       onLoggedIn();
     });
   };
-  keySubmit.addEventListener("click", sendKey);
-  keyInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      sendKey();
-    }
+  keyForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendKey();
   });
 
   const submit = (): void => {

@@ -1731,7 +1731,7 @@
                     <span class="settings-save-status sr-only" data-save-status="bridge_env" aria-live="polite"></span>
                   </div>
                   <input type="text" id="bridge-env" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="BUILDKITE_AGENT_TOKEN" aria-describedby="bridge-env-hint">
-                  <p class="section-hint" id="bridge-env-hint">marotte keeps variables of its container that look like passwords, such as names ending in <code>_TOKEN</code>, from kiro-cli, the agent's commands, git and ssh. Name the ones they may read, separated by commas. kiro-cli gets them after the agent engine restarts.</p>
+                  <p class="section-hint" id="bridge-env-hint">marotte keeps variables of its container that look like passwords, such as names ending in <code>_TOKEN</code>, from kiro-cli, the agent's commands, git and ssh. Name the ones they may read, separated by commas. git and ssh get them at once.</p>
                 </div>
               </div>
               <div class="section-option section-option-fixed">
@@ -1741,7 +1741,7 @@
                     <span class="settings-save-status sr-only" data-save-status="acp_args" aria-live="polite"></span>
                   </div>
                   <input type="text" id="acp-args" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="-v" aria-describedby="acp-args-hint">
-                  <p class="section-hint" id="acp-args-hint">Added to <code>kiro-cli acp</code>, separated by spaces, after the agent engine restarts. When kiro-cli does not start with them, marotte leaves them out.</p>
+                  <p class="section-hint" id="acp-args-hint">Added to <code>kiro-cli acp</code>, separated by spaces. When kiro-cli does not start with them, marotte leaves them out.</p>
               <p class="section-hint field-error hidden" id="acp-args-left-out" role="status">kiro-cli did not start with these flags, so the agent engine runs without them. Change them to try again.</p>
                 </div>
               </div>
@@ -2350,11 +2350,11 @@
       <input id="modal-region" class="modal-input" type="text" autocomplete="off" aria-label="Region" placeholder="Region, for example us-east-1">
       <button type="button" id="modal-sso-submit" class="modal-btn modal-btn-accent">Connect</button>
     </div>
-    <div id="modal-key-form" class="hidden">
+    <form id="modal-key-form" class="hidden" autocomplete="off" novalidate>
       <input id="modal-api-key" class="modal-input" type="password" autocomplete="off" aria-label="API key" aria-describedby="modal-api-key-hint" placeholder="Kiro API key">
       <p id="modal-api-key-hint" class="modal-hint">marotte stores the key encrypted and signs in to Kiro with it in place of an account, in every chat, Bot and workflow.</p>
-      <button type="button" id="modal-key-submit" class="modal-btn modal-btn-accent">Sign in with the key</button>
-    </div>
+      <button type="submit" id="modal-key-submit" class="modal-btn modal-btn-accent">Sign in with the key</button>
+    </form>
     <div id="modal-status" class="modal-status"></div>
   </div>
 

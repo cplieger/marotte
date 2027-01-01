@@ -1151,11 +1151,14 @@ function excepted(el: HTMLElement, family: Family, at: string): boolean {
   return except !== undefined && except.at.some((a) => a === at) && el.matches(except.selector);
 }
 
-/** Wholly on screen, so a press at each of its target's edges can land. */
+/** Wholly on screen, so a press at each of its target's edges can land. What has scrolled half under the page's
+ *  sticky header is as little on screen as what lies below the fold. */
 function onScreen(el: HTMLElement): boolean {
   const r = targetRect(el);
+  const header = el.closest(".page-shell")?.querySelector(".page-header");
+  const top = header && !header.contains(el) ? header.getBoundingClientRect().bottom : 0;
   return (
-    r.left >= 0 && r.top >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight
+    r.left >= 0 && r.top >= top && r.right <= window.innerWidth && r.bottom <= window.innerHeight
   );
 }
 

@@ -32,8 +32,8 @@ beforeAll(async () => {
     '<input id="modal-provider"><input id="modal-region">' +
     '<button type="button" id="modal-sso-submit" class="modal-btn">Connect</button></div>' +
     '<button type="button" id="modal-login-key" class="modal-btn">Use an API key</button>' +
-    '<div id="modal-key-form" class="hidden"><input id="modal-api-key" type="password">' +
-    '<button type="button" id="modal-key-submit" class="modal-btn">Sign in with the key</button></div>' +
+    '<form id="modal-key-form" class="hidden"><input id="modal-api-key" type="password">' +
+    '<button type="submit" id="modal-key-submit" class="modal-btn">Sign in with the key</button></form>' +
     '<div id="modal-status"></div></div>';
   document.body.append(host);
   onLoggedIn = vi.fn<() => void>();

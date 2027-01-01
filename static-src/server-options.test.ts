@@ -7,8 +7,8 @@ import type { EngineStatus } from "./wire/types.gen.js";
 
 const patches: Partial<EffectiveSettings>[] = [];
 let answer: EffectiveSettings | null = null;
-vi.mock("./persist.js", async (original) => ({
-  ...(await original<typeof Persist>()),
+vi.mock("./persist.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof Persist>()),
   patchSettings: (p: Partial<EffectiveSettings>) => {
     patches.push(p);
     return Promise.resolve(null);
