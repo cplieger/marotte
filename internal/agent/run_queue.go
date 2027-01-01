@@ -1338,7 +1338,9 @@ func (r *turnRegistry) carryStopLocked(
 			t.stopped = true
 		}
 		return command.RunStop{Arm: command.StopQuiet, Stop: stop}, nil
-	case stopRunning, stopRun, stopSession:
+	case stopSession:
+		return command.RunStop{Arm: command.StopSession, Stop: r.requestStopLocked(lc, token, cause)}, nil
+	case stopRunning, stopRun:
 	}
 	return command.RunStop{Arm: command.StopCancel, Stop: r.requestStopLocked(lc, token, cause)}, nil
 }
