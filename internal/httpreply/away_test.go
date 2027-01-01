@@ -28,6 +28,11 @@ func TestServerError_TellsDataThatIsAway(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
+	why := fmt.Errorf("the key: %w", sqlitestore.ErrGone)
+	if ServerError(rec, "not saved: "+why.Error()+".", why); strings.Contains(rec.Body.String(), conditions.Detail(sqlitestore.CondGone)) {
+		t.Errorf("an answer that says why already = %s", rec.Body)
+	}
+	rec = httptest.NewRecorder()
 	if ServerError(rec, "the chat could not be saved", errors.New("a bug")); rec.Code != http.StatusInternalServerError {
 		t.Errorf("another error = %d, want 500", rec.Code)
 	}

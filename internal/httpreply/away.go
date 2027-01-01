@@ -2,6 +2,7 @@ package httpreply
 
 import (
 	"cmp"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -38,12 +39,22 @@ func WriteAway(w http.ResponseWriter, clientMsg string, err error) bool {
 		return false
 	}
 	slog.Warn("httpreply: marotte's data or its key file is away", "code", code, "client_msg", clientMsg, "error", err)
-	if clientMsg = strings.TrimRight(clientMsg, "."); clientMsg != "" {
-		says = clientMsg + ". " + says
-	}
 	RetryAway(w)
-	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, ErrorJSONWithCode(says, code))
+	httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, ErrorJSONWithCode(behind(clientMsg, says, err), code))
 	return true
+}
+
+// behind puts says behind clientMsg, unless that tells the words of err itself, which for a key file help already.
+func behind(clientMsg, says string, err error) string {
+	if clientMsg == "" {
+		return says
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if strings.Contains(clientMsg, err.Error()) {
+			return clientMsg
+		}
+	}
+	return strings.TrimRight(clientMsg, ".") + ". " + says
 }
 
 // WriteNotSaved answers a save that failed with a code of its own: 503 with the sentence that helps behind clientMsg when
@@ -51,7 +62,7 @@ func WriteAway(w http.ResponseWriter, clientMsg string, err error) bool {
 func WriteNotSaved(w http.ResponseWriter, clientMsg, code string, err error) {
 	status := http.StatusInternalServerError
 	if _, says, is := Away(err); is {
-		status, clientMsg = http.StatusServiceUnavailable, strings.TrimRight(clientMsg, ".")+". "+says
+		status, clientMsg = http.StatusServiceUnavailable, behind(clientMsg, says, err)
 		RetryAway(w)
 	}
 	httpserver.WriteJSONStatus(w, status, ErrorJSONWithCode(clientMsg, code))

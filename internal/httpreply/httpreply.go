@@ -216,8 +216,11 @@ func ServerError(w http.ResponseWriter, clientMsg string, err error) {
 }
 
 // Unavailable writes a retryable 503 with Retry-After and logs err at slog.Warn. Use for a read that failed, so the
-// caller keeps what it holds rather than reading the answer as absence.
+// caller keeps what it holds rather than reading the answer as absence. One that is Away is answered as that.
 func Unavailable(w http.ResponseWriter, clientMsg string, err error) {
+	if WriteAway(w, clientMsg, err) {
+		return
+	}
 	if err != nil {
 		slog.Warn("httpreply: unavailable", "client_msg", clientMsg, "error", err)
 	}

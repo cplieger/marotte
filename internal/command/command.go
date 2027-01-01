@@ -269,7 +269,7 @@ type errorResponse struct {
 }
 
 // writeError writes a JSON error response at the status the handler chose (a StatusError*
-// error's code and reason, else 500). A 500 behind which marotte's data or its key file is away is a 503 with the code of
+// error's code and reason, else 500). A 500 or 503 behind which marotte's data or its key file is away is a 503 with the sentence that helps and the code of
 // that as its reason.
 // rpcerr.Text (rather than err.Error()) unwraps a bridge Call's -32603
 // "Internal error" to the real cause in error.data; it is a no-op for an
@@ -284,7 +284,7 @@ func writeError(w http.ResponseWriter, err error) {
 		resp.Fields = se.fields
 	}
 	status := statusOf(err)
-	if code, says, away := httpreply.Away(err); away && status == http.StatusInternalServerError {
+	if code, says, away := httpreply.Away(err); away && (status == http.StatusInternalServerError || status == http.StatusServiceUnavailable) {
 		status, resp.Error, resp.Reason = http.StatusServiceUnavailable, says, cmp.Or(resp.Reason, code)
 		httpreply.RetryAway(w)
 	}
