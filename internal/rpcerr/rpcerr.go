@@ -205,12 +205,18 @@ const (
 
 // GatewayKeyClass reports whether name is a turn refused for a missing or rejected organization gateway key.
 func GatewayKeyClass(name string) bool {
-	return name == gatewayKeyMissingError || name == gatewayKeyRejectedError
+	return name == gatewayKeyMissingError || GatewayKeyRejected(name)
+}
+
+// GatewayKeyRejected reports whether name is the gateway's refusal of the stored key.
+func GatewayKeyRejected(name string) bool {
+	return name == gatewayKeyRejectedError
 }
 
 // knownClasses are KAS error class names worth showing a reader: the classes
 // marotte keys a remedy on, every model-call class (kascap's
-// TestModelCallClassesAreKnown), and the ones measured on real session logs. Any
+// TestModelCallClassesAreKnown), every gateway class (TestGatewayClassesAreKnown), and the ones measured on real
+// session logs. Any
 // other errorType is an unmapped error whose class name the bundle minified.
 var knownClasses = map[string]struct{}{
 	contextWindowExceededError:          {},
@@ -263,6 +269,7 @@ var knownClasses = map[string]struct{}{
 	"GatewayKeySwitchedError":           {},
 	"GatewayConfigurationError":         {},
 	"GatewayKeyFileUnreadableError":     {},
+	"GatewayKeyFileUnwritableError":     {},
 	gatewayError:                        {},
 	"GatewayAttestationError":           {},
 	"GatewayAttestationNoIdentityError": {},

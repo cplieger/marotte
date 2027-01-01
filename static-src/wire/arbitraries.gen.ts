@@ -2103,6 +2103,7 @@ const arbModel = fc.letrec<{
       key_updated_by: fc.string({ unit: "binary" }),
       key_updated_at: fc.string({ unit: "binary" }),
       key_stored: fc.boolean(),
+      key_rejected: fc.boolean(),
     },
     { requiredKeys: ["state", "url", "key_stored"] },
   ),

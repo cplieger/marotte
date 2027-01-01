@@ -3112,6 +3112,10 @@ export const decodeGovernanceGateway: Decoder<GovernanceGateway> = (v) => {
     const $v = own(o, "key_updated_at");
     if ($v !== undefined && $v !== null) out.key_updated_at = reqStr(o, "key_updated_at", "$.governance_gateway");
   }
+  {
+    const $v = own(o, "key_rejected");
+    if ($v !== undefined && $v !== null) out.key_rejected = reqBool(o, "key_rejected", "$.governance_gateway");
+  }
   return out;
 };
 

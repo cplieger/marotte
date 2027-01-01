@@ -644,6 +644,8 @@ type GovernanceGateway struct {
 	KeyUpdatedBy string `json:"key_updated_by,omitempty"`
 	KeyUpdatedAt string `json:"key_updated_at,omitempty"`
 	KeyStored    bool   `json:"key_stored"`
+	// KeyRejected is the gateway's refusal of the stored key, until the gateway accepts one or another is stored.
+	KeyRejected bool `json:"key_rejected,omitempty"`
 }
 
 // Gateway states KAS sends besides "disabled", which decodes to no gateway.

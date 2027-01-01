@@ -2818,6 +2818,8 @@ export interface GovernanceGateway {
   key_updated_by?: string;
   key_updated_at?: string;
   key_stored: boolean;
+  /** KeyRejected is the gateway's refusal of the stored key, until the gateway accepts one or another is stored. */
+  key_rejected?: boolean;
 }
 
 /** GovernanceLock is one setting someone other than the user pins. */
