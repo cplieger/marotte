@@ -1,10 +1,18 @@
-// Package version holds the build version string, stamped by the release image build.
-//
-// The -X path must be the FULL module path:
-// `-ldflags "-X github.com/cplieger/marotte/internal/version.Build=<tag>"`. The linker
-// silently discards a path matching no package, leaving the default.
+// Package version holds the build's version.
 package version
 
-// Build is the release tag the image build stamps in (e.g. "v0.8.3"). Stays
-// "dev" for a plain go build, which is how a developer build identifies itself.
-var Build = "dev"
+import (
+	"cmp"
+	"os"
+)
+
+// Command is the subcommand that prints Build and ends.
+const Command = "version"
+
+// stamped is the release tag the image build links in with `-ldflags "-X <module path>/internal/version.stamped=<tag>"`.
+// The linker silently discards a path that matches no package, which leaves "dev".
+var stamped = "dev"
+
+// Build is the release this program is, "dev" for a plain go build. BUILD_VERSION comes first: an image that is built
+// and tested before it has a number gets it as an environment variable when it is published.
+var Build = cmp.Or(os.Getenv("BUILD_VERSION"), stamped)

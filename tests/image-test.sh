@@ -23,6 +23,15 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image $IMAGE not found"
 image_path=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | sed -n 's/^PATH=//p')
 [ -n "$image_path" ] || fail "image $IMAGE sets no PATH"
 
+got=$(docker run --rm --network none -e BUILD_VERSION=v9.8.7-made-up "$IMAGE" version) || fail "the version command failed"
+[ "$got" = v9.8.7-made-up ] || fail "the version command of an image with BUILD_VERSION printed '$got'"
+got=$(docker run --rm --network none "$IMAGE" version) || fail "the version command failed"
+case "$got" in
+  dev | v[0-9]*) ;;
+  *) fail "the version command printed '$got'" ;;
+esac
+printf 'ok   the version command names the build and ends\n'
+
 # No network, so the first boot's kiro-cli download fails at once rather than fetching it. The
 # moved tools folder makes the boot's PATH differ from the image's.
 docker run -d --name "$NAME" --network none --user 1000:1000 --read-only \

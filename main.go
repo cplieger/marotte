@@ -17,6 +17,7 @@ import (
 	"github.com/cplieger/marotte/internal/composition"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/version"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 	"github.com/cplieger/web-terminal-engine/v6/osc52copy"
@@ -90,9 +91,12 @@ func runSubcommand(args []string) (code int, ran bool) {
 	switch args[0] {
 	default:
 		// The word is not repeated: it can be a secret that stands in the wrong place.
-		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s and %s\n",
-			composition.HealthCommand, composition.StoreCommand)
+		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s, %s and %s\n",
+			composition.HealthCommand, composition.StoreCommand, version.Command)
 		return 2, true
+	case version.Command:
+		fmt.Println(version.Build)
+		return 0, true
 	case forges.HelperCommand:
 		return forges.RunCredentialHelper(context.Background(), args[1:], os.Stdin, os.Stdout, os.Stderr), true
 	case composition.PathsCommand:
