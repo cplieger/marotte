@@ -82,6 +82,13 @@ func TestOwnLoops(t *testing.T) {
 				t.Errorf("%s hangs, and only %v is known", job, own.now(w))
 			}
 		}
+		w.Again(ctx) // the long look ends, and only then the job beats
+		hangs.Store("")
+		time.Sleep(conditions.Every)
+		synctest.Wait()
+		if all := own.now(w); len(all) != 0 {
+			t.Errorf("after one long look %v stands until the next", all)
+		}
 		stop()
 		synctest.Wait()
 	})

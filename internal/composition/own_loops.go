@@ -96,10 +96,11 @@ func (o *ownLoops) checks() []health.Check {
 	return checks
 }
 
-// wrong are the jobs that hang. Its check makes /healthz red, so the condition does not.
+// wrong are the jobs that hang, but for the one that looks here: only now can tell that. Its check makes /healthz red, so
+// the condition does not.
 func (o *ownLoops) wrong(context.Context) (wrong []health.Condition, unasked []string, why error) {
 	for _, j := range ownJobs {
-		if o.by[j.id].Healthy() {
+		if j.id == loopConditions || o.by[j.id].Healthy() {
 			delete(o.since, j.id)
 			continue
 		}
@@ -118,9 +119,7 @@ func stalled(job string, since time.Time) health.Condition {
 // now is what is wrong with marotte as w saw it last. That w itself hangs, it cannot say.
 func (o *ownLoops) now(w *conditions.Watch) []health.Condition {
 	all, at := w.Now()
-	if !o.by[loopConditions].Healthy() && !slices.ContainsFunc(all, func(c health.Condition) bool {
-		return c.Code == conditions.LoopStalled && c.ID == loopConditions
-	}) {
+	if !o.by[loopConditions].Healthy() {
 		all = append(slices.Clone(all), stalled(loopConditions, at))
 	}
 	return all
