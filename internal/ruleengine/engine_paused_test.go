@@ -60,6 +60,23 @@ func TestEngine_APauseTakesBackAQueuedAutomaticPrompt(t *testing.T) {
 	})
 }
 
+// Switching a rule off takes its queued automatic prompt back, as a pause of its Bot does.
+func TestEngine_ASwitchedOffRuleTakesBackItsQueuedPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		seedQueued(h)
+		h.mutate("b1", func(c *marotte.Chat) { c.Bot.Rules[0].Spec.Enabled = false })
+		h.eng.Reindex("b1")
+		synctest.Wait()
+		if got := h.notes.unqueuedRows(); !slices.Equal(got, []string{"m-1"}) {
+			t.Errorf("unqueued %v, want the queued row m-1 taken back", got)
+		}
+		h.wantDropped("after the rule was switched off", 1)
+		h.advance(time.Hour)
+		h.wantSent("an hour later", 1)
+	})
+}
+
 // A Run now press a paused Bot still delivers keeps its row: the pause takes nothing back, and its turn counts it.
 func TestEngine_APauseKeepsAQueuedRunNowPress(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

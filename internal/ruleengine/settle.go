@@ -22,8 +22,8 @@ const (
 	keepEvent verdict = iota
 	// deliveredEvent is a prompt whose turn opened: the event leaves the queue and counts as sent.
 	deliveredEvent
-	// droppedEvent is a queued prompt the user discarded before its turn, or a paused Bot's automatic event no turn
-	// took.
+	// droppedEvent is a queued prompt the user discarded before its turn, or an automatic event of a paused Bot or a
+	// rule that is off, which no turn took.
 	droppedEvent
 	// resendEvent is a prompt the last process left held on the run list, taken back to be sent again.
 	resendEvent
@@ -41,7 +41,8 @@ var errLaunchFailed = errors.New("the Bot's reply did not start")
 // settle settles what chatID's fired events handed to the chat: a queued prompt whose turn opened counts as sent,
 // one the user discarded is dropped. A Bot's first settle in a process checks every fired event against the log
 // tail and the run list, since the last process may have died between any two writes. A queued prompt whose turn
-// failed to open goes back on the retry ladder. A paused Bot's automatic events no turn took are dropped. It answers
+// failed to open goes back on the retry ladder. Automatic events of a paused Bot or a rule that is off, which no turn
+// took, are dropped. It answers
 // the record after.
 func (e *Engine) settle(ctx context.Context, chatID marotte.ChatID, c *marotte.Chat, now time.Time) (*marotte.Chat, error) {
 	taps := e.takeOpened(chatID)
@@ -118,7 +119,7 @@ type settlePlan struct {
 }
 
 // classify places each fired event the settle looks at: every one on boot, else the queued and the tapped, and
-// while the Bot is paused every automatic one (placePaused).
+// while the Bot is paused or the rule is off every automatic one (placeStopped).
 func classify(c *marotte.Chat, taps []openedPrompt, boot bool) settlePlan {
 	tapped := make(map[openedPrompt]bool, len(taps))
 	for _, t := range taps {
@@ -132,8 +133,8 @@ func classify(c *marotte.Chat, taps []openedPrompt, boot bool) settlePlan {
 			k := openedPrompt{rule: r.ID, event: q.EventID}
 			switch {
 			case q.Stage != rule.StageFired:
-			case c.Bot.Paused && q.Trigger != "":
-				plan.placePaused(k, q, rowFor(c.Run, k), tapped[k])
+			case (c.Bot.Paused || !r.Spec.Enabled) && q.Trigger != "":
+				plan.placeStopped(k, q, rowFor(c.Run, k), tapped[k])
 			case boot || q.Queued || tapped[k]:
 				plan.place(k, q, rowFor(c.Run, k), tapped[k], boot)
 			}
@@ -159,9 +160,9 @@ func (plan *settlePlan) place(k openedPrompt, q *rule.QueuedEvent, row *marotte.
 	}
 }
 
-// placePaused decides a paused Bot's automatic fired event q: a prompt whose turn opened counts as sent, and every
+// placeStopped decides an automatic fired event q of a paused Bot or a rule that is off: a prompt whose turn opened counts as sent, and every
 // other one is dropped, its unstarted row taken back first; a queued prompt with no row goes to the log tail.
-func (plan *settlePlan) placePaused(k openedPrompt, q *rule.QueuedEvent, row *marotte.RunEntry, tapped bool) {
+func (plan *settlePlan) placeStopped(k openedPrompt, q *rule.QueuedEvent, row *marotte.RunEntry, tapped bool) {
 	switch {
 	case tapped, row != nil && row.Turn != "":
 		plan.verdicts[k] = deliveredEvent
