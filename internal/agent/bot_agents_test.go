@@ -72,4 +72,16 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	if opts := br.lastSessionOpts(); opts == nil || len(opts.Presets) != 1 || opts.Presets[0] != policyfile.PresetReadWorkspace {
 		t.Errorf("the Bot's session opens with %+v, want the presets of the agent's own Guarded", opts)
 	}
+	c, _, _ := cs.Lookup(t.Context(), "c-bot")
+	for _, line := range []string{`{"type":"bot_set_paused"`, `{"type":"delete_chat"`} {
+		_, rest, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), line)
+		rest, _, _ = strings.Cut(rest, "\n")
+		save = strings.NewReplacer("BOT_ID", "c-bot", "RECORD", string(c.Record)).Replace(line + rest)
+		if rec := send(); rec.Code != http.StatusOK {
+			t.Errorf("the guide's %s = %d %s", line, rec.Code, rec.Body)
+		}
+	}
+	if _, found, _ := cs.Lookup(t.Context(), "c-bot"); found {
+		t.Error("the Bot is still there after the guide's delete")
+	}
 }

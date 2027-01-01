@@ -62,5 +62,12 @@ JSON
 - Without rules the old ones stay, [] removes them, and a list replaces them all: a rule's id in the setup is its rule_id here. A new draft has one rule that wakes the Bot every two hours.
 - A Bot you make gets no more rights than this chat and a new one have. You cannot change a Bot that may do more than this chat, nor turn Supervised off. A Bot cannot set up Bots.
 
+5. Pause it, let it go on, or delete it, with the same address as in step 4. record stands in the setup.
+
+{"type":"bot_set_paused","chat_id":"BOT_ID","payload":{"paused":true}}
+{"type":"delete_chat","chat_id":"BOT_ID","payload":{"bot":true,"record":"RECORD"}}
+
+A deleted Bot is gone for good, with its chat and its memory file: ask the user before you delete one you did not make just now.
+
 A refusal says why, and names each field that is wrong. When it is done, tell the user the Bot's name, what it does and when.
 `
