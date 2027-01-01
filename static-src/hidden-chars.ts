@@ -18,6 +18,24 @@ const HIDDEN_OUTSIDE_EMOJI = new RegExp(
   "gu",
 );
 
+/** A letter of a script that can join its letters; Latin has no use for a joiner. */
+const JOINED = "[^\\P{L}\\p{Script=Latin}]";
+
+/** What `onlyShown` takes out is the last group, as in `HIDDEN_OUTSIDE_EMOJI`; one joiner inside a word stays. */
+const NOT_SHOWN = new RegExp(
+  `[\\n\\t]|(?<=${JOINED}|\\p{M})[\\u200C\\u200D](?=${JOINED})|${HIDDEN_OUTSIDE_EMOJI.source}`,
+  "gu",
+);
+
+/** `s` holding what a person sees in it and nothing else: every space is U+0020, and a character that does not show is
+ *  gone. For text from outside that the reader passes on. */
+export function onlyShown(s: string): string {
+  return s
+    .replace(/\r\n?/g, "\n")
+    .replace(/\p{Zs}/gu, " ")
+    .replace(NOT_SHOWN, (c: string, hidden: string | undefined) => (hidden === undefined ? c : ""));
+}
+
 /**
  * `s` with each character that does not show as itself written as its code point, `<U+202E>`, so what a person reads
  * before they allow it is what runs. LF and tab stay, but not in a `path`. The server's twin is `markHidden`
