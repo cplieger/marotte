@@ -225,7 +225,10 @@ vi.mock("./chat.js", () => ({
   showRequiredPageFailure: m.showRequiredPageFailure,
 }));
 vi.mock("./governance.js", () => ({ initGovernance: m.initGovernance }));
-vi.mock("./runtime-health.js", () => ({ initRuntimeHealth: m.initRuntimeHealth }));
+vi.mock("./runtime-health.js", () => ({
+  initRuntimeHealth: m.initRuntimeHealth,
+  checkRuntimeHealth: () => Promise.resolve(),
+}));
 vi.mock("./engine-status.js", () => ({ initEngineStatus: m.initEngineStatus }));
 vi.mock("./settings-confirm.js", () => ({ initSettingsConfirm: m.initSettingsConfirm }));
 vi.mock("./workspace-trust.js", () => ({ initWorkspaceTrust: m.initWorkspaceTrust }));

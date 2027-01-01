@@ -23,6 +23,7 @@ const { mockShowLoginModal } = vi.hoisted(() => ({ mockShowLoginModal: vi.fn() }
 vi.mock("./modals.js", () => ({ showLoginModal: mockShowLoginModal }));
 
 import { checkRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
+import { storeLost } from "./lost-store.js";
 import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
 
@@ -201,9 +202,11 @@ describe("runtime-health: the sign-in family", () => {
     expect(message).toContain("data is gone");
     expect(dismissible).toBe(false);
     expect(ways?.textContent).toContain("Start fresh");
+    expect(storeLost.peek()).toBe(true);
     mockedGet.mockResolvedValueOnce({ ok: true, status: 200, data: { status: "ok" } } as never);
     await checkRuntimeHealth();
     expect(mockedClear).toHaveBeenCalledWith("*", ["store_lost"]);
+    expect(storeLost.peek()).toBe(false);
   });
 
   it.each([

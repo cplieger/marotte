@@ -360,7 +360,7 @@ Look first whether the disk with `/config/sqlite-live` is mounted. When it was n
 - **From a backup.** Stop marotte and bring the newest of each of the two files back, as under [Backups of the chats](#backups-of-the-chats). Without a backup of one of them, that one starts empty.
 - **Start fresh.** Press the button. marotte starts again by itself with no chats, no settings and no sign-ins. The backups stay, so you can still bring one back later.
 
-When only one of the two files is missing, the health check says `chats cannot be opened` or a line on the page says that marotte cannot open its settings. Bring that file back from its backup, or begin it anew with `store reset`, whose command stands in the log.
+When only one of the two files is missing, the health check says `chats cannot be opened` or a line on the page says that marotte cannot open its settings. Bring that file back from its backup, or begin that one anew with `docker compose run --rm marotte store reset chats`, or `store reset marotte` for the settings, while marotte is stopped.
 
 ## The key file
 

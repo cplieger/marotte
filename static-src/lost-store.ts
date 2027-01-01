@@ -1,8 +1,11 @@
 // The choice after a loss: marotte's data is gone, and a backup or its key is still there.
 
-import { el } from "@cplieger/reactive";
+import { el, signal } from "@cplieger/reactive";
 import { startFresh } from "./actions/settings.js";
 import { confirm } from "./confirm.js";
+
+/** Whether /healthz says so (runtime-health.ts). What does not open then is no news of its own. */
+export const storeLost = signal(false);
 
 export const LOST_TEXT =
   "marotte's data is gone: its chats, settings and sign-ins. A backup or its key is still here. " +

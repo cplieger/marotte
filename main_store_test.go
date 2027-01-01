@@ -90,8 +90,7 @@ func TestLostStore_SaysSoUntilAPersonHasChosen(t *testing.T) {
 				t.Fatalf("start fresh = %d", code)
 			}
 			for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-				why := unhealthy(t, url)
-				if why != "" && !strings.Contains(why, "store_lost") && !strings.Contains(why, "shutting down") {
+				if strings.Contains(unhealthy(t, url), `"status":"ok"`) {
 					break
 				}
 				if time.Now().After(end) {
@@ -256,6 +255,7 @@ func (p *program) serve(t *testing.T, do func(url string)) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = cmd.Process.Kill() }() // do can end the test
 	var said strings.Builder
 	url := ""
 	for lines := bufio.NewScanner(log); url == "" && lines.Scan(); {

@@ -69,7 +69,8 @@ import type { RouteOrigin } from "./router.js";
 import { createSession, showRequiredPageFailure } from "./chat.js";
 import { takeResentDraft } from "./composer-state.js";
 import { initGovernance } from "./governance.js";
-import { initRuntimeHealth } from "./runtime-health.js";
+import { checkRuntimeHealth, initRuntimeHealth } from "./runtime-health.js";
+import { storeLost } from "./lost-store.js";
 import { initBackupWarning } from "./backup-warning.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initKiroNotices } from "./kiro-notices.js";
@@ -234,6 +235,10 @@ async function adoptIdentity(v: IdentityVerdict, workspace: Promise<boolean>): P
   // A rejected region is the same answer as `false`: the chats are not in the store.
   const chatsOK = await workspace.catch(() => false);
   if (!chatsOK) {
+    await checkRuntimeHealth();
+    if (storeLost.peek()) {
+      return; // the banner says it, and no chat can be made
+    }
     // Before the fallback below, so a fresh chat does not read as the user's.
     toastError("Could not load your chats.", { label: "Reload", onClick: reload });
   }

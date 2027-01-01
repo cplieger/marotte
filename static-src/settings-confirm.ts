@@ -13,6 +13,7 @@ import { refreshSettings, shownSettingsSignal } from "./persist.js";
 import type { Effect, SectionList, Values } from "./settings-calls.js";
 import { whatGoes } from "./settings-fewer-days.js";
 import { settingLabel, settingText } from "./settings-words.js";
+import { storeLost } from "./lost-store.js";
 import { openSettingsView } from "./tabs.js";
 import * as toast from "./toast.js";
 import { decodeSecurityProfileView } from "./wire/decoders.gen.js";
@@ -121,7 +122,7 @@ async function ask(s: EffectiveSettings): Promise<void> {
 export function initSettingsConfirm(): void {
   effect(() => {
     const s = shownSettingsSignal.value;
-    if (s === null || s.confirmed) {
+    if (s === null || s.confirmed || storeLost.value) {
       setStanding(null);
     } else if (s.settings_fault === "") {
       touch(shownEngineStatus); // its words follow the engine

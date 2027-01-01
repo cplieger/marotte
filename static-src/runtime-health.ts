@@ -4,7 +4,7 @@ import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes, GLOBAL_BANNER } from "./banner-stack.js";
 import { onBus, BUS_RECONCILE } from "./bus.js";
 import { showKeyFile } from "./key-file.js";
-import { LOST_TEXT, lostWays } from "./lost-store.js";
+import { LOST_TEXT, lostWays, storeLost } from "./lost-store.js";
 import { openSetting } from "./settings-highlight.js";
 import { getVersions } from "./versions.js";
 import type { BannerLevel } from "./types.js";
@@ -179,7 +179,8 @@ export async function checkRuntimeHealth(): Promise<void> {
   const reasons = all.filter((r) => !r.startsWith(KEY_REASON_PREFIX));
   const reason = reasons[0] ?? "";
   const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
-  if (reason !== LOST_REASON) {
+  storeLost.value = reason === LOST_REASON;
+  if (!storeLost.peek()) {
     clearBannerCodes(GLOBAL_BANNER, [LOST_REASON]);
   }
   if (!res.ok && (reason === CHATS_REASON || reason === LOST_REASON)) {
