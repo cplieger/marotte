@@ -121,18 +121,9 @@ type launchCall struct {
 // none is added, so nothing the agent server spawns (a nested kiro-cli in a shell command) starts marotte as its node
 // or inherits the engine's heap limit or compile cache.
 func launch(environ, args []string, verify func(node, want string) (Fallback, string)) (launchCall, error) {
-	want, heap, heapSet, cache := "", "", false, ""
-	for _, kv := range environ {
-		if v, ok := strings.CutPrefix(kv, LaunchVar+"="); ok {
-			want = v
-		}
-		if v, ok := strings.CutPrefix(kv, HeapLimitVar+"="); ok {
-			heap, heapSet = v, true
-		}
-		if v, ok := strings.CutPrefix(kv, CacheVar+"="); ok {
-			cache = v
-		}
-	}
+	want, _ := lookup(environ, LaunchVar)
+	heap, heapSet := lookup(environ, HeapLimitVar)
+	cache, _ := lookup(environ, CacheVar)
 	if want == "" {
 		return launchCall{}, fmt.Errorf("%s is empty: no node hash to check", LaunchVar)
 	}
@@ -156,7 +147,7 @@ func launch(environ, args []string, verify func(node, want string) (Fallback, st
 	} else {
 		l.argv = slices.Concat(l.argv, Flags, heapArg, []string{"--import", compileCachePreload(cache)})
 	}
-	if slices.ContainsFunc(environ, func(kv string) bool { return strings.HasPrefix(kv, kirorelease.KiroAPIKeyVar+"=") }) {
+	if _, keyed := lookup(environ, kirorelease.KiroAPIKeyVar); keyed {
 		l.argv = append(l.argv, "--import", apiKeyPreload)
 	}
 	l.argv = append(l.argv, args[1:]...)
@@ -165,6 +156,16 @@ func launch(environ, args []string, verify func(node, want string) (Fallback, st
 			strings.HasPrefix(kv, HeapLimitVar+"=") || strings.HasPrefix(kv, CacheVar+"=")
 	})
 	return l, nil
+}
+
+// lookup is environ's last value for name.
+func lookup(environ []string, name string) (value string, set bool) {
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			value, set = v, true
+		}
+	}
+	return value, set
 }
 
 // heapLimitArgs is the heap limit flag for HeapLimitVar's value heap, none when it is not set.
