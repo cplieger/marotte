@@ -306,7 +306,7 @@ func TestSettingsWrite_ProgramOwnerKeyRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{
-		settings.KeySecurityProfile, settings.KeyBotAutoApprove,
+		settings.KeySecurityProfile, settings.KeyBotAutoApprove, settings.KeyBotsByAgents,
 		settings.KeySupervisedDefault, settings.KeyAdditionalDirectories, settings.KeyWorkspaceTrust,
 	} {
 		t.Run(key, func(t *testing.T) {

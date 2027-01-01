@@ -55,6 +55,11 @@ func ChatTarget(chatID marotte.ChatID, name string) Target {
 	return Target{Subject: marotte.ChatSubject(chatID), Name: name}
 }
 
+// BotTarget is one Bot's tab, for what an agent did to its setup.
+func BotTarget(chatID marotte.ChatID, name string) Target {
+	return Target{Subject: marotte.BotSetupSubject(chatID), Name: name}
+}
+
 // RunTarget is one workflow run's tab; an unlabelled run reads as its id's short form.
 func RunTarget(workflowID, label string) Target {
 	if strings.TrimSpace(label) == "" {
@@ -105,6 +110,24 @@ func RuleTurnFinished(t Target, from *marotte.Caller, focus string) marotte.Noti
 		parts = append(parts, focus)
 	}
 	return build(marotte.PushKindBotRule, t, phraseResponseComplete, strings.Join(parts, separator))
+}
+
+// BotStarted is a Bot that the agent of the chat named chat started.
+func BotStarted(t Target, chat string) marotte.NotificationPayload {
+	return build(marotte.PushKindBotSetup, t, byAgent(chat)+" started this Bot", "")
+}
+
+// BotChanged is a running Bot whose setup that agent changed; fields are the parts it changed, in words.
+func BotChanged(t Target, chat string, fields []string) marotte.NotificationPayload {
+	what := strings.Join(fields, ", ")
+	if last := len(fields) - 1; last > 0 {
+		what = strings.Join(fields[:last], ", ") + " and " + fields[last]
+	}
+	return build(marotte.PushKindBotSetup, t, byAgent(chat)+" changed its "+what, "")
+}
+
+func byAgent(chat string) string {
+	return "An agent in \u201c" + clip(chat, titleRunes) + "\u201d"
 }
 
 // RuleNotDelivered is a Bot's rule whose prompt could not be handed to its chat after every try, with the last

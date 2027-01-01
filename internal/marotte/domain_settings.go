@@ -236,6 +236,7 @@ type EffectiveSettings struct {
 	NotifyRunOutcome     bool `json:"notify_run_outcome"`
 	NotifySignIn         bool `json:"notify_sign_in"`
 	NotifyBotRule        bool `json:"notify_bot_rule"`
+	NotifyBotSetup       bool `json:"notify_bot_setup"`
 	// SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
 	// its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst,
 	// SteeringReminders, CodeAnalysis, CodeReviewEnabled, ChatMessaging, ChatAwareness and ChatLocalSessions default
@@ -254,7 +255,9 @@ type EffectiveSettings struct {
 	ChatLocalSessions      bool `json:"chat_local_sessions_enabled"`
 	SupervisedDefault      bool `json:"supervised_default"`
 	BotAutoApprove         bool `json:"bot_auto_approve"`
-	DebugLogs              bool `json:"debug_logs"`
+	// BotsByAgents lets an agent create, change and start Bots, default off.
+	BotsByAgents bool `json:"bots_by_agents_enabled"`
+	DebugLogs    bool `json:"debug_logs"`
 	// HighThroughput starts the agent engine with the high throughput Node.js flags, default on.
 	HighThroughput bool `json:"high_throughput_optimizations"`
 	// ModelFallback defaults on, matching kiro-cli: on, KAS may retry a turn its model refused or
