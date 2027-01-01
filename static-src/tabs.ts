@@ -30,6 +30,7 @@ import {
 } from "./tab-view.js";
 import { materializeTab, subagentRef, subjectForRoute } from "./tab-materialize.js";
 import { viewStale } from "./view-freshness.js";
+import { clearViewLoadError, showViewLoadError } from "./lazy-view.js";
 // A PATH-SPACE normaliser rather than a feature behaviour. router.ts refuses the same
 // import because a route table sits UNDER the feature line and this file does not.
 // Acyclic: files-shared.ts imports only @cplieger/reactive and locale-time.ts.
@@ -999,6 +1000,7 @@ function runActivation(gen: number, deferred = false): void {
     // Uncovered, the outgoing transcript stayed in reach through that frame.
     takeParkReads();
   }
+  clearViewLoadError(row.spec.view);
   try {
     // First: a chat's restore writes the scroll offset, which a scroller with no box cannot take.
     if (revealWaits(row)) {
@@ -1066,7 +1068,13 @@ function watchRefresh(record: ActivationRecord, row: TabRow): void {
 
 function showLoadFailure(row: TabRow): void {
   dropCover();
-  row.spec.onLoadFailed?.();
+  if (row.spec.onLoadFailed !== undefined) {
+    row.spec.onLoadFailed();
+    return;
+  }
+  showViewLoadError(row.spec.view, () => {
+    void switchCommand.dispatch({ to: row.subject.id, subject: noticeSubjectOf(row) });
+  });
 }
 
 /** The shown view's refresh, for the two invalidation triggers (an SSE gap's reconcile, a page
@@ -1085,11 +1093,19 @@ export function refreshActiveView(): void {
   const bound = AbortSignal.timeout(SWITCH_LOAD_MS);
   const record = currentActivation?.id === row.subject.id ? currentActivation : null;
   const signal = record === null ? bound : AbortSignal.any([bound, record.controller.signal]);
-  refreshRow(row, signal).catch(() => {
-    if (state.active === row.subject.id && !activationPending()) {
-      showLoadFailure(row);
-    }
-  });
+  const shown = (): boolean => state.active === row.subject.id && !activationPending();
+  refreshRow(row, signal).then(
+    () => {
+      if (shown()) {
+        clearViewLoadError(row.spec.view);
+      }
+    },
+    () => {
+      if (shown()) {
+        showLoadFailure(row);
+      }
+    },
+  );
 }
 
 /** Advanced by every navigation request and by every user move to a different tab, never by a

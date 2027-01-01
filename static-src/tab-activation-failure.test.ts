@@ -1,7 +1,7 @@
-// Every blank chat load that fails has exactly one owner, which drops the cover and paints the
-// in-view Retry, and no refresh promise is left unobserved. Real tabs.ts, the chat opener faked;
+// Every blank load that fails has exactly one owner, which drops the cover and paints the
+// in-view Retry, and no refresh promise is left unobserved. Real tabs.ts, the openers faked;
 // the box itself is chat.ts's `showBlankLoadFailure` (chat-open.test.ts).
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import type * as TabsDrag from "./tabs-drag.js";
 
 vi.mock("./router.js", async (importOriginal) => ({
@@ -64,7 +64,7 @@ vi.mock("./api-client.js", async (importOriginal) => ({
 }));
 
 import { ActionError } from "@cplieger/reactive/actions";
-import { activateTab, closeTab, getActiveTabId, refreshActiveView } from "./tabs.js";
+import { activateTab, closeTab, getActiveTabId, openTab, refreshActiveView } from "./tabs.js";
 import { tabServer, settleTabs } from "./__test-helpers__/tabs-server.js";
 import { fx, installSwitchSuite, strip } from "./__test-helpers__/tab-switch-suite.js";
 import { activationRan, clickRow, coverUp, held } from "./__test-helpers__/tab-switch-mocks.js";
@@ -156,5 +156,59 @@ describe("guards", () => {
     await activationRan();
 
     inViewFailure();
+  });
+});
+
+describe("a view whose module did not arrive, with no switch to go back from", () => {
+  const offline = (): ActionError =>
+    new ActionError("module did not load", { status: 0, code: "network" });
+  let view: HTMLElement;
+
+  beforeEach(() => {
+    view = document.createElement("div");
+    view.id = "spec-view";
+    view.append(document.createElement("p"));
+    document.body.append(view);
+  });
+  afterEach(() => {
+    view.remove();
+  });
+
+  const note = (): Element | null => view.querySelector(":scope > .view-load-error");
+
+  /** The spec tab as the successor of a closed chat, its load refused. */
+  async function specAfterClose(): Promise<void> {
+    const ids = await strip("b");
+    await openTab({ kind: "spec", ref: "specs/x", activate: false });
+    await settleTabs();
+    fx.spec.refresh.mockRejectedValueOnce(offline());
+    await closeTab(ids["b"] ?? "");
+    await activationRan();
+  }
+
+  it("says so in place of the view, and its Retry shows and loads the view again", async () => {
+    await specAfterClose();
+    expect(note()?.getAttribute("role")).toBe("alert");
+    expect(view.classList.contains("view-unloaded")).toBe(true);
+    expect(fx.notices).toEqual([]);
+
+    vi.clearAllMocks();
+    note()?.querySelector("button")?.click();
+    await activationRan();
+
+    expect(fx.spec.show).toHaveBeenCalledWith("specs/x");
+    expect(fx.spec.refresh).toHaveBeenCalledOnce();
+    expect(note()).toBeNull();
+    expect(view.classList.contains("view-unloaded")).toBe(false);
+  });
+
+  it("drops the message when another tab of the same view is shown", async () => {
+    await specAfterClose();
+    await openTab({ kind: "spec", ref: "specs/y" });
+    await settleTabs();
+    await activationRan();
+
+    expect(fx.spec.show).toHaveBeenLastCalledWith("specs/y");
+    expect(note()).toBeNull();
   });
 });

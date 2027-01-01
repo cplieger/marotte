@@ -161,6 +161,8 @@ const web = vi.hoisted(() => ({
   release: vi.fn<(path: string) => void>(),
 }));
 vi.mock("./web-view.js", () => ({ showWebTab: web.show, releaseWebTab: web.release }));
+const files = vi.hoisted(() => ({ show: vi.fn() }));
+vi.mock("./files.js", () => ({ showFilesTab: files.show, releaseFilesTab: vi.fn() }));
 vi.mock("./chat-export.js", () => ({ downloadChatExport: vi.fn() }));
 vi.mock("./toast.js", () => import("./__test-helpers__/toast-mock.js").then((m) => m.toastMock()));
 // The fake collection: `send` answers the four tab commands off it, `newOpID`
@@ -3247,10 +3249,13 @@ describe("the file browser is multi-instance", () => {
 
   it("falls back to the MOST RECENT browser when the active tab is not one", async () => {
     expect.assertions(1);
-    await openTab({ kind: "files", ref: "/a" });
-    await visited();
-    await openTab({ kind: "files", ref: "/b" });
-    await visited();
+    // A tab is visited once its view's module is there and has shown it.
+    for (const ref of ["/a", "/b"]) {
+      await openTab({ kind: "files", ref });
+      await visited();
+      await vi.waitUntil(() => files.show.mock.lastCall?.[0] === ref);
+      await visited();
+    }
     await settleTabs();
     await openChat("c-1");
     expect(filesTabForRoute("/somewhere/else")).toEqual({
