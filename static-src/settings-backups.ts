@@ -8,13 +8,6 @@ import { agreesToBackups } from "./settings-fewer-days.js";
 import { hourText } from "./settings-words.js";
 import type { EffectiveSettings } from "./wire/types.gen.js";
 
-function paintHour(select: HTMLSelectElement, s: EffectiveSettings): void {
-  select.replaceChildren(
-    ...Array.from({ length: 24 }, (_, h) => el("option", { value: String(h) }, hourText(h))),
-  );
-  select.value = String(s.backup_hour);
-}
-
 function wireNumber(id: string, key: "nightly" | "by_hand", of: (s: EffectiveSettings) => number) {
   const input = maybeEl<HTMLInputElement>(id);
   if (input === null) {
@@ -52,17 +45,20 @@ export function initBackupSettings(): void {
   if (hour === null) {
     return;
   }
+  hour.append(
+    ...Array.from({ length: 24 }, (_, h) => el("option", { value: String(h) }, hourText(h))),
+  );
   effect(() => {
     const s = shownSettingsSignal.value;
     if (s !== null && document.activeElement !== hour) {
-      paintHour(hour, s);
+      hour.value = String(s.backup_hour);
     }
   });
   hour.addEventListener("change", () => {
     void saveOne("backups", "hour", Number(hour.value), undefined, "backup_hour").then(() => {
       const s = settingsAsShown();
       if (s !== null) {
-        paintHour(hour, s);
+        hour.value = String(s.backup_hour);
       }
     });
   });

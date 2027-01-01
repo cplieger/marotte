@@ -992,8 +992,7 @@ body:has(> .uip-toast-stack > .uip-toast) .banner-stack {
 .banner-msg {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere; /* a path is a sentence's half, so it is never cut */
 }
 
 /* LAYOUT ONLY. THE SKIN IS `btn-small` (14-tools.css), carried by both flavours from
