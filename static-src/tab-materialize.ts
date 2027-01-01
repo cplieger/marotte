@@ -3,6 +3,7 @@
 
 import type { TabKind, TabSubject } from "./types.js";
 import type { TabRoute } from "./route-path.js";
+import { loadView } from "./lazy-view.js";
 import { TAB_ICONS, TAB_VIEWS, type TabDotStatus, type TabViewSpec } from "./tab-view.js";
 import { get, subagentStatusFor, turnLive } from "./store.js";
 import { runLabelOf } from "./run-store.js";
@@ -195,14 +196,14 @@ function dotOf(status: TabDotStatus | ""): { dotStatus?: TabDotStatus } {
   return status === "" ? {} : { dotStatus: status };
 }
 
-/** The answer of a view whose own loader paints its placeholder and error row: it is never blank,
- *  so there is nothing for the refresh to wait on. */
+/** The answer of a view whose own loader paints its placeholder and error row, and whose module's failure
+ *  lazy-view.ts paints: it is never blank, so there is nothing for the refresh to wait on. */
 const SHOWN: Promise<void> = Promise.resolve();
 
-/** Run a singleton's loader through a LAZY import, swallowing a failed chunk load as app.ts does.
- *  Lazy for every singleton: they reach tabs.ts, which calls materializeTab, so a static import
- *  closes a cycle. Specifiers stay literal at each call site for the bundler. */
-function lazily(load: Promise<unknown>): void {
+/** Run a closed tab's release through its LAZY import: where the module cannot load, there is nothing to release. Lazy
+ *  for every singleton: they reach tabs.ts, which calls materializeTab, so a static import closes a cycle. Specifiers
+ *  stay literal at each call site for the bundler. */
+function releaseLazily(load: Promise<unknown>): void {
   void load.catch(() => {
     /* noop */
   });
@@ -344,7 +345,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         ...parentOf(subject),
         // No onShow: the activation is all data. `refresh` loads the panel the row's route names.
         refresh: () => {
-          lazily(
+          loadView(TAB_VIEWS.settings, () =>
             import("./settings-tabs.js").then(({ refreshSettingsPanel }) => {
               refreshSettingsPanel();
             }),
@@ -362,14 +363,14 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         ...parentOf(subject),
         // The panel is wired here, not by a door: navigate.ts's path link into /git passes none.
         onShow: () => {
-          lazily(
+          loadView(TAB_VIEWS.git, () =>
             import("./git.js").then(({ loadGitRepos }) => {
               loadGitRepos();
             }),
           );
         },
         refresh: () => {
-          lazily(
+          loadView(TAB_VIEWS.git, () =>
             import("./git.js").then(({ refreshGitView }) => {
               refreshGitView();
             }),
@@ -394,7 +395,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         // ONE lazy import doing bind-then-load: split across `onShow` and `refresh`, the
         // two import() promises would decide the order and a load could precede the bind.
         refresh: () => {
-          lazily(
+          loadView(TAB_VIEWS.files, () =>
             import("./files.js").then(({ showFilesTab }) => {
               showFilesTab(dir);
             }),
@@ -402,7 +403,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
           return SHOWN;
         },
         onClose: () => {
-          lazily(
+          releaseLazily(
             import("./files.js").then(({ releaseFilesTab }) => {
               releaseFilesTab(dir);
             }),
@@ -421,7 +422,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         ...parentOf(subject),
         // The chunk can land after a switch away; an aborted activation shows nothing.
         refresh: (signal) => {
-          lazily(
+          loadView(TAB_VIEWS.web, () =>
             import("./web-view.js").then(({ showWebTab }) => {
               if (!signal.aborted) {
                 showWebTab(path);
@@ -431,7 +432,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
           return SHOWN;
         },
         onClose: () => {
-          lazily(
+          releaseLazily(
             import("./web-view.js").then(({ releaseWebTab }) => {
               releaseWebTab(path);
             }),
@@ -448,14 +449,14 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         owns: subject.owns,
         ...parentOf(subject),
         onShow: () => {
-          lazily(
+          loadView(TAB_VIEWS.docs, () =>
             import("./docs.js").then(({ showDocsTab }) => {
               showDocsTab();
             }),
           );
         },
         refresh: () => {
-          lazily(
+          loadView(TAB_VIEWS.docs, () =>
             import("./docs.js").then(({ refreshDocsView }) => {
               refreshDocsView();
             }),

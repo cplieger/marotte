@@ -38,6 +38,7 @@ import {
   setChatSettledProbe,
   toggleDocsView,
 } from "./tabs.js";
+import { TAB_VIEWS } from "./tab-view.js";
 import { chatNotice } from "./notice-subject.js";
 import { applyRoute } from "./route-apply.js";
 import { markBootDone } from "./view-swap.js";
@@ -67,6 +68,7 @@ import { showRun, refreshRun } from "./run-view.js";
 import { showSubagent, refreshSubagent } from "./subagent-view.js";
 import { openFileOrPage } from "./navigate.js";
 import { initAttachmentPillCallbacks } from "./attachment-pill.js";
+import { loadView } from "./lazy-view.js";
 import { initLinkifyCallbacks } from "./linkify.js";
 import { setPreviewOpener } from "./preview-card.js";
 import { openWebPreview } from "./web-open.js";
@@ -225,14 +227,18 @@ function init(): void {
     // tree, and a session that never opens a spec tab should not pay for either.
     spec: {
       show: (dir) => {
-        void import("./spec-view.js").then((m) => {
-          m.showSpec(dir);
-        });
+        loadView(TAB_VIEWS.spec, () =>
+          import("./spec-view.js").then((m) => {
+            m.showSpec(dir);
+          }),
+        );
       },
       refresh: (dir) => {
-        void import("./spec-view.js").then((m) => {
-          m.refreshSpec(dir);
-        });
+        loadView(TAB_VIEWS.spec, () =>
+          import("./spec-view.js").then((m) => {
+            m.refreshSpec(dir);
+          }),
+        );
       },
     },
   });

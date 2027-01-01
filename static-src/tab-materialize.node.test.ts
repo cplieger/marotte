@@ -43,6 +43,9 @@ vi.mock("./settings-tabs.js", () => ({
   getSessions: vi.fn(() => []),
   tabStatusFor: vi.fn(() => ""),
 }));
+vi.mock("./lazy-view.js", () => ({
+  loadView: vi.fn((_view: string, load: () => Promise<unknown>) => void load()),
+}));
 vi.mock("./git.js", () => ({ loadGitRepos: vi.fn(), refreshGitView: vi.fn() }));
 vi.mock("./files.js", () => ({
   showFilesTab: vi.fn(),
@@ -57,6 +60,7 @@ vi.mock("./web-view.js", () => ({
   releaseWebTab: vi.fn(),
 }));
 
+import { loadView } from "./lazy-view.js";
 import { get } from "./store.js";
 import { runLabelOf } from "./run-store.js";
 import { showDocsTab, refreshDocsView } from "./docs.js";
@@ -150,6 +154,26 @@ beforeEach(() => {
   _resetTabOpenersForTest();
   vi.mocked(get).mockReturnValue(undefined);
   vi.mocked(runLabelOf).mockReturnValue("");
+});
+
+// --- A view's own module ---
+
+describe("the views whose module loads on demand", () => {
+  it.each(["settings", "git", "files", "web", "docs"] as const)(
+    "%s names its own view to every load, where a failure is shown",
+    (kind) => {
+      register();
+      vi.mocked(loadView).mockClear();
+      const spec = materializeTab(
+        subject({ kind, ref: kind === "files" || kind === "web" ? "/w/a" : "" }),
+      );
+      spec.onShow?.();
+      void spec.refresh?.(signal);
+      const views = vi.mocked(loadView).mock.calls.map(([view]) => view);
+      expect(views.length).toBeGreaterThan(0);
+      expect(new Set(views)).toEqual(new Set([spec.view]));
+    },
+  );
 });
 
 // --- Totality ---
