@@ -31,11 +31,18 @@ const DRAFT_SAVE_WAIT = 600;
 /** A chat with no entry has never been typed into on this device and takes the server's draft on first load. */
 const drafts = new Map<string, string>();
 
-/** Each chat's draft source: the MCP App server whose suggestion its draft is, until the draft changes. */
-const sources = new Map<string, string>();
+/** The source of a draft that holds text from a link or another app (`placeSharedText`). In the page alone: no name of
+ *  a server can be it. */
+export const SHARED = Symbol("shared");
+
+/** Whose words a draft holds: an MCP App server's name, or `SHARED`. */
+type DraftSource = string | typeof SHARED;
+
+/** Each chat's draft source until the draft changes; "" keys the box no chat owns. */
+const sources = new Map<string, DraftSource>();
 
 /** Each chat's returned words that wait for its stored draft, which this page has not read yet. */
-const returned = new Map<string, string[]>();
+const returned = new Map<string, { text: string; shared: boolean }[]>();
 
 /** Reads a chat's record into the store and answers whether it did. The root hands it in, because the store's loader
  *  reaches back to this module. */
@@ -45,14 +52,14 @@ export function registerChatReader(read: (chatID: string) => Promise<boolean>): 
   readChat = read;
 }
 
-/** The chat on screen's draft source, "" for the reader's own words; the composer names the app from it. */
-export const composerSource = signal("");
+/** The draft source of what the box shows, "" for the reader's own words; the composer says it above the text. */
+export const composerSource = signal<DraftSource>("");
 
 /** The chat the textarea belongs to; "" between a save and its restore, so `noteComposerText` no-ops on "". */
 let liveChatID = "";
 
 function showSource(): void {
-  composerSource.value = liveChatID === "" ? "" : (sources.get(liveChatID) ?? "");
+  composerSource.value = sources.get(liveChatID) ?? "";
 }
 
 /** The chat the last save parked, so a restore of it is known to put its own draft back. */
@@ -129,6 +136,8 @@ function unwire(): void {
 /** Record the composer's text for the active chat and schedule its save; the one write path into the draft map. */
 export function noteComposerText(text: string): void {
   if (liveChatID === "") {
+    sources.delete("");
+    showSource();
     return;
   }
   if (drafts.get(liveChatID) === text) {
@@ -224,6 +233,9 @@ export function adoptUnownedComposer(chatID: string): void {
   const held = drafts.get(chatID) ?? get(chatID)?.draft ?? "";
   const kept = held === "" ? text : `${held}\n\n${text}`;
   drafts.set(chatID, kept);
+  if (sources.delete("")) {
+    sources.set(chatID, SHARED);
+  }
   debouncedSave?.({ chatID, text: kept });
   writeComposerSilently("");
 }
@@ -266,7 +278,37 @@ export function giveBackComposerText(chatID: string, text: string): void {
   if (chatID === "" || text === "") {
     return;
   }
-  returned.set(chatID, [...(returned.get(chatID) ?? []), text]);
+  place(chatID, { text, shared: false });
+}
+
+/**
+ * Put `text` that a link or another app handed to marotte beside what the box holds, and say so above it until the
+ * reader's first edit. It goes to the chat on screen; with no chat open it stays in the box for the chat that takes it.
+ */
+export function placeSharedText(text: string): void {
+  if (text === "") {
+    return;
+  }
+  if (liveChatID !== "") {
+    place(liveChatID, { text, shared: true });
+    return;
+  }
+  writeComposerSilently(besideDraft($.promptInput.value, text).next);
+  markShared("");
+  recheckUnsaved();
+}
+
+function markShared(chatID: string): void {
+  sources.set(chatID, SHARED);
+  showSource();
+  if (chatID === liveChatID) {
+    // A long text is read from its start.
+    $.promptInput.scrollTop = 0;
+  }
+}
+
+function place(chatID: string, words: { text: string; shared: boolean }): void {
+  returned.set(chatID, [...(returned.get(chatID) ?? []), words]);
   if (drafts.has(chatID) || get(chatID)?.residency === "loaded") {
     seedComposerState(chatID);
     return;
@@ -282,12 +324,15 @@ export function giveBackComposerText(chatID: string, text: string): void {
 
 /** Moves the words waiting for `chatID` into its draft. */
 function placeReturned(chatID: string): void {
-  const texts = returned.get(chatID) ?? [];
+  const waiting = returned.get(chatID) ?? [];
   if (returned.delete(chatID)) {
     recheckUnsaved();
   }
-  for (const text of texts) {
+  for (const { text, shared } of waiting) {
     placeBesideDraft(chatID, text);
+    if (shared) {
+      markShared(chatID);
+    }
   }
 }
 
@@ -425,11 +470,13 @@ export function adoptRemoteComposerState(
   if (chatID === "" || chatID === liveChatID) {
     return;
   }
+  // This page's own save comes back without the mark, which only this page holds.
+  const own = source === "" && drafts.get(chatID) === text && sources.get(chatID) === SHARED;
   drafts.set(chatID, text);
-  if (source === "") {
-    sources.delete(chatID);
-  } else {
+  if (source !== "") {
     sources.set(chatID, source);
+  } else if (!own) {
+    sources.delete(chatID);
   }
   // The server took a newer draft, so the refused one is no longer unsaved input.
   refused?.drafts.forget(chatID);

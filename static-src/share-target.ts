@@ -1,8 +1,9 @@
-// PWA share target + URL shortcuts: `?prompt=<text>` fills the composer, `?agent=planner` creates a
+// PWA share target + URL shortcuts: `?prompt=<text>` goes into the composer, `?agent=planner` creates a
 // planner session. Consumed once per launch.
 
 import { $ } from "./dom.js";
-import { setComposerValue } from "./composer-value.js";
+import { placeSharedText } from "./composer-state.js";
+import { onlyShown } from "./hidden-chars.js";
 import { createPlannerSession } from "./chat.js";
 
 /** The one field of the Launch Handler API this app reads. Declared locally because the DOM lib
@@ -48,6 +49,16 @@ export function initLaunchQueue(): void {
   });
 }
 
+/** What a launch hands over, in one text: the words, or the title where there are none, and the address on a line of its
+ *  own unless the words hold it already. */
+function sharedText(params: URLSearchParams): string {
+  const [words, title, url] = ["prompt", "title", "url"].map((name) =>
+    onlyShown(params.get(name) ?? "").trim(),
+  ) as [string, string, string];
+  const text = words === "" ? title : words;
+  return [text, text.includes(url) ? "" : url].filter((part) => part !== "").join("\n");
+}
+
 async function applyLaunchParams(params: URLSearchParams): Promise<void> {
   // CONSUMED FIRST, before the await below. The query is what the document's own door reads, so
   // clearing it here is what makes the winner of the cold launch's two deliveries the only one that
@@ -56,14 +67,10 @@ async function applyLaunchParams(params: URLSearchParams): Promise<void> {
     history.replaceState(null, "", location.pathname);
   }
 
-  const sharedText = params.get("prompt");
-  if (sharedText !== null && sharedText !== "") {
-    // Announced, not assigned: the per-chat draft layer is already wired by the time this runs
-    // (setupInput precedes it), and a silent write leaves it holding nothing — so nothing schedules
-    // a save and a user who opens a shared prompt and reloads before typing loses the text they
-    // were handed.
-    setComposerValue(sharedText);
+  const text = sharedText(params);
+  if (text !== "") {
     $.promptInput.focus();
+    placeSharedText(text);
   }
 
   if (params.get("agent") === "planner") {

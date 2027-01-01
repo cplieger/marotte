@@ -83,6 +83,41 @@ describe("applyShareTarget", () => {
     expect(createPlannerSessionMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "a share with only an address",
+      "/?url=https%3A%2F%2Fexample.com%2Fa",
+      "https://example.com/a",
+    ],
+    [
+      "a page's title and its address",
+      "/?title=A%20page&url=https%3A%2F%2Fexample.com%2Fa",
+      "A page\nhttps://example.com/a",
+    ],
+    [
+      "words and an address, without the title",
+      "/?title=A%20page&prompt=look%20here&url=https%3A%2F%2Fexample.com%2Fa",
+      "look here\nhttps://example.com/a",
+    ],
+    [
+      "an address the words hold already",
+      "/?prompt=see%20https%3A%2F%2Fexample.com%2Fa&url=https%3A%2F%2Fexample.com%2Fa",
+      "see https://example.com/a",
+    ],
+    ["a text with a hidden part", "/?prompt=sum%20up%F3%A0%81%A9%F3%A0%81%A7", "sum up"],
+  ])("brings %s", async (_name, launch, text) => {
+    history.replaceState(null, "", launch);
+    await applyShareTarget();
+    expect($.promptInput.value).toBe(text);
+  });
+
+  it("adds to what the box holds and never replaces it", async () => {
+    $.promptInput.value = "half a sentence";
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect($.promptInput.value).toBe("half a sentence\n\nhello");
+  });
+
   // AWAITED, and that is the assertion: the planner create is the one thing here that has to finish
   // before boot applies the initial route, because the chat id is the server's now. A synchronous
   // call would strip the query while the tab the route resolves against did not exist yet.

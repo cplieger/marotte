@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { composerSource } from "./composer-state.js";
+import { composerSource, SHARED } from "./composer-state.js";
 import { mountComposerSource } from "./composer-source.js";
 
 afterEach(() => {
@@ -19,6 +19,17 @@ describe("the composer's source line", () => {
     expect(line.textContent).toBe("from weather app");
     composerSource.value = "";
     expect(line.hidden).toBe(true);
+    stop();
+  });
+
+  it("asks the reader to read a text from outside", () => {
+    const line = document.createElement("p");
+    const stop = mountComposerSource(line);
+    composerSource.value = SHARED;
+    expect(line.hidden).toBe(false);
+    expect(line.textContent).toBe(
+      "This text came from a link or another app. Read it before you send it.",
+    );
     stop();
   });
 });

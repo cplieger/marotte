@@ -2,7 +2,7 @@
 // own copy of a tool's input side by side.
 
 import { describe, expect, it } from "vitest";
-import { markHidden } from "./hidden-chars.js";
+import { markHidden, onlyShown } from "./hidden-chars.js";
 
 describe("markHidden", () => {
   it.each([
@@ -29,5 +29,26 @@ describe("markHidden", () => {
 
   it("shows a line feed and a tab in a path", () => {
     expect(markHidden("/w/a\tb\n", true)).toBe("/w/a<U+0009>b<U+000A>");
+  });
+});
+
+describe("onlyShown", () => {
+  it.each([
+    ["keeps plain text", "echo é 日本\n\tdone", "echo é 日本\n\tdone"],
+    ["drops a message written in tag letters", "sum it up\u{e0069}\u{e0067}\u{e007f}", "sum it up"],
+    ["drops a direction override and an isolate", "\u202eab\u202c\u2066c\u2069", "abc"],
+    ["drops what has no width", "a\u200bb\u2060c\ufeffd\u00ade", "abcde"],
+    ["drops a filler and a blank symbol", "a\u3164b\u2800c", "abc"],
+    ["drops an escape", "\u001b[2Kx", "[2Kx"],
+    ["writes each space as the plain one", "10\u00a0km\u202f!\u3000", "10 km ! "],
+    ["writes each line end as a line feed", "a\r\nb\rc", "a\nb\nc"],
+    ["keeps an emoji whole", "👩\u200d💻 ❤\ufe0f", "👩\u200d💻 ❤\ufe0f"],
+    [
+      "keeps the joiners of a Persian and an Indic word",
+      "می\u200cخواهم क्\u200dष",
+      "می\u200cخواهم क्\u200dष",
+    ],
+  ])("%s", (_name, text, shown) => {
+    expect(onlyShown(text)).toBe(shown);
   });
 });

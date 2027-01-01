@@ -18,6 +18,21 @@ const HIDDEN_OUTSIDE_EMOJI = new RegExp(
   "gu",
 );
 
+/** What stays of the hidden ones in text that only shows what it holds: line feed, tab, and the two joiners some scripts
+ *  write their words with. */
+const KEPT = new Set(["\n", "\t", "\u200C", "\u200D"]);
+
+/** `s` holding what a person sees in it and nothing else: every space is U+0020, and a character that does not show is
+ *  gone. For text from outside that the reader passes on. */
+export function onlyShown(s: string): string {
+  return s
+    .replace(/\r\n?/g, "\n")
+    .replace(/\p{Zs}/gu, " ")
+    .replace(HIDDEN_OUTSIDE_EMOJI, (c: string, hidden: string | undefined) =>
+      hidden === undefined || KEPT.has(c) ? c : "",
+    );
+}
+
 /**
  * `s` with each character that does not show as itself written as its code point, `<U+202E>`, so what a person reads
  * before they allow it is what runs. LF and tab stay, but not in a `path`. The server's twin is `markHidden`

@@ -274,13 +274,13 @@ describe("history cycling versus the per-chat draft", () => {
 describe("a prompt arriving from the share sheet", () => {
   it("is recorded for the active chat exactly once", async () => {
     const kept: (PromiseLike<unknown> | undefined)[] = [];
-    const { input, shareTarget } = await mount();
+    const { input, composerState, shareTarget } = await mount();
+    composerState.seedComposerState("c1");
     history.replaceState(null, "", "/?prompt=fix%20the%20flaky%20test");
     kept.push(shareTarget.applyShareTarget());
 
     expect(input.value).toBe("fix the flaky test");
-    // The silent assignment left this at zero, so nothing scheduled a save and a reload before the
-    // first keystroke lost the shared text.
+    // Without a save a reload before the first keystroke would lose the shared text.
     expect(mockDispatch).toHaveBeenCalledTimes(1);
     expect(mockDispatch).toHaveBeenCalledWith({ chatID: "c1", text: "fix the flaky test" });
     await Promise.all(kept);
@@ -288,7 +288,8 @@ describe("a prompt arriving from the share sheet", () => {
 
   it("is persisted by the flush a reload runs", async () => {
     const kept: (PromiseLike<unknown> | undefined)[] = [];
-    const { shareTarget } = await mount();
+    const { composerState, shareTarget } = await mount();
+    composerState.seedComposerState("c1");
     history.replaceState(null, "", "/?prompt=fix%20the%20flaky%20test");
     kept.push(shareTarget.applyShareTarget());
 
@@ -301,6 +302,7 @@ describe("a prompt arriving from the share sheet", () => {
   it("survives a switch away and back like any other draft", async () => {
     const kept: (PromiseLike<unknown> | undefined)[] = [];
     const { input, composerState, shareTarget } = await mount();
+    composerState.seedComposerState("c1");
     history.replaceState(null, "", "/?prompt=fix%20the%20flaky%20test");
     kept.push(shareTarget.applyShareTarget());
 
