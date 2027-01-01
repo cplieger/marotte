@@ -576,7 +576,7 @@ func TestRender_NamesTheConfiguredFoldersNotTheDefaults(t *testing.T) {
 	mustWriteFile(t, filepath.Join(repo, ".kiro", "steering", "s.md"), "# S\n")
 	g := New(Config{WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools")})
 	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{}, false, true, false, SSHSnapshot{}))
-	chat := g.renderChat(ForgeSnapshot{}, false)
+	chat := g.renderChat(ForgeSnapshot{}, "c-1", false)
 
 	for _, want := range []string{
 		"Multiple repos coexist under `" + workDir + "`. ",

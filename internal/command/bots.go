@@ -165,7 +165,7 @@ func cmdBotSave(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
-	maker, err := agentOf(ctx, roles, cmd, p.Session)
+	maker, err := agentOf(ctx, roles, cmd, p.Chat)
 	if err != nil {
 		return nil, err
 	}

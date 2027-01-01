@@ -77,6 +77,8 @@ type defaultModelSource interface {
 // Exported because the composition root names it in server.WithSteering.
 type SteeringGenerator interface {
 	CustomPath() string
+	// BotGuide is what an agent of chatID reads before it sets up a Bot.
+	BotGuide(ctx context.Context, chatID marotte.ChatID) string
 }
 
 // AccountUsageProvider fetches account usage (plan, credits, quota) via KAS's

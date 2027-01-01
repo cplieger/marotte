@@ -195,7 +195,7 @@ func TestGenerate_WritesTheConfiguredDirectoriesVerbatim(t *testing.T) {
 			}
 			docs := map[string]string{"environment.md": string(data)}
 			if which != "tools" {
-				docs["the chat doc"] = g.ChatDocs(t.Context())[0].Content
+				docs["the chat doc"] = g.ChatDocs("c-1", false)[0].Content
 			}
 			for name, doc := range docs {
 				mentions, verbatim := strings.Count(doc, parent), strings.Count(doc, *dir)

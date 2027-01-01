@@ -152,9 +152,9 @@ While the setting is on, each chat has its own **Messages between chats** switch
 
 ## Agents may set up Bots
 
-Whether an agent can set up a Bot is a setting, not a variable: **Agents may set up Bots** under **Permissions** in **Settings**, off by default. With it on, the agent in a chat can create, change and start Bots by itself. marotte tells it how, and to ask you first when you did not ask for a Bot. [Bots](features.md#bots) says what such a Bot may do and how you hear of it. A change in Settings reaches new chats and open chats at once, a chat in the middle of a turn when the turn ends, and a chat that is not open when it next opens.
+Whether an agent can set up a Bot is a setting, not a variable: **Agents may set up Bots** under **Permissions** in **Settings**, off by default. With it on, the agent in a chat can create, change and start Bots by itself. marotte tells it how, and to ask you first when you did not ask for a Bot. [Bots](features.md#bots) says what such a Bot may do and how you hear of it. A change counts at once in every chat.
 
-A program on the same machine can do this too: `bot_save` at `/api/command` with `session`, the session ID of the chat it works for. An agent's shell commands have it in `KIRO_SESSION_ID`. In a forked or branched chat that variable names the chat it came from ([a known kiro-cli issue](known-upstream-issues.md#a-forked-or-branched-chat-carries-the-id-of-the-chat-it-came-from)), so the Bot is then recorded as made by that chat, and limited by that chat's security profile and **Supervised**. While the setting is off, the answer is `403` with the reason `owner_only`. [Security](hardening.md#who-can-reach-it) says what this does not protect against.
+A program on the same machine can do this too: `GET /api/bots/guide?chat=<id>`, with the ID of the chat it works for, answers the whole way as text with examples, or where you can allow it. The Bot is recorded as made by that chat, and limited by that chat's security profile and **Supervised**. While the setting is off, `bot_save` is refused with `403` and the reason `owner_only`. [Security](hardening.md#who-can-reach-it) says what this does not protect against.
 
 ## Knowledge index settings
 

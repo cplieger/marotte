@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,16 +14,10 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 )
 
-// fakeAgents holds the chat of each session, and what the person was told.
+// fakeAgents holds new chats' profile and what the person was told.
 type fakeAgents struct {
-	err     error
-	chats   map[string]marotte.ChatID
 	profile string
 	told    []string
-}
-
-func (f *fakeAgents) ChatOfSession(_ context.Context, session string) (marotte.ChatID, error) {
-	return f.chats[session], f.err
 }
 
 func (f *fakeAgents) NewChatProfile(context.Context) string { return f.profile }
@@ -33,7 +26,7 @@ func (f *fakeAgents) Tell(_ context.Context, _ marotte.ChatID, n *marotte.Notifi
 	f.told = append(f.told, n.Title+": "+n.Body)
 }
 
-// agentWorld is a chat c-own with the session sess-own, a Bot c-other with sess-bot, and the draft c-bot, over the
+// agentWorld is a chat c-own, a Bot c-other and the draft c-bot, over the
 // settings in config.
 func agentWorld(t *testing.T, config string) (roles *botRoles, fakes *botFakes, agents *fakeAgents) {
 	t.Helper()
@@ -48,7 +41,6 @@ func agentWorld(t *testing.T, config string) (roles *botRoles, fakes *botFakes, 
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, fakes = newBotRoles(t, store)
 	agents = &fakeAgents{
-		chats:   map[string]marotte.ChatID{"sess-own": "c-own", "sess-other": "c-other", "sess-self": "c-bot"},
 		profile: policyfile.ProfileDelegated,
 	}
 	roles.agents, roles.configDir = agents, t.TempDir()
@@ -72,7 +64,7 @@ func byAgent(t *testing.T, roles *botRoles, p marotte.BotSaveCommand) error {
 }
 
 func agentSave(base int) marotte.BotSaveCommand {
-	return marotte.BotSaveCommand{Name: "CI watcher", Goal: "Keep CI green.", Memory: true, Session: "sess-own", BaseVersion: base}
+	return marotte.BotSaveCommand{Name: "CI watcher", Goal: "Keep CI green.", Memory: true, Chat: "c-own", BaseVersion: base}
 }
 
 func TestCmdBotSave_AnAgentNeedsThePersonsSwitch(t *testing.T) {
@@ -94,21 +86,19 @@ func TestCmdBotSave_AnAgentNeedsThePersonsSwitch(t *testing.T) {
 
 func TestCmdBotSave_AnAgentSaysWhoItIs(t *testing.T) {
 	for name, tc := range map[string]struct {
-		session string
-		err     error
-		code    int
-		says    string
+		chat marotte.ChatID
+		code int
+		says string
 	}{
-		"no session":              {"", nil, http.StatusBadRequest, "say who saves"},
-		"a session no chat holds": {"sess-gone", nil, http.StatusBadRequest, "no chat holds"},
-		"one that cannot be told": {"sess-own", errors.New("unread"), http.StatusServiceUnavailable, "unread"},
-		"another Bot's":           {"sess-other", nil, http.StatusForbidden, "a Bot cannot set up"},
-		"the Bot's own":           {"sess-self", nil, http.StatusForbidden, "itself included"},
+		"no chat":         {"", http.StatusBadRequest, "no chat has the id"},
+		"no id":           {"../c-own", http.StatusBadRequest, "no chat has the id"},
+		"one that is not": {"c-gone", http.StatusBadRequest, "no chat has the id"},
+		"another Bot":     {"c-other", http.StatusForbidden, "a Bot cannot set up"},
+		"the Bot itself":  {"c-bot", http.StatusForbidden, "itself included"},
 	} {
-		roles, _, agents := agentWorld(t, allowed)
-		agents.err = tc.err
+		roles, _, _ := agentWorld(t, allowed)
 		p := agentSave(0)
-		p.Session = tc.session
+		p.Chat = tc.chat
 		if err := byAgent(t, roles, p); statusOf(err) != tc.code || !strings.Contains(err.Error(), tc.says) {
 			t.Errorf("%s: %d %v, want %d saying %q", name, statusOf(err), err, tc.code, tc.says)
 		}

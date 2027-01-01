@@ -3,7 +3,6 @@ package steering
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -327,7 +325,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	g.SetForgeSnapshot(func() ForgeSnapshot {
 		return ForgeSnapshot{Providers: []ForgeProvider{{Kind: "github", Host: "github.com", User: "alice"}}}
 	})
-	docs := g.ChatDocs(t.Context())
+	docs := g.ChatDocs("c-1", false)
 	if len(docs) != 1 {
 		t.Fatalf("ChatDocs() returned %d docs, want 1", len(docs))
 	}
@@ -350,41 +348,36 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	}
 }
 
-// While the person has not allowed it, an agent is told where they can, and nothing of how.
-func TestChatDocs_BotsFollowTheSwitch(t *testing.T) {
+// A chat is told where the guide to Bots is, by its own id, and a Bot, which cannot set one up, nothing.
+func TestChatDocs_OneLineOfBotsAndNoneForABot(t *testing.T) {
+	g := New(Config{WorkDir: "/ws", ConfigDir: t.TempDir(), ServerAddr: "127.0.0.1:9847"})
+	if text := g.ChatDocs("c-9", false)[0].Content; !strings.Contains(text, `curl -s "127.0.0.1:9847/api/bots/guide?chat=c-9"`) || strings.Contains(text, "bot_save") {
+		t.Errorf("a chat reads\n%s\nwant the guide's address and nothing of how", text)
+	}
+	if text := g.ChatDocs("c-9", true)[0].Content; strings.Contains(text, "/api/bots") {
+		t.Errorf("a Bot reads of Bots:\n%s", text)
+	}
+}
+
+// While the person has not allowed it, the guide says where they can, and nothing of how.
+func TestBotGuide_FollowsTheSwitch(t *testing.T) {
 	dir := t.TempDir()
-	g := New(Config{WorkDir: "/ws", ConfigDir: dir, ServerAddr: "127.0.0.1:9847"})
-	const where, how = "**Agents may set up Bots**", "bot_save"
-	if text := g.ChatDocs(t.Context())[0].Content; !strings.Contains(text, where) || strings.Contains(text, how) {
-		t.Errorf("with the switch off it says where it is %v and how to save %v, want the first alone", strings.Contains(text, where), strings.Contains(text, how))
+	g := New(Config{ConfigDir: dir, ServerAddr: "127.0.0.1:9847"})
+	const where, how = `"Agents may set up Bots"`, "bot_save"
+	if text := g.BotGuide(t.Context(), "c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
+		t.Errorf("with the switch off it says\n%s\nwant where the switch is alone", text)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"bots_by_agents_enabled":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	text := g.ChatDocs(t.Context())[0].Content
-	for _, want := range []string{how, "base_version", "$KIRO_SESSION_ID", "/rules/test", "ask them first", `"start":true`, "127.0.0.1:9847/api/command"} {
+	text := g.BotGuide(t.Context(), "c-9")
+	for _, want := range []string{how, `"chat":"c-9"`, "ask them first", "http://127.0.0.1:9847/api/command", "[] removes them"} {
 		if !strings.Contains(text, want) {
-			t.Errorf("with it on the steering lacks %q", want)
+			t.Errorf("with it on the guide lacks %q", want)
 		}
 	}
-	if strings.Contains(text, where) {
-		t.Error("with it on it still sends the person to the switch")
-	}
-	_, rest, _ := strings.Cut(text, "/rules/test` with `")
-	example, _, _ := strings.Cut(rest, "`")
-	var body struct {
-		Sample map[string]any  `json:"sample"`
-		Spec   json.RawMessage `json:"spec"`
-	}
-	if err := json.Unmarshal([]byte(example), &body); err != nil {
-		t.Fatalf("the example to try a rule with is no JSON: %v", err)
-	}
-	spec, bad := rule.Decode(body.Spec)
-	if bad = append(bad, rule.Validate(spec)...); len(bad) > 0 {
-		t.Fatalf("its rule is refused: %v", bad)
-	}
-	if _, err := rule.SampleEvent(spec.Triggers[0], body.Sample); err != nil {
-		t.Errorf("its sample is refused: %v", err)
+	if strings.Contains(text, where) || strings.Contains(text, "%!") {
+		t.Errorf("with it on the guide says\n%s", text)
 	}
 }
 
@@ -394,7 +387,7 @@ func TestChatDocs_BotsFollowTheSwitch(t *testing.T) {
 func TestChatDocs_WritesNothing(t *testing.T) {
 	home := t.TempDir()
 	testhome.SetVar(t, "HOME", home)
-	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs(t.Context())
+	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs("c-1", false)
 	entries, err := os.ReadDir(filepath.Join(home, ".kiro", "steering"))
 	if err == nil && len(entries) > 0 {
 		t.Errorf("ChatDocs wrote %d steering file(s); want none", len(entries))
@@ -500,7 +493,7 @@ func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
 			g.SetForgeSnapshot(func() ForgeSnapshot { return ForgeSnapshot{Providers: tc.providers} })
-			docs := g.ChatDocs(t.Context())
+			docs := g.ChatDocs("c-1", false)
 			if len(docs) != 1 {
 				t.Fatalf("ChatDocs(%s) returned %d docs, want 1", tc.name, len(docs))
 			}

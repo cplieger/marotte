@@ -502,31 +502,3 @@ func writeChatCapabilities(b *strings.Builder, serverAddr string) {
 	b.WriteString("the user how runs stand, and when a run is quieter than you expect; then act on it (answer the ")
 	b.WriteString("step with `send_message`, resume or end the run) or tell the user\n")
 }
-
-// writeBots tells a chat's agent how to set up a Bot, or while the person has not allowed it where they can.
-func writeBots(b *strings.Builder, serverAddr string, allowed bool) {
-	b.WriteString("\n## Bots\n\n")
-	if !allowed {
-		b.WriteString("- A Bot is a chat with a goal and rules that works on by itself. You cannot set one up or change one ")
-		b.WriteString("now. When the user asks for it, say that they can allow it in Settings, **Permissions**, **Agents may ")
-		b.WriteString("set up Bots**, or set it up themselves with **New Bot** in the sidebar\n")
-		return
-	}
-	b.WriteString("- A Bot is a chat with a goal and rules that works on by itself, on the user's credits, also after this ")
-	b.WriteString("chat is closed. You may set one up, change one and start it. When the user did not ask for one, ask them ")
-	b.WriteString("first. A Bot cannot set up Bots\n")
-	b.WriteString("- Make one: `curl -s " + serverAddr + "/api/command -H 'Content-Type: application/json' -d ")
-	b.WriteString("'{\"type\":\"create_chat\",\"payload\":{\"bot\":true}}'` answers `chat.id`. To change one, begin at the next ")
-	b.WriteString("line with its id\n")
-	b.WriteString("- Read its setup: `curl -s " + serverAddr + "/api/bots/<id>/setup`. `bot.spec_version` is the ")
-	b.WriteString("`base_version` of your save, and a rule's `id` its `rule_id`. A save replaces the whole setup, so send back what stays\n")
-	b.WriteString("- Try a rule: `POST " + serverAddr + "/api/bots/<id>/rules/test` with ")
-	b.WriteString("`{\"rule_id\":\"r1\",\"trigger_id\":\"t1\",\"sample\":{\"trigger\":\"at\"},\"spec\":{\"name\":\"Mornings\",\"enabled\":true,\"prompt\":\"<what it ")
-	b.WriteString("gets>\",\"triggers\":[{\"id\":\"t1\",\"kind\":\"at\",\"at\":{\"days\":\"daily\",\"time\":\"09:00\"}}]}}` answers what it would do and ")
-	b.WriteString("sends nothing. `GET " + serverAddr + "/api/bots/rule-catalog` has every other trigger, with a \"sample\", and each condition\n")
-	b.WriteString("- Save and start: `POST " + serverAddr + "/api/command` with `{\"type\":\"bot_save\",\"chat_id\":\"<id>\",")
-	b.WriteString("\"payload\":{\"session\":\"<the value of $KIRO_SESSION_ID>\",\"base_version\":0,\"name\":\"...\",\"goal\":\"...\",\"memory\":true,")
-	b.WriteString("\"rules\":[{\"rule_id\":\"r1\",\"spec\":{...}}],\"start\":true}}`; `steering`, `model` and `effort` may stand in it too. ")
-	b.WriteString("A refusal names each field. The Bot gets no more rights than this chat and a new one have. You cannot change a Bot that may do more than this chat, nor ")
-	b.WriteString("turn its Supervised off. Then tell the user its name, what it does and when\n")
-}

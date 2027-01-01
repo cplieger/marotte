@@ -299,6 +299,8 @@ func commandCaller(r *http.Request, label string) *marotte.Caller {
 	return &marotte.Caller{Label: strings.TrimSpace(truncateRunes(one, maxCallerLabelRunes))}
 }
 
+const msgOwnerOnlyRefused = "command refused: owner-only command from a program"
+
 // ownerCommands are the commands only marotte's page may send: each records a person's approval the agent cannot
 // proceed past, or changes a chat's guardrails. bot_save asks for itself who may send it (agentOf).
 // user_input_response stays open because it gates nothing: kiro-cli advances on any answer, dismiss included.
@@ -353,7 +355,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cmd.From != nil && isOwnerCommand(cmd.Type) {
-		slog.Warn("command refused: owner-only command from a program", "type", cmd.Type)
+		slog.Warn(msgOwnerOnlyRefused, "type", cmd.Type)
 		writeError(w, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,
 			errors.New(string(cmd.Type)+" is answered from marotte's page; a program cannot send it")))
 		return

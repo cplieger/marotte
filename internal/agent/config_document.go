@@ -75,7 +75,6 @@ func readConfigDocument(d settings.Document) configDocument {
 			autoCompactEnabled: enabled,
 			autoCompactPct:     pct,
 			compactInstruction: compactionInstructions(d),
-			botsByAgents:       settingBool(d, settings.KeyBotsByAgents),
 		},
 	}
 }

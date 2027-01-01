@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,11 +12,17 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/marotte"
 )
 
 type fakeSteering struct{ path string }
 
 func (f fakeSteering) CustomPath() string { return f.path }
+
+func (fakeSteering) BotGuide(_ context.Context, id marotte.ChatID) string {
+	return "guide of " + string(id)
+}
 
 func steeringServer(t *testing.T) (*Server, string) {
 	t.Helper()
@@ -453,5 +460,16 @@ func TestHandleSteeringPut_CreatesAnOwnerOnlyDirectory(t *testing.T) {
 	}
 	if got := info.Mode().Perm(); got != 0o700 {
 		t.Errorf("steering dir mode = %#o, want 0o700", got)
+	}
+}
+
+func TestBotGuide_NeedsAChatsID(t *testing.T) {
+	s := &Server{steering: fakeSteering{}}
+	for query, want := range map[string]string{"?chat=c-1": "guide of c-1", "": "invalid chat_id", "?chat=../x": "invalid chat_id"} {
+		rec := httptest.NewRecorder()
+		s.handleBotGuide(rec, httptest.NewRequest(http.MethodGet, "/api/bots/guide"+query, http.NoBody))
+		if good := query == "?chat=c-1"; (rec.Code == http.StatusOK) != good || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%q = %d %s, want %q", query, rec.Code, rec.Body, want)
+		}
 	}
 }

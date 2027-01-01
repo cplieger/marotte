@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/cplieger/marotte/internal/apicaller"
@@ -16,9 +17,6 @@ import (
 
 // agentBots is what a save of a Bot by an agent asks beside the chats.
 type agentBots interface {
-	// ChatOfSession answers the chat an agent's session works for, a sub-agent's and a workflow step's included, "" for
-	// none. An error is that it cannot be told now.
-	ChatOfSession(ctx context.Context, session string) (marotte.ChatID, error)
 	// NewChatProfile is the security profile a new chat begins with.
 	NewChatProfile(ctx context.Context) string
 	// Tell shows the person n about the Bot chatID.
@@ -28,8 +26,8 @@ type agentBots interface {
 var (
 	errAgentBotsOff = errors.New("an agent cannot set up or change a Bot yet. The person can allow it on marotte's page: " +
 		"Settings, Permissions, Agents may set up Bots")
-	errNoAgentSession  = errors.New("say who saves: send your own session as \"session\", the value of $KIRO_SESSION_ID")
-	errAgentUnknown    = errors.New("no chat holds the session you sent, so nothing was saved. Send the value of $KIRO_SESSION_ID")
+	errAgentUnknown = errors.New("no chat has the id you sent as \"chat\", so nothing was saved. Send your own chat's: " +
+		"/api/bots/guide has it")
 	errBotMakesBot     = errors.New("a Bot cannot set up or change Bots, itself included")
 	errBotUnsupervised = errors.New("you cannot change this Bot, since your chat is supervised and the Bot is not. " +
 		"The person can change the Bot on its page, or turn Supervised off in your chat")
@@ -43,23 +41,17 @@ type botMaker struct {
 	supervised bool
 }
 
-// agentOf is the agent behind cmd, nil for a save from marotte's page. It refuses while the person has not allowed it, a
-// session no chat holds, and a Bot's, which could multiply.
-func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, session string) (*botMaker, error) {
+// agentOf is the agent behind cmd, of the chat id it names, nil for a save from marotte's page. It refuses while the
+// person has not allowed it, an id no chat has, and a Bot's, which could multiply.
+func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, id marotte.ChatID) (*botMaker, error) {
 	if cmd.From == nil {
 		return nil, nil
 	}
 	if roles.agents == nil || !settings.BotsByAgents(ctx, roles.configDir) {
+		slog.Warn(msgOwnerOnlyRefused, "type", cmd.Type)
 		return nil, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly, errAgentBotsOff)
 	}
-	if session == "" {
-		return nil, StatusError(http.StatusBadRequest, errNoAgentSession)
-	}
-	id, err := roles.agents.ChatOfSession(ctx, session)
-	if err != nil {
-		return nil, StatusError(http.StatusServiceUnavailable, err)
-	}
-	if id == "" {
+	if !validChatID(id) {
 		return nil, StatusError(http.StatusBadRequest, errAgentUnknown)
 	}
 	c, found, err := roles.chats.Lookup(ctx, id)

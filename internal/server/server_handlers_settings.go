@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
@@ -34,6 +36,17 @@ func (s *Server) handleSteering(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodPut)
 	}
+}
+
+// handleBotGuide serves GET /api/bots/guide?chat=: how the agent of that chat sets up a Bot, as plain text.
+func (s *Server) handleBotGuide(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("chat")
+	if !ids.ValidChatID(id) {
+		httpreply.BadRequest(w, ids.ErrMsgInvalidChatID)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, s.steering.BotGuide(r.Context(), marotte.ChatID(id)))
 }
 
 // maxSteeringBytes caps the custom.md read so a runaway file cannot pin memory.
