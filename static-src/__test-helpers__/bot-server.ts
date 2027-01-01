@@ -331,6 +331,7 @@ async function applySave(chatID: string, p: SavePayload): Promise<SendResult> {
       ...(p.start === true ? { started_at: 1 } : {}),
     },
   };
+  delete server.setup.bot?.changed_by;
   const answer: SendResult = {
     ok: true,
     status: 200,

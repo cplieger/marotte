@@ -937,7 +937,8 @@ function press(e: Editor, start: boolean): void {
   if (e.save.kind === "failed") {
     e.save = { kind: "idle" };
   }
-  if (start || hasChanges(e)) {
+  // A press on an agent's save with nothing changed makes it the person's.
+  if (start || hasChanges(e) || e.setup?.bot?.changed_by !== undefined) {
     send(e, start, false);
   }
 }
