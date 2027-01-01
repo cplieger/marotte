@@ -82,7 +82,7 @@ func (k *Keys) Newer() (at time.Time) {
 }
 
 // Sealer answers what seals and opens the secrets, once the store has said that it fits what is saved. It makes a file
-// only while nothing is sealed yet, and answers no key of another installation and none from before the last one, so
+// only while nothing is sealed yet and the store is not lost, and answers no key of another installation and none from before the last one, so
 // neither a lost file nor a wrong one leads to secrets of two keys. The error is a sentence for the page. No save may be
 // under way in the caller.
 func (k *Keys) Sealer(ctx context.Context) (*sealed.Sealer, error) {
@@ -147,6 +147,9 @@ func (k *Keys) take(ctx context.Context, is sealed.KeyIDs, begin bool) (err erro
 		return fmt.Errorf("the key file %s was replaced just now. Try again", k.path)
 	}
 	if is == (sealed.KeyIDs{}) {
+		if k.d.Lost() { // the data that is gone can come back, and opens with no other key than its own
+			return k.unknown(sqlitestore.ErrLost)
+		}
 		begin = true
 		if err := file.Create(ctx); err != nil {
 			return k.unusable(err)

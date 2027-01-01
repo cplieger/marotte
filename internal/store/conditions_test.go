@@ -119,7 +119,19 @@ func TestConditions(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, madeFile), []byte("2026-01-01T00:00:00Z"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		want(t, openAny(t, dir), sqlitestore.CondLost+"! "+ChatsFile, sqlitestore.CondLost+"! "+setupFile)
+		d := openAny(t, dir)
+		for name, ask := range map[string]func() error{
+			"Sealer":    func() error { _, err := d.Keys().Sealer(t.Context()); return err },
+			"BeginAnew": func() error { return d.Keys().BeginAnew(t.Context()) },
+		} {
+			if err := ask(); !errors.Is(err, errUnknown) || !errors.Is(err, sqlitestore.ErrLost) {
+				t.Errorf("%s = %v, want that nobody can tell while the data is gone", name, err)
+			}
+		}
+		if _, err := os.Lstat(filepath.Join(dir, keyPath)); !os.IsNotExist(err) {
+			t.Errorf("a key file was made (%v)", err)
+		}
+		want(t, d, sqlitestore.CondLost+"! "+ChatsFile, sqlitestore.CondLost+"! "+setupFile)
 	})
 
 	const shutChats, shutSetup = conditions.Unreadable + "! " + ChatsFile, conditions.Unreadable + "! " + setupFile
