@@ -67,6 +67,13 @@ func (e *EntryJobEnded) FillFrom(o *EntryJobEnded) {
 // JobEndedID is the id of a job's job_ended entry.
 func JobEndedID(jobID string) string { return "job:" + jobID + ":ended" }
 
+// JobNoticeID is the steering id of kiro-cli's notice that a job ended.
+func JobNoticeID(jobID string) string { return "notify-job-" + jobID }
+
+// LostJobNoteID is the steering id of marotte's note about a job's end whose notice was lost: kiro-cli keeps an id
+// that begins with the prefix of its notices as it is.
+func LostJobNoteID(jobID string) string { return "notify-lost-job-" + jobID }
+
 // BackgroundJobPayload is the payload for type="job_update" (_kiro/job/update) and one row of GET
 // /api/jobs. Kind is kiro-cli's job kind (shell), kept as sent. ChatID is set on a GET row only: an
 // event names its chat on the envelope.
