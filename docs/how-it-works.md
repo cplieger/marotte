@@ -38,24 +38,33 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 
 ## Health and repair
 
-`GET /healthz` reports healthy once the server is up and the pinned kiro-cli is installed, runs at that exact version, and has its self-update switched off. Anything short of that answers `503` with `reasons`, a list of every reason that holds, in the order of this table:
+`GET /healthz` reports healthy once the server is up and the pinned kiro-cli is installed, runs at that exact version, and has its self-update switched off. It also looks every ten seconds at marotte's own databases, folders, key file and jobs. Anything that stands answers `503` with `reasons`, a list of every reason that holds, in the order of this table. A reason with a code is the code, a colon and a sentence that says what helps. It names no path and no host, since `/healthz` has no login.
 
 | Reason | Meaning |
 | --- | --- |
 | `starting up or shutting down` | The server is not serving yet, or is stopping. |
 | `chats cannot be opened` | The database of the chats did not open, or it alone is missing. The container log says why. |
+| `settings cannot be opened` | The same of the database with the settings and sign-ins. |
 | `store_lost` | Both databases are gone, and a backup or the key is still there. [You choose on the page](configuration.md#when-the-data-is-gone) how marotte goes on. |
+| `store_end_unknown` | Nobody knows whether the last save arrived, so marotte saves nothing more until a restart. |
+| `store_gone` | A database was moved, deleted or replaced while marotte runs, or its disk went away. |
+| `store_saves_failing` | For two minutes or more the disk has taken no save, as when it is full or read-only. |
+| `backup_failed`, `backup_folder_gone` | The last [backup](configuration.md#backups-of-the-chats) could not be written. marotte tries again every 15 minutes. |
 | `key_file_missing` | The [key file](configuration.md#the-key-file) is gone while something encrypted with it is saved. |
 | `key_file_foreign` | The key file is that of another installation. |
 | `key_file_older` | The key file is one from before a later key, which is missing. The banner names its day. |
 | `key_file_unusable` | marotte cannot use the key file that lies there, or cannot make one. The banner says why and what helps. |
+| `folder_takes_nothing` | marotte can write nothing in a folder that you mounted for it: the configuration folder, the tools folder, the home folder, Kiro's folder or `/uploads`. A workspace that you mount read-only is no fault. |
+| `loop_stalled` | One of marotte's own jobs hangs, such as the nightly backup or the deletion by age. The sentence names the job. Restart marotte. |
 | `kiro-cli installing` | The download or install is running. |
 | `kiro-cli install retrying` | An attempt failed and the next one is waiting. |
 | `kiro-cli unavailable` | Four attempts failed. A container restart starts again. |
 | `kiro-cli required settings not enforced` | marotte could not switch off kiro-cli's self-update. |
 | `sign-in required` | A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. The next chat turn that succeeds clears it. |
 
-Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner when the first reason in the list is a kiro-cli reason, and only chats wait. It also shows one over a [key file](configuration.md#the-key-file) that is missing, the wrong one, an old one or of no use, and one when the chats cannot be opened. Then it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. When a start takes more than three seconds, as after an update that changes the database of the chats, every address answers `503` with a page that says so and loads again by itself. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
+Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner for a kiro-cli reason, and only chats wait. It also shows one over a [key file](configuration.md#the-key-file) that is missing, the wrong one, an old one or of no use, and one when the chats cannot be opened. Then it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. When a start takes more than three seconds, as after an update that changes the database of the chats, every address answers `503` with a page that says so and loads again by itself. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
+
+The page also shows a banner for what does not turn the health check red: a damaged database, a disk with little room left, and a key file that went away while marotte runs. In that last case do not restart marotte. It still has the key, so put your copy of the file back first. What another service does, and a setting that is wrong, never turn the health check red, except for the sign-in to Kiro.
 
 To repair an install by hand, fix `kiro-cli-versions` in the tools folder (by default `/config/tools`) inside the container, then run `curl -X POST localhost:9847/api/kiro-cli/rescan` (if you set `LISTEN_ADDR`, use its port, and its host too when that is a loopback address other than `localhost`) from inside the container. marotte picks it up without a container restart. When the rescan activates another version, the agent engine moves to it at its next restart. The command works only from inside the container.
 

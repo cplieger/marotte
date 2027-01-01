@@ -14,7 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/measure/v3"
+	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/version"
 )
 
@@ -184,7 +186,25 @@ var (
 		e.Emit(chatBackupDesc, flag(read != nil && (*read)()))
 		return nil
 	}, chatBackupDesc)
-	chatBackupRead       atomic.Pointer[func() bool]
+	chatBackupRead atomic.Pointer[func() bool]
+	conditionDesc  = measure.NewGaugeDesc("condition",
+		"1 while the condition with this code and instance id stands, else 0.", measure.UnitNone, []string{"code", "id"})
+	conditionSeries = measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
+		var active []health.Condition
+		var ids map[string][]string
+		if read := conditionRead.Load(); read != nil {
+			var err error
+			if active, ids, err = (*read)(ctx); err != nil {
+				return err
+			}
+		}
+		for _, s := range conditions.Codes.Series(active, ids) {
+			e.Emit(conditionDesc, flag(s.Active), s.Code, s.ID)
+		}
+		return nil
+	}, conditionDesc)
+	conditionRead        atomic.Pointer[ConditionRead]
+	errorsLogged         = measure.NewErrorsLogged()
 	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",
 		"Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or "+
 			"refused them.", measure.UnitCount)
@@ -196,7 +216,7 @@ func init() {
 		retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
-		unownedSessionFrames)
+		conditionSeries, errorsLogged, unownedSessionFrames)
 	buildInfo.Set(version.Build)
 }
 
@@ -325,6 +345,15 @@ func RetentionRemoved(kind, reason string, n int) {
 
 // UnownedSessionFrame counts one session frame no chat, step or sub-agent owned.
 func UnownedSessionFrame() { unownedSessionFrames.Inc() }
+
+// ErrorLogged counts one line at ERROR by its event name, "other" for one without.
+func ErrorLogged(event string) { errorsLogged.Inc(event) }
+
+// ConditionRead says what is wrong with marotte itself, and the ids that each subject of its codes has.
+type ConditionRead = func(context.Context) ([]health.Condition, map[string][]string, error)
+
+// ReadConditions names who says it.
+func ReadConditions(read ConditionRead) { conditionRead.Store(&read) }
 
 // RetentionRemovalFailed counts n failed removals; n of 0 or less counts nothing.
 func RetentionRemovalFailed(n int) {

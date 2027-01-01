@@ -131,6 +131,7 @@ export interface SSEPayloads {
   readonly settings_updated: SettingsUpdatedPayload;
   readonly mcp_config_changed: undefined;
   readonly mcp_pool_changed: undefined;
+  readonly conditions_changed: undefined;
   readonly mcp_status: MCPStatusPayload;
   readonly mcp_sign_in_closed: MCPSignInClosedPayload;
   readonly mcp_identity_provider: MCPIdentityProviderPayload;

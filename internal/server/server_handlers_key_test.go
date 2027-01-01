@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 
@@ -18,8 +17,6 @@ type fakeKey struct {
 	state marotte.KeyFile
 	begun int
 }
-
-func (k *fakeKey) Fault() marotte.KeyFault { return k.state.Fault }
 
 func (k *fakeKey) State(context.Context) (marotte.KeyFile, error) { return k.state, k.err }
 
@@ -67,20 +64,5 @@ func TestHandleNewKey_TakesAPerson(t *testing.T) {
 	k.err = errors.New("the disk is full")
 	if rec := post(true); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "the disk is full") {
 		t.Errorf("a key that was not made = %d %s", rec.Code, rec.Body)
-	}
-}
-
-func TestHandleHealth_NamesTheKeyFile(t *testing.T) {
-	k := &fakeKey{}
-	s := &Server{keyFile: k}
-	s.ready.Store(true)
-	for fault, want := range map[marotte.KeyFault]int{
-		marotte.KeyFine: http.StatusOK, marotte.KeyMissing: http.StatusServiceUnavailable, marotte.KeyForeign: http.StatusServiceUnavailable,
-	} {
-		k.state.Fault = fault
-		rec, got := probeHealth(t, s)
-		if rec.Code != want || slices.Contains(got.Reasons, string(fault)) != (want != http.StatusOK) {
-			t.Errorf("%q = %d %v, want %d with its name", fault, rec.Code, got.Reasons, want)
-		}
 	}
 }

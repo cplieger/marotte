@@ -786,7 +786,7 @@ func New(ctx context.Context, workDir string, source EngineSource, chatStore cha
 	requireCollaborators(h)
 	h.sessionSeen.chat, _ = h.sessionFingerprint()
 	lc.loops.Go(func() { h.powers.syncLoop(lc.shutdownCtx, lc.done) })
-	lc.loops.Go(func() { runs.attention.loop(lc.done) })
+	lc.loops.Go(func() { runs.attention.loop(lc.shutdownCtx, lc.done) })
 	h.engine.start()
 	return h
 }

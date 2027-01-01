@@ -2,6 +2,7 @@ package kirosession
 
 import (
 	"context"
+	"github.com/cplieger/marotte/internal/watched"
 	"log/slog"
 	"maps"
 	"time"
@@ -58,7 +59,9 @@ func (s *OrphanSweep) Run(ctx context.Context, gate <-chan struct{}) {
 			return
 		case <-ticker.C:
 			s.once(ctx)
+		case <-watched.Tick(ctx):
 		}
+		watched.Turned(ctx)
 	}
 }
 

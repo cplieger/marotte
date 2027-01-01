@@ -11,5 +11,6 @@ const reasonSignIn = "sign-in required"
 // literal, so change it there in the same commit.
 const reasonChats = "chats cannot be opened"
 
-// reasonLost takes its place while nobody has chosen between a backup and a fresh start (store.DB.Lost); the same holds.
-const reasonLost = "store_lost"
+// reasonSetup is the same for what was set up. Both go once sqlitestore has a condition for a file that does not open
+// (store_unreadable): then it stands among Server.standing.
+const reasonSetup = "settings cannot be opened"

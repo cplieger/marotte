@@ -39,14 +39,16 @@ type Keys struct {
 	fault atomic.Pointer[keyFault]
 	// file is nil until the store has said that it fits what is saved.
 	file *sealed.KeyFile
+	// gone is since when that file is not there any more.
+	gone time.Time
 	mu   sync.Mutex
 }
 
-// keyFault is why there is no key. reason is for KeyUnusable, in words, and newer for KeyOlder.
+// keyFault is why there is no key. reason is for KeyUnusable, in words, and word its name; newer is for KeyOlder.
 type keyFault struct {
-	newer  time.Time
-	name   marotte.KeyFault
-	reason string
+	since, newer time.Time
+	name         marotte.KeyFault
+	reason, word string
 }
 
 // Keys is the key every secret in marotte.db is sealed with.
@@ -202,11 +204,15 @@ func (k *Keys) unusable(err error) error {
 	}
 	why := strings.TrimPrefix(err.Error(), "sealed: ")
 	reason := strings.ToUpper(why[:1]) + why[1:] + ". " + help
-	return k.refuse(keyFault{name: marotte.KeyUnusable, reason: reason}, "cannot be used. "+reason)
+	return k.refuse(keyFault{name: marotte.KeyUnusable, reason: reason, word: sealed.UnusableReason(err)}, "cannot be used. "+reason)
 }
 
 // refuse says what is wrong with the key file.
 func (k *Keys) refuse(f keyFault, says string) error {
+	f.since = time.Now()
+	if was := k.fault.Load(); was != nil && was.name == f.name {
+		f.since = was.since
+	}
 	k.fault.Store(&f)
 	return fmt.Errorf("the key file %s %s", k.path, says)
 }

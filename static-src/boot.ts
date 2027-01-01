@@ -71,6 +71,7 @@ import { takeResentDraft } from "./composer-state.js";
 import { initGovernance } from "./governance.js";
 import { checkRuntimeHealth, initRuntimeHealth } from "./runtime-health.js";
 import { storeLost } from "./lost-store.js";
+import { initConditions } from "./conditions.js";
 import { initBackupWarning } from "./backup-warning.js";
 import { adoptSignInHealth, initSignInHealth } from "./signin-health.js";
 import { initKiroNotices } from "./kiro-notices.js";
@@ -202,6 +203,12 @@ function adoptShell(v: IdentityVerdict): void {
   }
 }
 
+/** Whether a banner says that marotte's data is gone. What does not open then is no news of its own. */
+async function dataIsGone(): Promise<boolean> {
+  await checkRuntimeHealth();
+  return storeLost.peek();
+}
+
 /**
  * The identity answer: one sidebar row, the post-auth fan-out, and what needs a verdict.
  * `signed_out` raises the login modal and holds the post-auth fetches; `unavailable` comes
@@ -222,7 +229,7 @@ async function adoptIdentity(v: IdentityVerdict, workspace: Promise<boolean>): P
     return;
   }
   // A saved API key that does not sign in says why in the account menu, and what it waits for has a notice of its own.
-  if (v.state === "unavailable" && v.apiKey !== true) {
+  if (v.state === "unavailable" && v.apiKey !== true && !(await dataIsGone())) {
     toastError(`Could not confirm who is signed in. ${v.reason}`, {
       label: "Retry",
       onClick: () => {
@@ -235,8 +242,7 @@ async function adoptIdentity(v: IdentityVerdict, workspace: Promise<boolean>): P
   // A rejected region is the same answer as `false`: the chats are not in the store.
   const chatsOK = await workspace.catch(() => false);
   if (!chatsOK) {
-    await checkRuntimeHealth();
-    if (storeLost.peek()) {
+    if (await dataIsGone()) {
       return; // the banner says it, and no chat can be made
     }
     // Before the fallback below, so a fresh chat does not read as the user's.
@@ -393,6 +399,7 @@ export function initPostAuth(): void {
   initPostAuthUI();
   // Degraded-runtime banner; re-checks on every gap so recovery self-heals.
   initRuntimeHealth();
+  initConditions();
   initBackupWarning();
   // The sign-in banner and the account button's mark; the event keeps them current from here.
   initSignInHealth();

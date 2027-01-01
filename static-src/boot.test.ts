@@ -469,6 +469,21 @@ describe("the identity verdict gates one row", () => {
     );
   });
 
+  it("leaves an unavailable whoami to the banner while marotte's data is gone", async () => {
+    m.resolveIdentity.mockResolvedValue({ state: "unavailable", reason: "timed out" });
+
+    const { startBoot } = await freshBoot();
+    const { storeLost } = await import("./lost-store.js");
+    storeLost.value = true;
+    await startBoot({ applyRoute: m.applyRoute });
+    storeLost.value = false;
+
+    expect(m.toastError).not.toHaveBeenCalledWith(
+      expect.stringContaining("timed out"),
+      expect.anything(),
+    );
+  });
+
   it("paints an EMPTY workspace's strip while whoami is still pending", async () => {
     // A first run has no chats and the starter chat needs the verdict; nothing else waits.
     const identity = deferred<IdentityVerdict>();

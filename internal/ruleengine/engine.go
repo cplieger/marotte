@@ -19,6 +19,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 	"github.com/cplieger/marotte/internal/rule"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 // tick is the longest the loop sleeps: a clock jump, a suspended container or a gate that opened is noticed within
@@ -170,6 +171,7 @@ func (e *Engine) Run(ctx context.Context) error {
 		default:
 		}
 		next := e.step(ctx)
+		watched.Turned(ctx)
 		obs.RuleEngineDeadline(next.Add(tick))
 		timer.Reset(time.Until(next))
 		wake := e.wake

@@ -2,7 +2,8 @@
 
 import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes, GLOBAL_BANNER } from "./banner-stack.js";
-import { onBus, BUS_RECONCILE } from "./bus.js";
+import { onBus, onSSE, BUS_RECONCILE } from "./bus.js";
+import { checkConditions } from "./conditions.js";
 import { showKeyFile } from "./key-file.js";
 import { LOST_TEXT, lostWays, storeLost } from "./lost-store.js";
 import { openSetting } from "./settings-highlight.js";
@@ -22,11 +23,17 @@ const AUTH_REASON_PREFIX = "sign-in required";
 /** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
 const CHATS_REASON = "chats cannot be opened";
 
-/** In its place while nobody has chosen between a backup and a fresh start (`reasonLost`). */
-const LOST_REASON = "store_lost";
+/** Before the server serves, and once it stops (internal/server/server.go). */
+const STARTING_REASON = "starting up or shutting down";
 
-/** The key file's faults (internal/marotte KeyFault), whose banner key-file.ts shows beside every other. */
-const KEY_REASON_PREFIX = "key_file_";
+/** The code of data that is gone, while nobody has chosen between a backup and a fresh start. */
+const LOST = "store_lost";
+
+/** The code of one of marotte's own jobs that hangs. Its sentence names the job. */
+const STALLED = "loop_stalled";
+
+/** A reason that is "code: sentence" (internal/conditions). */
+const CODED = /^([a-z][a-z0-9_]*): (.*)$/u;
 
 interface RuntimeState {
   readonly message: string;
@@ -70,8 +77,7 @@ const FALLBACK: RuntimeState = {
   level: "error",
 };
 
-/** Shape of /healthz's JSON body (both 200 and 503). The server lists the chats' database first, then the
- *  kiro-cli install, then sign-in, so reasons[0] is the fault to banner. */
+/** Shape of /healthz's JSON body (both 200 and 503). */
 interface HealthBody {
   reasons?: unknown;
 }
@@ -111,12 +117,30 @@ function reasonsOf(body: unknown): string[] {
   return [];
 }
 
-/** The status card's line while the chats' database is the first fault: every other fault stands behind it. */
-function lineBehindChats(reasons: readonly string[]): string {
+/** The status card's line. What is wrong with marotte itself says nothing against the runtime. */
+function lineOf(ok: boolean, reasons: readonly string[]): string {
+  const kiro = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
+  if (kiro !== undefined) {
+    return kiro;
+  }
   if (reasons.some((r) => r.startsWith(AUTH_REASON_PREFIX))) {
     return LINE_SIGNED_OUT;
   }
-  return LINE_READY;
+  return ok || (reasons.length > 0 && !reasons.includes(STARTING_REASON))
+    ? LINE_READY
+    : LINE_UNKNOWN;
+}
+
+/** The banner over what blocks every chat, if something does. */
+function degraded(reasons: readonly string[]): RuntimeState | undefined {
+  if (reasons.includes(CHATS_REASON)) {
+    return CHATS;
+  }
+  const kiro = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
+  // An unknown kiro-cli reason falls back to the terminal wording rather than being ignored: a
+  // state the server can report and the client cannot name still blocks chats, and saying so is
+  // better than silence.
+  return kiro === undefined ? undefined : (STATES[kiro] ?? FALLBACK);
 }
 
 /** Banners a fault that blocks every chat. Not dismissible: it clears itself on the next check after recovery. */
@@ -174,51 +198,52 @@ export async function checkRuntimeHealth(): Promise<void> {
   // families below AND a startup/shutdown 503, which raises no banner and is exactly the window an
   // install begins in.
   armUnreadyPoll(!res.ok);
-  const all = reasonsOf(res.body);
-  void showKeyFile(all, () => void checkRuntimeHealth());
-  const reasons = all.filter((r) => !r.startsWith(KEY_REASON_PREFIX));
-  const reason = reasons[0] ?? "";
-  const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
-  storeLost.value = reason === LOST_REASON;
-  if (!storeLost.peek()) {
-    clearBannerCodes(GLOBAL_BANNER, [LOST_REASON]);
-  }
-  if (!res.ok && (reason === CHATS_REASON || reason === LOST_REASON)) {
-    runtimeLine = kiroReason ?? lineBehindChats(reasons);
-    if (reason === CHATS_REASON) {
-      showDegraded(CHATS);
-    } else {
-      clearBannerCodes(GLOBAL_BANNER, [CODE]);
-      showBanner(GLOBAL_BANNER, LOST_REASON, LOST_TEXT, "error", false, undefined, lostWays());
+  const reasons = reasonsOf(res.body);
+  const codes = new Set<string>();
+  const stalled: string[] = [];
+  for (const reason of reasons) {
+    const [, code, sentence = ""] = CODED.exec(reason) ?? [];
+    if (code !== undefined) {
+      codes.add(code);
     }
-    return;
+    if (code === STALLED) {
+      stalled.push(sentence);
+    }
   }
-  if (!res.ok && reason.startsWith(AUTH_REASON_PREFIX)) {
-    runtimeLine = LINE_SIGNED_OUT;
-    // signin-health.ts owns the sign-in banner; this reason only words the status card's line.
+  void showKeyFile([...codes], () => void checkRuntimeHealth());
+  storeLost.value = codes.has(LOST);
+  if (storeLost.peek()) {
+    showBanner(GLOBAL_BANNER, LOST, LOST_TEXT, "error", false, undefined, lostWays());
+  } else {
+    clearBannerCodes(GLOBAL_BANNER, [LOST]);
+  }
+  if (stalled.length > 0) {
+    showBanner(GLOBAL_BANNER, STALLED, stalled.join(" "), "error", false);
+  } else {
+    clearBannerCodes(GLOBAL_BANNER, [STALLED]);
+  }
+  runtimeLine = lineOf(res.ok, reasons);
+  // Healthy, a network failure and a startup or shutdown 503 show none. The transient cases re-assert on the next gap
+  // check if still degraded; a stale banner over a working runtime is the worse failure mode. signin-health.ts owns the
+  // sign-in's, and behind a loss nothing else helps.
+  const state = storeLost.peek() ? undefined : degraded(reasons);
+  if (state === undefined) {
     clearBannerCodes(GLOBAL_BANNER, [CODE]);
-    return;
+  } else {
+    showDegraded(state);
   }
-  if (!res.ok && reason.startsWith(KIRO_REASON_PREFIX)) {
-    runtimeLine = reason;
-    // An unknown kiro-cli reason falls back to the terminal wording rather than being ignored: a
-    // state the server can report and the client cannot name still blocks chats, and saying so is
-    // better than silence.
-    showDegraded(STATES[reason] ?? FALLBACK);
-    return;
+  if (codes.size > 0) {
+    void checkConditions();
   }
-  // Healthy, network failure, or a startup/shutdown 503. The transient cases
-  // re-assert on the next gap check if still degraded; a stale banner over a working runtime is the
-  // worse failure mode.
-  // The key file's fault alone says nothing against the runtime.
-  runtimeLine = res.ok || all.length > reasons.length ? LINE_READY : LINE_UNKNOWN;
-  clearBannerCodes(GLOBAL_BANNER, [CODE]);
 }
 
 /** Wire the boot probe + the re-probe on a whole reconcile. Called once from app.ts. */
 export function initRuntimeHealth(): void {
   void checkRuntimeHealth();
   onBus(BUS_RECONCILE, () => {
+    void checkRuntimeHealth();
+  });
+  onSSE("conditions_changed", () => {
     void checkRuntimeHealth();
   });
 }

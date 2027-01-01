@@ -8,6 +8,8 @@ vi.mock("./api-client.js", () => ({
   apiGetTyped: vi.fn(),
 }));
 
+vi.mock("./conditions.js", () => ({ checkConditions: vi.fn() }));
+
 vi.mock("./banner-stack.js", () => ({
   GLOBAL_BANNER: "*",
   showBanner: vi.fn(),
@@ -23,6 +25,7 @@ const { mockShowLoginModal } = vi.hoisted(() => ({ mockShowLoginModal: vi.fn() }
 vi.mock("./modals.js", () => ({ showLoginModal: mockShowLoginModal }));
 
 import { checkRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
+import { checkConditions } from "./conditions.js";
 import { storeLost } from "./lost-store.js";
 import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
@@ -194,7 +197,7 @@ describe("runtime-health: the sign-in family", () => {
   });
 
   it("offers the choice after a loss, and takes it away once it is made", async () => {
-    const body = { status: "unhealthy", reasons: ["store_lost"] };
+    const body = { status: "unhealthy", reasons: ["store_lost: The data is gone."] };
     mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
     await checkRuntimeHealth();
     const [, code, message, , dismissible, , ways] = mockedShow.mock.calls[0]!;
@@ -207,6 +210,37 @@ describe("runtime-health: the sign-in family", () => {
     await checkRuntimeHealth();
     expect(mockedClear).toHaveBeenCalledWith("*", ["store_lost"]);
     expect(storeLost.peek()).toBe(false);
+  });
+
+  it("names a job of marotte that hangs, and shows the other conditions", async () => {
+    const reasons = [
+      "store_gone: A database went away.",
+      "loop_stalled: marotte no longer makes its nightly backup. Restart marotte.",
+      "loop_stalled: marotte no longer prunes the step logs. Restart marotte.",
+      "kiro-cli installing",
+    ];
+    const body = { status: "unhealthy", reasons };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    expect(mockedShow.mock.calls.map(([, code]) => code)).toEqual([
+      "loop_stalled",
+      "runtime_degraded",
+    ]);
+    expect(mockedShow.mock.calls[0]?.[2]).toBe(
+      "marotte no longer makes its nightly backup. Restart marotte. marotte no longer prunes the step logs. Restart marotte.",
+    );
+    expect(checkConditions).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { reasons: ["settings cannot be opened"], line: "ready" },
+    { reasons: ["folder_takes_nothing: Look at it.", "sign-in required"], line: "signed out" },
+  ])("says nothing against the runtime for $reasons", async ({ reasons, line }) => {
+    const body = { status: "unhealthy", reasons };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    expect(mockedShow).not.toHaveBeenCalled();
+    expect(runtimeStatusLine()).toContain(line);
   });
 
   it.each([

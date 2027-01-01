@@ -4525,6 +4525,66 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbCondition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeCondition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Condition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbConditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeConditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Conditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "ConfigStanding"
       },
       "ts": {

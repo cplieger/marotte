@@ -829,6 +829,9 @@ type SubjectChangedPayload struct{}
 // MCPConfigChangedPayload is the payload for type="mcp_config_changed".
 type MCPConfigChangedPayload struct{}
 
+// ConditionsChangedPayload is the payload for type="conditions_changed".
+type ConditionsChangedPayload struct{}
+
 // MCPPoolChangedPayload is the payload for type="mcp_pool_changed".
 type MCPPoolChangedPayload struct{}
 

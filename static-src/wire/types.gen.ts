@@ -1106,6 +1106,22 @@ export interface CommitChecks {
   checks_total: number;
 }
 
+/** Condition is one thing that is wrong, or that will be. The page words its code. */
+export interface Condition {
+  /** Code is the kind, ID the one of it: the file of the store, the folder or the job. */
+  code: string;
+  id: string;
+  /** Level is "problem" or "warning". */
+  level: string;
+  /** Since is in unix ms. */
+  since: number;
+}
+
+/** Conditions are what is wrong with marotte itself now, as GET /api/conditions answers them. */
+export interface Conditions {
+  conditions: Condition[];
+}
+
 /**
  * ConfigStanding is one non-active item of the workspace's composed configuration. Key is the Docs row's Path for a
  * file-backed item (steering, skill, agent, workflow) and the server name for an MCP server; an item with neither

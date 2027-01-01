@@ -249,6 +249,7 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReferencesPayload](),
 	wiregen.TypeRef[marotte.ChatBackup](),
 	wiregen.TypeRef[marotte.ChatBackups](),
+	wiregen.TypeRef[marotte.Conditions](),
 	wiregen.TypeRef[marotte.KeyFile](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
 	wiregen.TypeRef[marotte.AccountExtra](),

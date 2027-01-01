@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/indexcost"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 const (
@@ -108,6 +109,7 @@ func (rt *Runtime) RunStepLogPrune(ctx context.Context, enabled func(context.Con
 			return
 		case <-t.C:
 			rt.pruneStepLogs(ctx, enabled(ctx))
+			watched.Turned(ctx)
 		}
 	}
 }

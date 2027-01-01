@@ -670,5 +670,355 @@ tests:
             exp_annotations:
               summary: "marotte could not make last night's backup of the chats"
               description: >
-                marotte tries again every hour, and its log says why. Most often the
+                marotte tries again every 15 minutes, and its log says why. Most often the
                 disk of /config has no room for two more copies of the database.
+
+  - name: MarotteDataGone fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_lost",id="chats"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_lost",id="chats"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDataGone
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteDataGone
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_lost, id: chats}
+            exp_annotations:
+              summary: "marotte's data is gone"
+              description: >
+                A backup or the key file is still there. marotte starts no agent, makes
+                no backup and deletes nothing. Look whether the disk with the data is
+                mounted. When it is, choose on marotte's page between a backup and a
+                fresh start.
+
+  - name: MarotteDatabaseGone fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_gone",id="chats"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_gone",id="chats"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDatabaseGone
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteDatabaseGone
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_gone, id: chats}
+            exp_annotations:
+              summary: "a database of marotte went away while it runs"
+              description: >
+                The file was moved, deleted or replaced, or its disk is gone, so marotte
+                saves nothing in it. Bring it back, then restart marotte. The label id
+                names the database.
+
+  - name: MarotteSaveUnknown fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_end_unknown",id="chats"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_end_unknown",id="chats"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteSaveUnknown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteSaveUnknown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_end_unknown, id: chats}
+            exp_annotations:
+              summary: "marotte does not know whether its last save arrived"
+              description: >
+                marotte saves nothing more in this database until it is restarted. Look
+                at the disk first. The label id names the database.
+
+  - name: MarotteSavesFailing fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_saves_failing",id="chats"}'
+        values: "0x5 1x10"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_saves_failing",id="chats"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteSavesFailing
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MarotteSavesFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_saves_failing, id: chats}
+            exp_annotations:
+              summary: "marotte cannot save"
+              description: >
+                The disk has taken no save for two minutes or more. Look at its free
+                space, its permissions, and whether it is mounted read-only. The label
+                id names the database.
+
+  - name: MarotteDatabaseDamaged fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_damaged",id="chats"}'
+        values: "0x5 1x10"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_damaged",id="chats"}'
+        values: "0x20"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDatabaseDamaged
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: MarotteDatabaseDamaged
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: store_damaged, id: chats}
+            exp_annotations:
+              summary: "a database of marotte is damaged"
+              description: >
+                The last check has found damage. Stop marotte and bring a backup back
+                with its command store restore. The label id names the database.
+
+  - name: MarotteDiskLow fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_disk_low",id="chats"}'
+        values: "0x5 1x70"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_disk_low",id="chats"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDiskLow
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: MarotteDiskLow
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", code: store_disk_low, id: chats}
+            exp_annotations:
+              summary: "the disk of marotte's databases has little room left"
+              description: >
+                An update of marotte or a backup may not fit any more. Make room on the
+                disk.
+
+  - name: MarotteDatabaseLogLong fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="store_log_long",id="chats"}'
+        values: "0x5 1x70"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="store_log_long",id="chats"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteDatabaseLogLong
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: MarotteDatabaseLogLong
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", code: store_log_long, id: chats}
+            exp_annotations:
+              summary: "the log of a marotte database keeps growing"
+              description: >
+                A read stays open or the disk is slow. Restart marotte. The label id
+                names the database.
+
+  - name: MarotteFolderRefuses fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="folder_takes_nothing",id="config"}'
+        values: "0x5 1x15"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="folder_takes_nothing",id="config"}'
+        values: "0x25"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteFolderRefuses
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: MarotteFolderRefuses
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: folder_takes_nothing, id: config}
+            exp_annotations:
+              summary: "marotte can write nothing in a mounted folder"
+              description: >
+                Look at the free space of the disk, the permissions of the folder, and
+                whether it is mounted read-only. The label id names the folder.
+
+  - name: MarotteKeyFileFault fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="key_file_missing"}'
+        values: "0x5 1x15"
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="key_file_foreign"}'
+        values: "0x5 1x15"
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="key_file_older"}'
+        values: "0x5 1x15"
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="key_file_unusable"}'
+        values: "0x5 1x15"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="key_file_missing"}'
+        values: "0x25"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteKeyFileFault
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: MarotteKeyFileFault
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: key_file_foreign}
+            exp_annotations:
+              summary: "marotte cannot use its key file"
+              description: >
+                No saved sign-in or secret can be used, and none can be saved. Put the
+                right key file back, or begin with a new key in the banner on marotte's
+                page. The label code says what is wrong.
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: key_file_missing}
+            exp_annotations:
+              summary: "marotte cannot use its key file"
+              description: >
+                No saved sign-in or secret can be used, and none can be saved. Put the
+                right key file back, or begin with a new key in the banner on marotte's
+                page. The label code says what is wrong.
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: key_file_older}
+            exp_annotations:
+              summary: "marotte cannot use its key file"
+              description: >
+                No saved sign-in or secret can be used, and none can be saved. Put the
+                right key file back, or begin with a new key in the banner on marotte's
+                page. The label code says what is wrong.
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: key_file_unusable}
+            exp_annotations:
+              summary: "marotte cannot use its key file"
+              description: >
+                No saved sign-in or secret can be used, and none can be saved. Put the
+                right key file back, or begin with a new key in the banner on marotte's
+                page. The label code says what is wrong.
+
+  - name: MarotteKeyFileGone fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="key_file_gone"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="key_file_gone"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteKeyFileGone
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteKeyFileGone
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: key_file_gone}
+            exp_annotations:
+              summary: "marotte's key file went away while it runs"
+              description: >
+                Do not restart marotte: it still has the key, and a restart loses it.
+                Put your copy of the key file back first.
+
+  - name: MarotteSettingsUnconfirmed fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="settings_unconfirmed"}'
+        values: "0x5 1x70"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="settings_unconfirmed"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteSettingsUnconfirmed
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: MarotteSettingsUnconfirmed
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", code: settings_unconfirmed}
+            exp_annotations:
+              summary: "nobody has confirmed marotte's settings"
+              description: >
+                marotte deletes nothing by age and starts nothing by itself until a
+                person has confirmed the settings on its page, as after an update or a
+                restore.
+
+  - name: MarotteOldBackupsStay fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="backup_old_stay"}'
+        values: "0x5 1x70"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="backup_old_stay"}'
+        values: "0x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteOldBackupsStay
+        exp_alerts: []
+      - eval_time: 66m
+        alertname: MarotteOldBackupsStay
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", code: backup_old_stay}
+            exp_annotations:
+              summary: "marotte cannot delete an old backup"
+              description: >
+                The folder of the backups grows until the disk is full. Look at its
+                permissions.
+
+  - name: MarotteJobStalled fires while its condition stands
+    interval: 1m
+    input_series:
+      - series: 'marotte_condition{job="marotte",instance="a:9847",code="loop_stalled",id="retention"}'
+        values: "0x5 1x11"
+      # Over at once.
+      - series: 'marotte_condition{job="marotte",instance="b:9847",code="loop_stalled",id="retention"}'
+        values: "0x21"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MarotteJobStalled
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: MarotteJobStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, job: marotte, instance: "a:9847", code: loop_stalled, id: retention}
+            exp_annotations:
+              summary: "one of marotte's own jobs hangs"
+              description: >
+                What the job does is not done until marotte is restarted. The label id
+                names it, and /healthz says what it is for.
+
+  - name: MarotteErrorLogged fires for a line at ERROR, and not for a condition
+    interval: 1m
+    input_series:
+      - series: 'marotte_errors_logged_total{job="marotte",instance="a:9847",event="other"}'
+        values: "0x20 1x40"
+      - series: 'process_start_time_seconds{job="marotte",instance="a:9847"}'
+        values: "-7200x60"
+      - series: 'marotte_errors_logged_total{job="marotte",instance="b:9847",event="other"}'
+        values: "0x60"
+      - series: 'marotte_errors_logged_total{job="marotte",instance="b:9847",event="condition.state.began"}'
+        values: "0x20 1x40"
+      - series: 'process_start_time_seconds{job="marotte",instance="b:9847"}'
+        values: "-7200x60"
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: MarotteErrorLogged
+        exp_alerts: []
+      - eval_time: 22m
+        alertname: MarotteErrorLogged
+        exp_alerts:
+          - exp_labels: {severity: warning, job: marotte, instance: "a:9847", event: other}
+            exp_annotations:
+              summary: "marotte logged an error"
+              description: >
+                marotte wrote a line at ERROR in the last 15 minutes. Read its log for
+                level=ERROR. The label event names the line, or is other. What a rule of
+                its own covers can fire beside this one.
+      - eval_time: 45m
+        alertname: MarotteErrorLogged
+        exp_alerts: []

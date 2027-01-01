@@ -68,7 +68,7 @@ func (r *runningApp) unhealthyBy(t *testing.T, fault marotte.KeyFault) bool {
 	t.Helper()
 	var health struct{ Reasons []string }
 	r.read(t, "/healthz", &health)
-	return slices.Contains(health.Reasons, string(fault))
+	return slices.ContainsFunc(health.Reasons, func(why string) bool { return strings.HasPrefix(why, string(fault)+": ") })
 }
 
 func remove(t *testing.T, path string) (was []byte) {

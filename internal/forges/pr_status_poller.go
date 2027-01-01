@@ -22,6 +22,7 @@ import (
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 // prPollInterval is the ACTIVE rate: how often the poller looks while it is
@@ -318,6 +319,9 @@ func (p *PRStatusPoller) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-watched.Tick(ctx):
+			watched.Turned(ctx)
+			continue
 		case <-t.C:
 		case <-p.cycles.wake:
 		case <-p.viewers.arrived:
@@ -329,6 +333,7 @@ func (p *PRStatusPoller) Run(ctx context.Context) {
 			}
 		}
 		p.sweep(ctx)
+		watched.Turned(ctx)
 		last = time.Now()
 		t.Reset(p.nextDelay())
 	}

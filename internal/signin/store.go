@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/keyenc"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 const (
@@ -264,12 +265,16 @@ func (v *Vault) persist() {
 		case <-v.lifetime.Done():
 			v.flushOnStop()
 			return
+		case <-watched.Tick(v.lifetime):
+			watched.Turned(v.lifetime)
+			continue
 		case <-v.wake:
 		case <-retry.C:
 		}
 		// The wake coalesces, so whatever woke the worker, the state decides: clean, or a retry armed.
 		v.applyAll()
 		err := v.saveDirty(v.lifetime)
+		watched.Turned(v.lifetime)
 		if err == nil {
 			if failing {
 				slog.Info("sign-in: the saved sign-in is current again")

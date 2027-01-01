@@ -3,6 +3,7 @@ package forges
 import (
 	"context"
 	"errors"
+	"github.com/cplieger/marotte/internal/watched"
 	"log/slog"
 	"time"
 )
@@ -30,10 +31,16 @@ func (k *Keeper) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		k.pass(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
+		watched.Turned(ctx)
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-watched.Tick(ctx):
+				watched.Turned(ctx)
+			case <-tick.C:
+				waits = false
+			}
 		}
 	}
 }

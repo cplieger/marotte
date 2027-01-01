@@ -30,6 +30,7 @@ import (
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 // setupParts are the tables in marotte.db.
@@ -131,7 +132,15 @@ func newChatBackups(db *store.DB, chats *chat.Store, kept func(context.Context) 
 
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), c.zone() })
+	c.Nights(ctx, func() (int, *time.Location) {
+		watched.Turned(ctx)
+		return c.hour(ctx), c.zone()
+	})
+}
+
+// wrong is what is wrong with them.
+func (c *chatBackups) wrong(ctx context.Context) ([]health.Condition, []string, error) {
+	return c.stands(ctx).Conditions, nil, nil
 }
 
 // hour is when the nightly one is due. run asks at least once an hour, and that alone takes the settings over.

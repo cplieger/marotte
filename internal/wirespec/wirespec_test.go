@@ -33,6 +33,7 @@ var emptySignalPayloads = []string{
 	"KiroDocsChangedPayload",
 	"KnowledgeChangedPayload",
 	"MCPConfigChangedPayload",
+	"ConditionsChangedPayload",
 	"MCPPoolChangedPayload",
 	"MemoriesChangedPayload",
 	"MemorySyncChangedPayload",

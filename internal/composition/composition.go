@@ -24,6 +24,7 @@ import (
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/lifecycle"
 	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/agent"
@@ -58,6 +59,7 @@ import (
 	"github.com/cplieger/marotte/internal/subject"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/version"
+	"github.com/cplieger/marotte/internal/watched"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
 )
@@ -110,7 +112,9 @@ type App struct {
 	stopBackups     func()
 	// stopKeyLook stops the look for a key file that was put back.
 	stopKeyLook func()
-	closeStore  func()
+	// stopConditions stops the look for what is wrong with marotte.
+	stopConditions func()
+	closeStore     func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
@@ -167,6 +171,11 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the first engine start, whose own leases carry the same stamp.
 	sweepOwnSessionLeases(roots)
 
+	own, err := newOwnLoops()
+	if err != nil {
+		return nil, err
+	}
+
 	// Backgrounded: the listener binds first, so a first-boot download is an unready verdict rather
 	// than a missing server. Below Install because its early returns log synchronously.
 	kiro := startKiroCLI(ctx, cfg)
@@ -211,7 +220,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
-	vault := signin.Open(appCtx, db.Setup(), db.Keys(), signinBackends()...)
+	vault := signin.Open(own.watch(appCtx, loopSignIn), db.Setup(), db.Keys(), signinBackends()...)
 	// A key that signs in waits for the yes to settings nobody here has confirmed.
 	vault.KeepAPIKeyBack(func() bool { return !set.Now().May(settingsapi.Trusts) })
 	startQASignIn(appCtx, vault, engineBackend)
@@ -257,7 +266,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
 	set.CheckRootsWith(func(label, dir string) error { return sensitive.CheckRoot(filebrowse.Root{Label: label, Dir: dir}) })
-	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: envAllow}, chatStore,
+	h := agent.New(own.watch(appCtx, loopRuns), cfg.WorkDir, engineSource{kiro: kiro, allow: envAllow}, chatStore,
 		agent.WithSignIn(vault, engineBackend),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithSettings(set), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
 		agent.WithSensitive(sensitive),
@@ -278,10 +287,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithBroadcaster(h)(chatStore)
 	chat.WithEpoch(h.Epoch)(chatStore)
 	warmChats(ctx, tabStore, chatStore)
-	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
+	stopStoreSweep := runBackground(own.watch(appCtx, loopChats), "deleted chats' entries", db.Run)
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
-	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
+	stopRecentExpiry := runBackground(own.watch(appCtx, loopClosed), "recently closed expiry", h.Membership().RunRecentExpiry)
 	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
@@ -290,7 +299,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
 	h.SetGitLook(forgesManager.Look)
-	stopRuleEngine := startRuleEngine(appCtx, chatStore, h, set.WhenStarted())
+	stopRuleEngine := startRuleEngine(own.watch(appCtx, loopRules), chatStore, h, set.WhenStarted())
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.
 	h.SyncPowers(ctx)
@@ -298,7 +307,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
 	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
-	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db, chatsCame), listenerBound)
+	stopSessionSweep := startSessionSweep(own.watch(appCtx, loopKiroSession), sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db, chatsCame), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -339,7 +348,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return errors.Join(vault.Reload(ctx), h.ReopenSecretStore(ctx), pushSvc.Reload(ctx), forgesManager.Reload(ctx))
 	}
 	key.registerNewKey(adminMux)
-	stopKeyLook := runBackground(appCtx, "key file", key.run)
 	stopAdmin := serveAdmin(socket, adminMux)
 
 	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
@@ -348,7 +356,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, err
 	}
 	obs.ReadChatBackup(backups.failing)
-	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
+	watch, err := watchConditions(ctx, cfg, db, backups, own, h.Broadcast)
+	if err != nil {
+		return nil, err
+	}
+	key.seen = watch.Again
+	stopKeyLook := runBackground(own.watch(appCtx, loopKeyFile), "key file", key.run)
+	stopConditions := runBackground(own.watch(appCtx, loopConditions), "what is wrong with marotte", watch.Run)
+	stopBackups := runBackground(own.watch(appCtx, loopBackup), "nightly backup of the chats", backups.run)
 
 	catalogURL := set.Now().ToolCatalogURL
 	tools, err := wireToolsEngine(cfg, catalogURL, h, newToolsGitHub(forgesManager.GitHub))
@@ -386,8 +401,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesHTTP.SetPoller(prPoller)
 	forgeSteer := forgeNotify.wire(appCtx, prPoller, forgesManager, steer)
 	forgeSteer.kick()
-	stopPRPoller := runBackground(ctx, "pr status poller", prPoller.Run)
-	stopForgeKeeper := runBackground(ctx, "forge credential keeper", forges.NewKeeper(forgesManager).Run)
+	stopPRPoller := runBackground(own.watch(ctx, loopPRs), "pr status poller", prPoller.Run)
+	stopForgeKeeper := runBackground(own.watch(ctx, loopGitSignIns), "forge credential keeper", forges.NewKeeper(forgesManager).Run)
 
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.
@@ -406,8 +421,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	set.CountsBackups(backups.tooMany)
 	set.CountsLosses(countsLosses(chatStore, sessionReaper, runsThatGo))
 	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
-	purgeScheduler.Start(appCtx)
-	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) { h.RunStepLogPrune(ctx, stores.prunesStepLogs(set)) })
+	purgeScheduler.Start(own.watch(appCtx, loopRetention))
+	stopStepPrune := runBackground(own.watch(appCtx, loopStepLogs), "step-log prune", func(ctx context.Context) { h.RunStepLogPrune(ctx, stores.prunesStepLogs(set)) })
 
 	previewSigner, err := preview.NewSigner()
 	if err != nil {
@@ -451,8 +466,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithToolCatalogURL(catalogURL),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
-		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),
-		server.WithLostStore(db.Lost, func(ctx context.Context) error { return startFresh(ctx, db, again) }),
+		server.WithChatsUnavailable(func() bool { return db.Err() != nil && !db.Lost() }),
+		server.WithSetupUnavailable(func() bool { return db.Setup().Err() != nil && !db.Lost() }),
+		server.WithConditions(func() []health.Condition { return own.now(watch) }, slices.Concat(watch.Checks(), own.checks())),
+		server.WithStartFresh(func(ctx context.Context) error { return startFresh(ctx, db, again) }),
 		server.WithAuthUnavailable(h.SignInRefused),
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
@@ -477,13 +494,14 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// not be kept for the first read.
 	stopKiroSettingsWatch := startKiroSettingsWatch(srv.WatchKiroSettings)
 	stopKiroSeed := startKiroSettingsSeed(appCtx, kiro.installed, srv.SeedKiroSettings)
-	stopToolsWatch := startToolsWatch(appCtx, tools)
+	stopToolsWatch := startToolsWatch(own.watch(appCtx, loopTools), tools)
 
 	// Backgrounded: the walk covers every folder below configDir, the home and the installed tools
 	// included, and can take minutes there. Nothing at boot reads its result.
 	stopTempSweep := runBackground(appCtx, "stale temp cleanup", func(ctx context.Context) {
 		sweepStaleTemps(ctx, cfg.ConfigDir, cfg.WorkDir)
 	})
+	go own.run(appCtx)
 	built = true
 	return &App{
 		again:                 again,
@@ -512,6 +530,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopSearchIndex:       stopSearchIndex,
 		stopBackups:           stopBackups,
 		stopKeyLook:           stopKeyLook,
+		stopConditions:        stopConditions,
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -677,6 +696,7 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopSearchIndex)
 	callIfSet(a.stopBackups)
 	callIfSet(a.stopKeyLook)
+	callIfSet(a.stopConditions)
 	// After the runtime's teardown, which may still call the vault, and before the database closes: the vault saves a
 	// renewal last.
 	callIfSet(a.waitSignIn)
@@ -1190,10 +1210,15 @@ func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runti
 	eng := ruleengine.New(h.RuleDeps(chats))
 	h.SetRuleEngine(eng)
 	return runBackground(ctx, "rule engine", func(bctx context.Context) {
-		select { // no Bot acts before
-		case <-confirmed:
-		case <-bctx.Done():
-			return
+		for waits := true; waits; { // no Bot acts before
+			select {
+			case <-confirmed:
+				waits = false
+			case <-watched.Tick(bctx):
+				watched.Turned(bctx)
+			case <-bctx.Done():
+				return
+			}
 		}
 		if err := eng.Run(bctx); err != nil {
 			slog.Error("the rule engine stopped", "error", err)

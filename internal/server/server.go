@@ -85,8 +85,13 @@ type Server struct {
 	kiroRescan func(context.Context) (bool, error)
 	// chatsUnavailable reports the database of the chats not open; nil reports none.
 	chatsUnavailable func() bool
-	// storeLost and startFresh are store.DB's; startFresh ends marotte, which begins again.
-	storeLost  func() bool
+	// setupUnavailable reports the same of the database of what was set up.
+	setupUnavailable func() bool
+	// conditions says what is wrong with marotte itself, and standing are the checks of /healthz on that and on marotte's
+	// own jobs.
+	conditions func() []health.Condition
+	standing   []health.Check
+	// startFresh is store.DB's, and ends marotte, which begins again.
 	startFresh func(context.Context) error
 	// authUnavailable reads a latch, never a probe (see WithAuthUnavailable).
 	authUnavailable func() bool
@@ -182,17 +187,16 @@ func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src 
 
 // keyFile is the file every saved secret is sealed with.
 type keyFile interface {
-	Fault() marotte.KeyFault
 	State(ctx context.Context) (marotte.KeyFile, error)
 	BeginAnew(ctx context.Context) error
 }
 
-// WithLostStore sets what says that the data is gone, and takes a person's word to begin with nothing.
-func WithLostStore(lost func() bool, startFresh func(context.Context) error) Option {
-	return func(s *Server) { s.storeLost, s.startFresh = lost, startFresh }
+// WithStartFresh sets what takes a person's word to begin with nothing in the place of data that is gone.
+func WithStartFresh(startFresh func(context.Context) error) Option {
+	return func(s *Server) { s.startFresh = startFresh }
 }
 
-// WithKeyFile sets the key file; nil leaves its routes unmounted and /healthz without its leg.
+// WithKeyFile sets the key file; nil leaves its routes unmounted.
 func WithKeyFile(k keyFile) Option { return func(s *Server) { s.keyFile = k } }
 
 // WithChatBackups sets the source of GET /api/backups; nil leaves it unmounted.
@@ -445,6 +449,9 @@ func (s *Server) routes() *http.ServeMux {
 	if s.chatBackups != nil {
 		mux.HandleFunc("/api/backups", s.handleChatBackups)
 	}
+	if s.conditions != nil {
+		mux.HandleFunc("/api/conditions", s.handleConditions)
+	}
 	if s.keyFile != nil {
 		mux.HandleFunc("/api/key-file", s.handleKeyFile)
 		mux.HandleFunc("/api/key-file/new", s.handleNewKey)
@@ -640,8 +647,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 const healthzPath = "/healthz"
 
 // handleHealth answers 200 {"status":"ok"}, or 503 {"status":"unhealthy","reasons":[...]}
-// listing every standing fault: not serving (startup or drain), the chats' database, the kiro-cli
-// install verdict, then sign-in. runtime-health.ts reads reasons[0] first, so that order is a client contract.
+// listing every standing fault: not serving (startup or drain), a database that does not open, what is wrong with marotte
+// itself as "code: sentence", the kiro-cli install verdict, then sign-in. runtime-health.ts reads them.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
@@ -654,21 +661,16 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			kiroFault = cmp.Or(kiroReasonText(why), reasonUnavailable)
 		}
 	}
-	chatsOK, whyChats := s.chatsUnavailable == nil || !s.chatsUnavailable(), reasonChats
-	if s.storeLost != nil && s.storeLost() {
-		chatsOK, whyChats = false, reasonLost
-	}
+	chatsOK := s.chatsUnavailable == nil || !s.chatsUnavailable()
+	setupOK := s.setupUnavailable == nil || !s.setupUnavailable()
 	authOK := s.authUnavailable == nil || !s.authUnavailable()
 	serving := s.ready.Load()
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
-		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: whyChats},
+		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},
+		{Signal: health.SignalFunc(func() bool { return setupOK }), Reason: reasonSetup},
 	}
-	if s.keyFile != nil {
-		if fault := s.keyFile.Fault(); fault != marotte.KeyFine {
-			checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return false }), Reason: string(fault)})
-		}
-	}
+	checks = append(checks, s.standing...)
 	for _, reason := range []string{reasonInstalling, reasonRetrying, reasonUnavailable, reasonSettings} {
 		checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return kiroFault != reason }), Reason: reason})
 	}

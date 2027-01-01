@@ -1,6 +1,6 @@
 # Monitoring and alerts
 
-marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, Bots that nothing wakes any more, Bot rules that stopped running and Bot turns that needed approval. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
+marotte serves a Prometheus metrics page and ships metric alert rules in [`alerts/promql.yaml`](../alerts/promql.yaml). The rules cover engine crashes, an engine running without its high throughput optimizations, prompt failures, memory pressure, Bots that nothing wakes any more, Bot rules that stopped running, Bot turns that needed approval, data that is gone, damaged or cannot be saved, a missing key file, jobs of marotte that hang, and every line marotte logs as an error. marotte ships no log rules, so alerting needs a metric store. Without one, marotte's push notifications and its page tell you about turns, permission requests and workflow runs.
 
 ## What you get
 
@@ -52,6 +52,8 @@ Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a 
 | `marotte_retention_index_signal_missing` | gauge | none | 1 while the agent engine keeps creating sessions and its log has shown no index write for 15 minutes, so the step-log prune cannot see its cost, else 0 |
 | `marotte_retention_index_signal_parse_failures_total` | counter | none | Index-write lines in the agent engine's log that marotte could not read |
 | `marotte_chat_backup_failing` | gauge | none | 1 while the last nightly [backup of the chats](configuration.md#backups-of-the-chats) failed or is missing, else 0. 0 while the nightly backup is turned off or the settings are [not confirmed](configuration.md#confirming-the-settings) |
+| `marotte_condition` | gauge | `code`, `id` | 1 while something is wrong with marotte itself, else 0. `code` says what, as in the alerts below, and `id` which database (`chats`, `marotte`), folder or job. marotte looks every ten seconds |
+| `marotte_errors_logged_total` | counter | `event` | Lines marotte logged at ERROR, by the name of the line. Most lines have none and count as `other` |
 | `marotte_unowned_session_frames_total` | counter | none | Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them. A rise after a kiro-cli update can mean marotte no longer recognises a sub-agent's frames |
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
@@ -68,7 +70,7 @@ The page also carries the Go runtime and process families (`go_*`, `process_*`) 
 
 ## Logs
 
-marotte writes logfmt lines to the container's output at INFO, or at DEBUG when **Debug logs** on the **General** tab in **Settings** is on. No alert rule reads the log. The engine, prompt and sign-in alerts name the log line that says more. Each run retention pass logs `run retention: pass complete` with the runs and step logs it removed and how long it took, and each step-log prune logs `step-log prune: removed the step logs of the oldest finished runs` with the cost that triggered it, followed at the next judged window by `step-log prune: index write cost after the last prune`.
+marotte writes logfmt lines to the container's output at INFO, or at DEBUG when **Debug logs** on the **General** tab in **Settings** is on. No alert rule reads the log, but every line at ERROR counts in `marotte_errors_logged_total`, which one rule reads. What is wrong with marotte itself has a line when it begins (`condition.state.began`, at ERROR for a problem and WARN for a warning), when a detail of it changes (`condition.state.changed`) and when it ends (`condition.state.ended`), each with its `code` and `id`. The engine, prompt and sign-in alerts name the log line that says more. Each run retention pass logs `run retention: pass complete` with the runs and step logs it removed and how long it took, and each step-log prune logs `step-log prune: removed the step logs of the oldest finished runs` with the cost that triggered it, followed at the next judged window by `step-log prune: index write cost after the last prune`.
 
 ## Alerting
 
@@ -96,8 +98,24 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteStepIndexSignalMissing` | For 30 minutes the agent engine kept creating sessions while its log showed no index write, so the step-log prune cannot see how slow they are | warning |
 | `MarotteChatBackupFailing` | For 3 hours marotte could not make last night's backup of the chats | warning |
 | `MarotteRuleDeliveryFailing` | marotte gave up on a Bot rule's prompt in the last 30 minutes: 10 tries failed, or the rule could not be evaluated or rendered, or its text was refused | warning |
+| `MarotteDataGone` | marotte's [data is gone](configuration.md#when-the-data-is-gone), and nobody has chosen for a minute how it goes on (`store_lost`) | critical |
+| `MarotteDatabaseGone` | A database was moved, deleted or replaced while marotte runs, or its disk went away (`store_gone`) | critical |
+| `MarotteSaveUnknown` | Nobody knows whether the last save arrived, so marotte saves nothing more until a restart (`store_end_unknown`) | critical |
+| `MarotteSavesFailing` | For two minutes or more the disk has taken no save (`store_saves_failing`) | critical |
+| `MarotteDatabaseDamaged` | The nightly backup has found damage in a database (`store_damaged`) | critical |
+| `MarotteDiskLow` | For an hour the disk of the databases has had little room left (`store_disk_low`) | warning |
+| `MarotteDatabaseLogLong` | For an hour the log of a database has been longer than 64 MB (`store_log_long`) | warning |
+| `MarotteFolderRefuses` | For 5 minutes marotte could write nothing in a folder that you mounted for it (`folder_takes_nothing`) | critical |
+| `MarotteKeyFileFault` | For 5 minutes the [key file](configuration.md#the-key-file) has been missing, the wrong one, an old one or of no use (`key_file_missing`, `key_file_foreign`, `key_file_older`, `key_file_unusable`) | critical |
+| `MarotteKeyFileGone` | The key file went away while marotte runs (`key_file_gone`). Put it back before you restart marotte | critical |
+| `MarotteSettingsUnconfirmed` | For an hour nobody has [confirmed the settings](configuration.md#confirming-the-settings) after an update or a restore (`settings_unconfirmed`) | warning |
+| `MarotteOldBackupsStay` | For an hour marotte could not delete an old backup (`backup_old_stay`) | warning |
+| `MarotteJobStalled` | One of marotte's own jobs hangs (`loop_stalled`) | critical |
+| `MarotteErrorLogged` | marotte wrote a line at ERROR in the last 15 minutes that no condition covers | warning |
 
 Thresholds and the `severity` labels are starting points. Keep the scrape job name `marotte`, which `MarotteDown` reads, or change the rule to your job name.
+
+marotte ships no rule on restarts. [`ContainerRestarting`](https://github.com/cplieger/docs/blob/main/docs/monitoring.md#container-rules) covers them for every container.
 
 A requested engine restart is back within seconds, and a first start can spend up to 5 minutes downloading kiro-cli, so `MarotteEngineDown` waits 10 minutes. `MarotteBotTurnSelfApproved` reports what the **Unattended Bot turns** switch on the **Permissions** tab in **Settings** allows. Turn the switch off, or delete the rule, if you do not want to hear about it. `MarotteBotTurnNeedsApproval` fires when marotte refused a tool request in such a turn: add a rule for that tool, or turn the switch on. Some requests are refused with the switch on too, because an organization, **Workspace trust** or Kiro's safety check keeps them for a person.
 
@@ -108,16 +126,18 @@ A requested engine restart is back within seconds, and a first start can spend u
 | `/healthz` | `GET` or `HEAD` | 9847, or the port `LISTEN_ADDR` names | none. `ALLOWED_HOSTS` applies; IP addresses and `localhost` are always allowed | `200 {"status":"ok"}`, or `503 {"status":"unhealthy","reasons":["..."]}`. Any other method gets `405` |
 | `/metrics` | `GET` | 9847, or the port `LISTEN_ADDR` names | none. Keep the port on your network | Prometheus text format |
 
-**What healthy means.** The server is up and not shutting down, the pinned kiro-cli is installed at its exact version with its self-update off, and marotte is signed in to Kiro. [Health and repair](how-it-works.md#health-and-repair) lists each reason. The agent engine's state is not part of it, so `MarotteEngineDown` covers an engine that stays down.
+**What healthy means.** The server is up and not shutting down, the pinned kiro-cli is installed at its exact version with its self-update off, marotte is signed in to Kiro, and nothing is wrong with its own databases, folders, key file and jobs. [Health and repair](how-it-works.md#health-and-repair) lists each reason. The agent engine's state is not part of it, so `MarotteEngineDown` covers an engine that stays down.
 
-**Docker health.** The image checks itself every 30 seconds with `marotte health`, which asks `/healthz` on the port `LISTEN_ADDR` names and prints why when the answer is not 200. Docker marks the container unhealthy after 3 failures, and allows 5 minutes after a start for the kiro-cli download. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container. The example `compose.yaml` restarts a container that exits.
+**Docker health.** The image checks itself every 30 seconds with `marotte health`, which asks `/healthz` on the port `LISTEN_ADDR` names and prints why when the answer is not 200. Docker marks the container unhealthy after 3 failures, and allows 5 minutes after a start for the kiro-cli download. Docker's health status notifies nobody on its own, and Docker does not restart an unhealthy container. The example `compose.yaml` restarts a container that exits. Do not let a tool restart marotte because it is unhealthy: when the key file went away with its folder, a restart loses the key. Docker's health log names the code alone.
+
+Traefik's Docker provider sends nobody to a container that is unhealthy. While the app is red, open it by its own port to see what is wrong.
 
 **Who is told.**
 
 | You run | A dead app | A wedged app |
 | --- | --- | --- |
-| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRulesStalled` and `MarotteRuleEngineWriteFailing` for the Bots' rules |
-| Loki only | an uptime prober on `/healthz` | the same prober, which sees a broken kiro-cli install but not a wedged engine |
+| Prometheus with this app's rules | `MarotteDown` | `MarotteEngineDown` for the engine, `MarotteRulesStalled` and `MarotteRuleEngineWriteFailing` for the Bots' rules, `MarotteJobStalled` for marotte's other jobs |
+| Loki only | an uptime prober on `/healthz` | the same prober, which sees a broken kiro-cli install and a job of marotte that hangs, but not a wedged engine |
 | Docker or Unraid only | an uptime prober on `/healthz`, or something that watches Docker health | the same |
 
 **Probing from outside.** Check `GET http://<host>:9847/healthz` (or the port `LISTEN_ADDR` names) and pass on status 200 only. Do not match the body. Use a 5-second timeout, check every 60 seconds, alert after 3 failures, and wait 5 minutes after a first start. Address marotte by its IP address or a name in `ALLOWED_HOSTS`, or it answers `403`. A Kubernetes liveness probe that must ignore readiness uses a `tcpSocket` probe on port 9847 (or the port `LISTEN_ADDR` names).

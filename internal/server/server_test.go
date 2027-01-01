@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/modeltext"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -356,18 +357,23 @@ func TestHandleHealth_OKWhenKiroReady(t *testing.T) {
 	})
 }
 
-// TestHandleHealth_reasonsKeepThePriorityOrder pins the order of a fault list: not serving,
-// the chats, then kiro-cli, then sign-in. runtime-health.ts banners reasons[0].
+// TestHandleHealth_reasonsKeepThePriorityOrder pins the order of a fault list: not serving, the databases, what is wrong
+// with marotte itself, then kiro-cli, then sign-in.
 func TestHandleHealth_reasonsKeepThePriorityOrder(t *testing.T) {
 	s := &Server{
 		chatsUnavailable: func() bool { return true },
-		kiroReady:        func() (bool, pin.Reason) { return false, pin.ReasonRetrying },
-		authUnavailable:  func() bool { return true },
+		setupUnavailable: func() bool { return true },
+		standing: []health.Check{
+			{Signal: health.SignalFunc(func() bool { return true }), Reason: "store_gone: made-up"},
+			{Signal: health.SignalFunc(func() bool { return false }), Reason: "store_lost: made-up"},
+		},
+		kiroReady:       func() (bool, pin.Reason) { return false, pin.ReasonRetrying },
+		authUnavailable: func() bool { return true },
 	}
 
 	_, got := probeHealth(t, s)
 
-	want := []string{"starting up or shutting down", "chats cannot be opened", "kiro-cli install retrying", "sign-in required"}
+	want := []string{"starting up or shutting down", "chats cannot be opened", "settings cannot be opened", "store_lost: made-up", "kiro-cli install retrying", "sign-in required"}
 	if !slices.Equal(got.Reasons, want) {
 		t.Errorf("reasons = %q, want %q", got.Reasons, want)
 	}

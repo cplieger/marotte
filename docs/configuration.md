@@ -360,7 +360,7 @@ Look first whether the disk with `/config/sqlite-live` is mounted. When it was n
 - **From a backup.** Stop marotte, find the newest backup of each of the two databases with `docker compose run --rm marotte store backups`, and bring both back in one command, `docker compose run --rm marotte store restore <name> <name>`. Then start marotte. One that you leave out, or that has no backup, starts empty.
 - **Start fresh.** Press the button. marotte starts again by itself with no chats, no settings and no sign-ins. The backups stay, so you can still bring one back later. When the disk was mounted in the meantime, marotte changes nothing and asks you to restart it.
 
-When only one of the two files is missing, the health check says `chats cannot be opened` or a line on the page says that marotte cannot open its settings. Bring that file back from its backup, or begin that one anew with `docker compose run --rm marotte store reset chats`, or `store reset marotte` for the settings, while marotte is stopped.
+When only one of the two files is missing, the health check says `chats cannot be opened` or `settings cannot be opened`, and the page says so too. Bring that file back from its backup, or begin that one anew with `docker compose run --rm marotte store reset chats`, or `store reset marotte` for the settings, while marotte is stopped.
 
 ## The key file
 

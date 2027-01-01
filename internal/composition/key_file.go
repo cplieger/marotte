@@ -14,6 +14,7 @@ import (
 	"github.com/cplieger/go/ownersock"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/watched"
 )
 
 // AdminCommand is the subcommand for what only the server's owner decides. It asks the marotte that runs.
@@ -33,6 +34,8 @@ type keyFile struct {
 	db *store.DB
 	// changed has everybody read again what did not open.
 	changed func(context.Context) error
+	// seen has what is wrong with marotte looked at again, so a key that fits shows at once. nil does nothing.
+	seen func(context.Context)
 	// said is the fault that the log has.
 	said string
 	mu   sync.Mutex
@@ -46,8 +49,6 @@ func newKeyFile(ctx context.Context, db *store.DB) *keyFile {
 	k.say(err)
 	return k
 }
-
-func (k *keyFile) Fault() marotte.KeyFault { return k.db.Keys().Fault() }
 
 // State counts what a new key leaves shut.
 func (k *keyFile) State(ctx context.Context) (marotte.KeyFile, error) {
@@ -89,6 +90,7 @@ func (k *keyFile) run(ctx context.Context) {
 			return
 		case <-every.C:
 			k.look(ctx)
+			watched.Turned(ctx)
 		}
 	}
 }
@@ -111,6 +113,9 @@ func (k *keyFile) readAgain(ctx context.Context) {
 	err := k.changed(ctx)
 	k.done = err == nil
 	k.say(err)
+	if k.seen != nil {
+		k.seen(ctx)
+	}
 }
 
 // say logs err when it is not the one of before.
