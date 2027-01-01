@@ -83,11 +83,11 @@ func TestHandleSessionInfoUpdate_ModelFallbackDeclinedHasNoTo(t *testing.T) {
 	}
 }
 
-// A sub-agent's fallback never moves the chat's model, so neither kind of it leaves a row, nor
-// seals the lane the chat is streaming.
-func TestHandleSessionInfoUpdate_ModelFallbackOfASubagentIsNotShown(t *testing.T) {
+// A sub-agent's fallback never moves the chat's model: it lands in the sub-agent's lane, for its card, and seals
+// nothing of the chat's own stream. One that names no sub-agent leaves no row.
+func TestHandleSessionInfoUpdate_ModelFallbackOfASubagentLandsInItsLane(t *testing.T) {
 	for _, kind := range []string{infoKindModelFallback, infoKindModelFallbackPromoted} {
-		for _, subtask := range []string{"sub-1", ""} {
+		for subtask, want := range map[string][]string{"sub-1": {"sub-1"}, "": nil} {
 			t.Run(kind+" agentSubtaskId="+strconv.Quote(subtask), func(t *testing.T) {
 				deps, _ := newEventCaptureDeps()
 				tr := New(rolesOf(deps))
@@ -99,8 +99,13 @@ func TestHandleSessionInfoUpdate_ModelFallbackOfASubagentIsNotShown(t *testing.T
 					"kind": kind, "from": "a", "to": "b", "scope": "session", "trigger": "refusal", "agentSubtaskId": subtask,
 				}), FrameAttribution{})
 
-				if got := deps.chatEntries("c1"); len(got) != 0 {
-					t.Errorf("sealed entries = %v, want none: the sub-agent's notice is not shown", entryKinds(got))
+				got := deps.chatEntries("c1")
+				var lanes []string
+				for i := range got {
+					lanes = append(lanes, got[i].Lane)
+				}
+				if !slices.Equal(lanes, want) || len(modelFallbacksOf(t, got)) != len(want) {
+					t.Errorf("sealed entries = %v in lanes %q, want the fallback in %q alone", entryKinds(got), lanes, want)
 				}
 				if open := deps.turns.chats["c1"].OpenEntries(); len(open) != 1 || open[0].Text != "working" {
 					t.Errorf("open entries = %+v, want the chat's lane still open", open)
@@ -247,7 +252,7 @@ func TestEntryProjection_ModelFallbackReplay(t *testing.T) {
 	}
 }
 
-// A step's promotion lands in its run turn as the session wording; a sub-agent's does not.
+// A step's promotion lands in its run turn as the session wording; its sub-agent's in that one's lane.
 func TestHandleStepInfoUpdate_ModelFallbackPromotionAndSubagent(t *testing.T) {
 	deps, _ := newEventCaptureDeps()
 	tr := New(rolesOf(deps))
@@ -262,13 +267,20 @@ func TestHandleStepInfoUpdate_ModelFallbackPromotionAndSubagent(t *testing.T) {
 		}), attr)
 	}
 
-	got := modelFallbacksOf(t, deps.runEntries("wf_1", attr.NodePath))
-	if want := []marotte.EntryModelFallback{{From: "a", To: "b", Scope: "session", Trigger: "refusal"}}; !slices.Equal(got, want) {
+	entries := deps.runEntries("wf_1", attr.NodePath)
+	want := []marotte.EntryModelFallback{
+		{From: "a", To: "b", Scope: "session", Trigger: "refusal"}, {From: "a", To: "c", Trigger: "refusal"},
+	}
+	if got := modelFallbacksOf(t, entries); !slices.Equal(got, want) {
 		t.Errorf("run turn model_fallback = %+v, want %+v", got, want)
+	}
+	if n := len(entries); n == 0 || entries[n-1].Lane != "sub-1" {
+		t.Errorf("entries = %+v, want the sub-agent's in lane sub-1", entries)
 	}
 }
 
-// Replay reads a promotion as live does and drops a sub-agent's fallback without a boundary.
+// Replay reads a promotion as live does, files a sub-agent's fallback in its lane without ending the chat's prose, and
+// drops one that names no sub-agent.
 func TestEntryProjection_ModelFallbackPromotionAndSubagentReplay(t *testing.T) {
 	turns := entryProject([][2]any{
 		turnStartFrame(t),
@@ -287,13 +299,17 @@ func TestEntryProjection_ModelFallbackPromotionAndSubagentReplay(t *testing.T) {
 		t.Fatalf("projected %d turns, want 1:\n%s", len(turns), dumpTurns(turns))
 	}
 	want := []marotte.EntryKind{
-		marotte.EntryKindTurnOpen, marotte.EntryKindText, marotte.EntryKindModelFallback, marotte.EntryKindTurnClose,
+		marotte.EntryKindTurnOpen, marotte.EntryKindText, marotte.EntryKindModelFallback, marotte.EntryKindModelFallback,
+		marotte.EntryKindTurnClose,
 	}
 	if got := kindsOf(turns[0]); !slices.Equal(got, want) {
 		t.Fatalf("entry kinds = %v, want %v:\n%s", got, want, dumpTurns(turns))
 	}
+	if lane := turns[0].Entries[2].Lane; lane != "sub-1" {
+		t.Errorf("the sub-agent's fallback is in lane %q, want sub-1", lane)
+	}
 	got := modelFallbacksOf(t, turns[0].Entries)
-	if want := []marotte.EntryModelFallback{{From: "a", To: "b", Scope: "session", Trigger: "refusal"}}; !slices.Equal(got, want) {
+	if want := []marotte.EntryModelFallback{{From: "a", To: "c", Trigger: "refusal"}, {From: "a", To: "b", Scope: "session", Trigger: "refusal"}}; !slices.Equal(got, want) {
 		t.Errorf("replayed model_fallback = %+v, want %+v", got, want)
 	}
 }

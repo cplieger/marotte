@@ -84,7 +84,7 @@ import {
   type SubagentCard,
   type SubagentOpener,
 } from "./fundamentals/subagent-block.js";
-import { bindSubagentTail } from "./subagent-tail.js";
+import { bindSubagentTail, delegateModelSwitch } from "./subagent-tail.js";
 import { mountToolCallCard, disposeToolSlot } from "./messages-tools.js";
 import { planElement, updatePlanElement } from "./messages-plan.js";
 import {
@@ -2738,6 +2738,11 @@ function delegateOutcome(status: ToolStatus): TurnOutcome {
   }
 }
 
+/** The card's model line: the requested category, and the model the delegate fell back to. */
+function subagentDetail(tc: ToolCall, modelSwitch: string): string {
+  return [delegateDetail(tc), modelSwitch].filter((s) => s !== "").join(" \u00b7 ");
+}
+
 /** `live` is the chat's turn liveness: an `in_progress` call with no live turn is a stale spinner
  *  and paints stopped (`delegateStatusFor`). */
 function paintSubagent(
@@ -2748,7 +2753,7 @@ function paintSubagent(
   live: boolean,
 ): void {
   sa.setName(subagentLabel(tc));
-  sa.setDetail(delegateDetail(tc));
+  sa.setDetail(subagentDetail(tc, delegateModelSwitch(st.chatID, subtask)));
   sa.setIcon(iconForSubagent(subagentName(tc)));
   sa.setStatus(delegateStatusFor(tc, live, st.chatID));
   sa.setStop(delegateStopWord(tc.delegate_stop));
@@ -2789,14 +2794,15 @@ function bindSubagent(
   const seatedLive = seated === undefined || turnLive(seated);
   let effective = delegateStatusFor(tc, seatedLive, st.chatID);
   paintSubagent(st, subtask, sa, tc, seatedLive);
+  const sig = ensureToolCallSig(st.chatID, st.turnID, tc.id, tc);
   // The tail lives only while the delegate works, keyed on the effective status.
   stopTail =
     isToolActive(effective) && !st.detached
-      ? bindSubagentTail(st.chatID, subtask, (lines) => {
+      ? bindSubagentTail(st.chatID, subtask, (lines, modelSwitch) => {
           sa.setTail(lines);
+          sa.setDetail(subagentDetail(sig.peek(), modelSwitch));
         })
       : null;
-  const sig = ensureToolCallSig(st.chatID, st.turnID, tc.id, tc);
   let last = tc;
   dispose = effect(() => {
     // Read first: this settles the card in the same pass as the `busy_chats` reconcile that clears the chat's latch.
@@ -2819,9 +2825,8 @@ function bindSubagent(
       sa.setName(label);
       sa.setIcon(iconForSubagent(subagentName(next)));
     }
-    const detail = delegateDetail(next);
-    if (detail !== delegateDetail(last)) {
-      sa.setDetail(detail);
+    if (delegateDetail(next) !== delegateDetail(last)) {
+      sa.setDetail(subagentDetail(next, delegateModelSwitch(st.chatID, subtask)));
     }
     if (next.delegate_stop !== last.delegate_stop) {
       sa.setStop(delegateStopWord(next.delegate_stop));

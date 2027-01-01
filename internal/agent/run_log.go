@@ -513,7 +513,7 @@ func lastWords(turn []marotte.Entry) string {
 			if s := entryProse(e.Payload); s != "" {
 				run = append(run, s)
 			}
-		case e.Kind == marotte.EntryKindModelFallback && fallbackInsideProse(e.Payload):
+		case e.Kind == marotte.EntryKindModelFallback && (e.Lane != "" || fallbackInsideProse(e.Payload)):
 		default:
 			ended = len(run) > 0
 		}

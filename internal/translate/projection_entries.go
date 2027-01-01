@@ -1129,8 +1129,13 @@ func (p *EntryProjection) ingestModelFallback(k *replayInfoKiro) {
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameEvent)
-	p.sealLanes()
-	p.appendEntry(marotte.EntryKindModelFallback, p.newID(), "", p.frameTS(""), payload)
+	lane := k.modelFallbackFields.subtask()
+	if lane == "" {
+		p.sealLanes()
+	} else {
+		p.sealLane(lane)
+	}
+	p.appendEntry(marotte.EntryKindModelFallback, p.newID(), lane, p.frameTS(""), payload)
 }
 
 // Credits and elapsed sum as turnlog.Turn.Meter does live: an empty unit or the credit unit counts,

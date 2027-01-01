@@ -1346,6 +1346,37 @@ describe("a delegate card's status follows its invocation CALL", () => {
     expect(cardOf(r).querySelector(".subagent-detail")?.textContent).toBe("");
   });
 
+  it("names the model a delegate fell back to beside its category, and the one before it", async () => {
+    const { appendEntry, openTurn, setSessions } = await import("./store.js");
+    const { makeSession } = await import("./__test-helpers__/model.js");
+    const call = toolCall("tool-sub-A", {
+      title: "Sub-agent: x",
+      agent_subtask_id: "sub-A",
+      input: { name: "x", modelCategory: "auto-balanced" },
+    });
+    const entry = (seq: number, kind: Entry["kind"], payload: unknown, lane = ""): Entry => ({
+      id: `tf-${String(seq)}`,
+      turn: "tf",
+      lane,
+      kind,
+      seq,
+      ts: seq,
+      payload,
+    });
+    const switched = { from: "model-a", to: "model-b", trigger: "refusal" };
+    setSessions([makeSession({ id: CHAT_ID })]);
+    try {
+      openTurn(CHAT_ID, entry(0, "turn_open", { source: "prompt", n: 1 }));
+      appendEntry(CHAT_ID, entry(1, "model_fallback", switched, "sub-A"));
+      const r = render([callEntry("t", 1, call)]);
+      expect(cardOf(r).querySelector(".subagent-detail")?.textContent).toBe(
+        "Category: auto-balanced \u00b7 Model: model-b, fell back from model-a",
+      );
+    } finally {
+      setSessions([]);
+    }
+  });
+
   it("shows the category a saved agent was asked to run on as its card's detail", () => {
     const r = render([
       callEntry(

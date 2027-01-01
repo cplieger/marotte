@@ -1008,15 +1008,20 @@ type recordEntryIndex struct {
 	// and the record's segment boundaries are never merged.
 	bySay    map[string][]int
 	messages *workflowMessageIndex
-	// notices is every model_routed and model_fallback in seq order, per kind: neither side's
-	// frame carries an id, so the n-th notice of a kind in a paired turn is the n-th on the other side.
-	notices map[marotte.EntryKind][]int
+	// notices is every model_routed and model_fallback in seq order, per kind and lane: neither side's
+	// frame carries an id, so the n-th notice of a kind in a lane is the n-th on the other side.
+	notices map[noticeKey][]int
 	// steering is every steering box in seq order, paired by ordinal for the same reason.
 	steering []int
 	// turnOpen, turnClose and turnWake pair by kind: their ids are minted differently on each side.
 	turnOpen  int
 	turnClose int
 	turnWake  int
+}
+
+type noticeKey struct {
+	kind marotte.EntryKind
+	lane string
 }
 
 // workflowMessageIndex is the record's workflow messages, whose KAS id never reached this process
@@ -1032,7 +1037,7 @@ func indexRecordEntries(entries []marotte.Entry) recordEntryIndex {
 		byID:      make(map[string]int, len(entries)),
 		ran:       make(map[string]bool),
 		bySay:     make(map[string][]int),
-		notices:   make(map[marotte.EntryKind][]int, 2),
+		notices:   make(map[noticeKey][]int, 2),
 		messages:  &workflowMessageIndex{byWords: map[workflowMessageKey][]int{}, deliveredAs: map[string]string{}},
 		turnOpen:  -1,
 		turnClose: -1,
@@ -1063,7 +1068,8 @@ func (idx *recordEntryIndex) add(e *marotte.Entry, i int) {
 			idx.turnWake = i
 		}
 	case marotte.EntryKindModelRouted, marotte.EntryKindModelFallback:
-		idx.notices[e.Kind] = append(idx.notices[e.Kind], i)
+		k := noticeKey{e.Kind, e.Lane}
+		idx.notices[k] = append(idx.notices[k], i)
 	case marotte.EntryKindToolCall:
 		idx.addCall(e, i)
 	case marotte.EntryKindToolRan:
@@ -1334,16 +1340,17 @@ func pairEntries(rec, proj []marotte.Entry, idx *recordEntryIndex) []entryPairin
 		claimed: make(map[int]bool, len(rec)),
 		pairing: make([]entryPairing, len(proj)),
 	}
-	notices := make(map[marotte.EntryKind]int, 2)
+	notices := make(map[noticeKey]int, 2)
 	steering := 0
 	for j := range proj {
 		e := &proj[j]
 		switch e.Kind {
 		case marotte.EntryKindModelRouted, marotte.EntryKindModelFallback:
-			if n := notices[e.Kind]; n < len(idx.notices[e.Kind]) {
-				c.claim(j, idx.notices[e.Kind][n])
+			k := noticeKey{e.Kind, e.Lane}
+			if n := notices[k]; n < len(idx.notices[k]) {
+				c.claim(j, idx.notices[k][n])
 			}
-			notices[e.Kind]++
+			notices[k]++
 		case marotte.EntryKindTurnOpen:
 			c.claim(j, idx.turnOpen)
 		case marotte.EntryKindTurnClose:
