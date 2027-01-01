@@ -2,8 +2,6 @@ package settings
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"log/slog"
 	"math"
 	"net/http"
@@ -51,7 +49,6 @@ func (s *Store) newSet() *settingsapi.Set {
 			return ByProgram
 		},
 		Landed: s.landed,
-		Tables: []settingsapi.Table{{Name: "remembered", Give: giveRemembered, Take: takeRemembered}},
 	}
 	for _, sec := range sections {
 		set.Rows = append(set.Rows, sec.row(s))
@@ -62,6 +59,10 @@ func (s *Store) newSet() *settingsapi.Set {
 func isPerson(ctx context.Context) bool {
 	return httpwire.PrincipalOf(ctx).Credential() == schemePage
 }
+
+// unmounted are the calls with a file of settings. Bringing one in takes a person, and before there is a sign-in nobody can
+// show that they are one outside of marotte's page, which has no use for it.
+var unmounted = []string{"settings.export", "settings.import", "settings.import.check"}
 
 // Handler serves the calls below /api/settings/. By seal it knows a save that a client sends again; nil is no key.
 func (s *Store) Handler(seal *sealed.Sealer) (http.Handler, error) {
@@ -77,9 +78,11 @@ func (s *Store) Handler(seal *sealed.Sealer) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	use := httpwire.AdapterUse{Adapter: adapter}
+	use := httpwire.AdapterUse{Adapter: adapter, Skip: unmounted}
 	for i := range adapter.Endpoints {
-		use.Mount = append(use.Mount, adapter.Endpoints[i].Name)
+		if name := adapter.Endpoints[i].Name; !slices.Contains(unmounted, name) {
+			use.Mount = append(use.Mount, name)
+		}
 	}
 	return httpwire.New(&httpwire.Table{
 		Prefix: "/api", Catalog: catalog, Adapters: []httpwire.AdapterUse{use},
@@ -170,39 +173,4 @@ func shortens(was, now marotte.ChatSettings) []string {
 		return nil
 	}
 	return []string{KeyChatRetentionDays}
-}
-
-// moved are the remembered things that a file of settings has. The others belong to this installation.
-var moved = []string{KeyTheme, KeyLastMergeMethod}
-
-func giveRemembered(ctx context.Context, tx *sqlitestore.Tx) (rows []map[string]any, err error) {
-	st := newState()
-	if err := st.loadRemembered(ctx, tx); err != nil {
-		return nil, err
-	}
-	for _, name := range moved {
-		var text string
-		if st.recall(name, &text) {
-			rows = append(rows, map[string]any{"name": name, "value": text})
-		}
-	}
-	return rows, nil
-}
-
-func takeRemembered(ctx context.Context, tx *sqlitestore.Tx, rows []map[string]any) error {
-	for _, row := range rows {
-		name, _ := row["name"].(string)
-		text, isText := row["value"].(string)
-		if !slices.Contains(moved, name) || !isText {
-			return errors.New("settings: the file remembers something that marotte does not")
-		}
-		raw, err := json.Marshal(text)
-		if err != nil {
-			return err
-		}
-		if err := newState().remember(ctx, tx, map[string]json.RawMessage{name: raw}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

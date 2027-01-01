@@ -24,14 +24,6 @@ const loose = `{
 	"workflows_enabled": true, "chat_local_sessions_enabled": true, "rate_limit_retry_enabled": true
 }`
 
-// tight is the other end, so that a file with loose changes each of them.
-const tight = `{
-	"chat_retention_days": 90, "prune_step_logs": false, "nightly_backup": false,
-	"workspace_trust": "untrusted", "additional_directories": [], "security_profile": "read-only", "bot_auto_approve": false, "supervised_default": true,
-	"content_collection_enabled": false,
-	"workflows_enabled": false, "chat_local_sessions_enabled": false, "rate_limit_retry_enabled": false
-}`
-
 // planted puts body, the body of a PATCH, into f past the check of the folders.
 func planted(t *testing.T, f openFile, body string) {
 	t.Helper()
@@ -55,21 +47,10 @@ func split(t *testing.T, body string) []map[string]json.RawMessage {
 	return bySection
 }
 
-func fileOf(t *testing.T, body string) string {
-	t.Helper()
-	f := newFile(t)
-	planted(t, f, body)
-	_, _, file := call(t, Open(t.Context(), f, AgentDirs{}, Past{}), true, http.MethodGet, "export", "", "")
-	return file
-}
-
 func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	f := newFile(t)
-	planted(t, f, tight)
-	s := Open(t.Context(), f, AgentDirs{}, Past{})
-	if status, _, body := call(t, s, true, http.MethodPost, "import", "", fileOf(t, loose)); status != http.StatusOK {
-		t.Fatalf("import = %d %s", status, body)
-	}
+	planted(t, f, loose)
+	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
 	named := 0
 	for i, name := range all.Names() {
 		if sections[i].isApart() {
@@ -80,7 +61,7 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 				named++
 				want, loosened := string(heldJSON(key)), string(patchOf(t, loose)[key])
 				if got := string(fieldsOf(s.Now())[key]); got != want || want == loosened {
-					t.Errorf("%s waits and reads as %s, want %s and not the file's %s", key, got, want, loosened)
+					t.Errorf("%s waits and reads as %s, want %s and not the chosen %s", key, got, want, loosened)
 				}
 				if got := string(fieldsOf(s.Chosen())[key]); got != compact(t, loosened) {
 					t.Errorf("%s is shown as %s, want the chosen %s", key, got, loosened)
@@ -94,10 +75,6 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	if days, ok := s.DaysKept(t.Context()); ok || s.PrunesStepLogs(t.Context()) || !s.KeepsClosed() {
 		t.Errorf("DaysKept %d, %v, prunes %v, keeps closed %v before the yes", days, ok, s.PrunesStepLogs(t.Context()), s.KeepsClosed())
 	}
-	changed, _ := s.TakeLanded()
-	if !slices.Contains(changed, KeySecurityProfile) {
-		t.Errorf("the import changed %v, want the profile among them", changed)
-	}
 	confirm(t, s)
 	for key := range held {
 		if got, want := string(fieldsOf(s.Now())[key]), string(fieldsOf(s.Chosen())[key]); got != want {
@@ -106,6 +83,22 @@ func TestNow_HoldsWhatWaitsAndChosenShowsIt(t *testing.T) {
 	}
 	if changed, _ := s.TakeLanded(); len(changed) != len(held) {
 		t.Errorf("the yes brings %v into force, want all of held", changed)
+	}
+}
+
+// Only what rests on the effect that waits is held, as after a new version that changed what it trusts alone.
+func TestNow_HoldsByTheEffect(t *testing.T) {
+	f := newFile(t)
+	planted(t, f, loose)
+	Open(t.Context(), f, AgentDirs{}, Past{})
+	planted(t, f, `{"workspace_trust": "trusted", "additional_directories": ["/srv/a", "/srv/b"], "security_profile": "unrestricted"}`)
+	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+	if v := s.Now(); v.May(settingsapi.Trusts) || !v.May(settingsapi.Deletes) || v.SecurityProfile != "guarded" || !v.WorkflowsEnabled || isClosed(s.WhenStarted()) {
+		t.Errorf("trusts %v, deletes %v, profile %q, workflows %v; want the trust held alone, and no start", v.May(settingsapi.Trusts), v.May(settingsapi.Deletes), v.SecurityProfile, v.WorkflowsEnabled)
+	}
+	confirm(t, s)
+	if v := s.Now(); !v.May(settingsapi.Trusts) || v.SecurityProfile != "unrestricted" || !isClosed(s.WhenStarted()) {
+		t.Errorf("after the yes: trusts %v, profile %q", v.May(settingsapi.Trusts), v.SecurityProfile)
 	}
 }
 

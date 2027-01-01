@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -776,18 +775,6 @@ func TestEngine_StartsOnceThePersonConfirmed(t *testing.T) {
 	h.engine.mu.Unlock()
 	if !untrusted || !h.contentCollection(t.Context()).Enabled {
 		t.Errorf("after it: untrusted %v, content collection %v; want what is set", untrusted, h.contentCollection(t.Context()).Enabled)
-	}
-	_, file := testsupport.CallSettings(t, set, true, http.MethodGet, "export", "", "")
-	body := strings.Replace(string(mustJSON(t, file)), `"workspace_trust":"untrusted"`, `"workspace_trust":"trusted"`, 1)
-	if status, answer := testsupport.CallSettings(t, set, true, http.MethodPost, "import", "", body); status != http.StatusOK || h.coord.turnsBlocked() != "nobody has confirmed the settings yet" {
-		t.Errorf("import = %d %v; then a Bot is held by %q, want by the missing confirmation", status, answer, h.coord.turnsBlocked())
-	}
-	if !h.resolveEngine(t.Context(), "/fake/kiro-cli").trustUnknown {
-		t.Error("an engine starts by the trust of the file before a person confirmed it")
-	}
-	testsupport.Confirm(t, set)
-	if why := h.coord.turnsBlocked(); why == "nobody has confirmed the settings yet" {
-		t.Errorf("after the second confirmation a Bot is held by %q", why)
 	}
 }
 

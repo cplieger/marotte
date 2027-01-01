@@ -125,16 +125,14 @@ func TestCalls_SaveWhatAPatchReads(t *testing.T) {
 	}
 }
 
-// What PATCH refuses a program, these calls refuse as well, and a file of settings is no way around it.
+// What PATCH refuses a program, these calls refuse as well.
 func TestCalls_WhatTakesAPerson(t *testing.T) {
 	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
 	_, sec, _ := call(t, s, false, http.MethodGet, "security", "", "")
 	sec.Value["workspace_trust"] = "untrusted"
 	whole, _ := json.Marshal(map[string]any{"value": sec.Value})
-	_, _, file := call(t, s, false, http.MethodGet, "export", "", "")
 	for name, c := range map[string]struct{ method, path, tag, body string }{
 		"the security settings": {http.MethodPut, "security", sec.Tag, string(whole)},
-		"a file":                {http.MethodPost, "import", "", file},
 		"a yes":                 {http.MethodPost, "confirm", tagOf(t, s, "sections"), ""},
 	} {
 		if status, a, body := call(t, s, false, c.method, c.path, c.tag, c.body); status != http.StatusForbidden {
@@ -149,138 +147,14 @@ func TestCalls_WhatTakesAPerson(t *testing.T) {
 	}
 }
 
-func TestCalls_AFileOutAndIn(t *testing.T) {
-	from := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	for name := range ruleCases {
-		if i := len(ruleCases[name].good); i > 0 {
-			mustPatch(t, from, `{"`+name+`": `+ruleCases[name].good[0]+`}`)
-		}
-	}
-	mustPatch(t, from, `{"theme": "dark", "last_merge_method": "squash"}`)
-	status, _, file := call(t, from, true, http.MethodGet, "export", "", "")
-	if status != http.StatusOK || strings.Contains(file, "held_kiro_settings") {
-		t.Fatalf("export = %d %s", status, file)
-	}
-
-	to := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	before := valuesJSON(t, to)
-	for name, bad := range map[string]string{
-		"a value that does not pass": strings.Replace(file, `"nightly_backup": false`, `"nightly_backup": "no"`, 1),
-		"a number out of its bounds": strings.Replace(file, `"chat_retention_days": -1`, `"chat_retention_days": 99999`, 1),
-		"something nobody remembers": strings.Replace(file, `"last_merge_method"`, `"held_kiro_settings"`, 1),
-		"no file of settings":        `{"a": 1}`,
-	} {
-		if bad == file {
-			t.Fatalf("%s: the file holds nothing to spoil:\n%s", name, file)
-		}
-		if status, _, body := call(t, to, true, http.MethodPost, "import", "", bad); status < 400 || valuesJSON(t, to) != before {
-			t.Errorf("%s = %d %s, or something of it was taken", name, status, body)
-		}
-	}
-	if status, _, body := call(t, to, true, http.MethodPost, "import", "", file); status != http.StatusOK {
-		t.Fatalf("import = %d %s", status, body)
-	}
-	if a, b := valuesJSON(t, from), valuesJSON(t, to); a != b {
-		t.Errorf("a file out and in gives\n%s\nwant\n%s", b, a)
-	}
-	if to.Effective().Confirmed || to.Now().May(settingsapi.Deletes) || to.Now().May(settingsapi.Trusts) {
-		t.Error("what a file changed counts without a yes")
-	}
-	confirm(t, to)
-	if !to.Effective().Confirmed {
-		t.Error("the yes does not count")
-	}
-}
-
-// A file from before a setting existed says nothing about it.
-func TestCalls_AFileLeavesWhatItDoesNotName(t *testing.T) {
+// There is no sign-in yet by which somebody who is not on marotte's page could show that they are a person.
+func TestCalls_NoFileOfSettingsGoesOutOrIn(t *testing.T) {
 	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	mustPatch(t, s, `{"supervised_default": true, "bot_auto_approve": false, "agent_ignore_files": [".secretignore"]}`)
-	_, _, file := call(t, s, true, http.MethodGet, "export", "", "")
-	for _, gone := range []string{`"supervised_default": true,`, `"agent_ignore_files": [
-        ".secretignore"
-      ],`} {
-		if !strings.Contains(file, gone) {
-			t.Fatalf("no %s in\n%s", gone, file)
-		}
-		file = strings.Replace(file, gone, "", 1)
-	}
-	if status, _, body := call(t, s, true, http.MethodPost, "import", "", file); status != http.StatusOK {
-		t.Fatalf("import = %d %s", status, body)
-	}
-	if v := s.Chosen(); !v.SupervisedDefault || !slices.Equal(v.AgentIgnoreFiles, []string{".secretignore"}) {
-		t.Errorf("after it: supervised %v, ignores %v; want both as they were", v.SupervisedDefault, v.AgentIgnoreFiles)
-	}
-}
-
-// Whoever brings a file in can be shown what it changes first, and then brings in exactly that.
-func TestCalls_AFileIsTakenInAsItWasChecked(t *testing.T) {
-	from := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	mustPatch(t, from, `{"chat_retention_days": 3, "theme": "light"}`)
-	_, _, file := call(t, from, true, http.MethodGet, "export", "", "")
-	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
-	s.CountsLosses(func(context.Context, int) (settingsapi.Loss, error) { return settingsapi.Loss{Count: 12}, nil })
-	check := func() (body, tag string) {
-		t.Helper()
-		status, a, body := call(t, s, true, http.MethodPost, "import/check", "", file)
-		if status != http.StatusOK {
-			t.Fatalf("the check = %d %s", status, body)
-		}
-		return body, a.Tag
-	}
-	before := valuesJSON(t, s)
-	body, tag := check()
-	for _, want := range []string{`"changed":{"chats":["chat_retention_days"]}`, `"chat_retention_days":3`, `"tables":[{"name":"remembered","removed":0,"added":1}]`, `"field":"chats.chat_retention_days","count":12`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the check = %s, want %s in it", body, want)
-		}
-	}
-	if valuesJSON(t, s) != before {
-		t.Error("the check changed something")
-	}
-
-	mustPatch(t, s, `{"debug_logs": true}`)
-	if status, a, _ := call(t, s, true, http.MethodPost, "import?tag="+tag, "", file); a.Code != "stale_version" || valuesJSON(t, s) == before {
-		t.Errorf("after another save = %d %s, want stale_version", status, a.Code)
-	}
-	if s.Chosen().ChatRetentionDays != 7 {
-		t.Error("the file was taken in all the same")
-	}
-	_, tag = check()
-	if status, _, body := call(t, s, true, http.MethodPost, "import?tag="+tag, "", file); status != http.StatusOK || s.Chosen().ChatRetentionDays != 3 {
-		t.Errorf("import = %d %s, %d days", status, body, s.Chosen().ChatRetentionDays)
-	}
-}
-
-// Only what a file changed waits for the next yes.
-func TestCalls_AFileHoldsBackWhatItChanged(t *testing.T) {
-	folder := t.TempDir()
-	for name, c := range map[string]struct {
-		patch string
-		waits settingsapi.Effect
-	}{
-		"trust": {`{"additional_directories": ["` + folder + `"]}`, settingsapi.Trusts},
-		"start": {`{"workflows_enabled": false}`, settingsapi.Starts},
-	} {
-		from, f := Open(t.Context(), newFile(t), AgentDirs{}, Past{}), newFile(t)
-		mustPatch(t, from, c.patch)
-		_, _, file := call(t, from, true, http.MethodGet, "export", "", "")
-		s := Open(t.Context(), f, AgentDirs{}, Past{})
-		if status, _, body := call(t, s, true, http.MethodPost, "import", "", file); status != http.StatusOK {
-			t.Fatalf("%s: import = %d %s", name, status, body)
-		}
-		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
-			if s.Now().May(c.waits) || !s.Now().May(settingsapi.Deletes) || len(s.Now().AdditionalDirectories) != 0 {
-				t.Errorf("%s, %s: may %v, may delete %v, folders %v; want it held back alone", name, when, s.Now().May(c.waits), s.Now().May(settingsapi.Deletes), s.Now().AdditionalDirectories)
+	for path, method := range map[string]string{"export": http.MethodGet, "import": http.MethodPost, "import/check": http.MethodPost} {
+		for _, page := range []bool{true, false} {
+			if status, _, body := call(t, s, page, method, path, "", ""); status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s, from the page %v = %d %s, want it not served", method, path, page, status, body)
 			}
-		}
-		s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
-		if isClosed(s.WhenStarted()) {
-			t.Errorf("%s: a start before the yes lets the agent begin", name)
-		}
-		confirm(t, s)
-		if want := len(from.Now().AdditionalDirectories); !isClosed(s.WhenStarted()) || !s.Now().May(c.waits) || len(s.Now().AdditionalDirectories) != want {
-			t.Errorf("%s: after the yes started %v, folders %v", name, isClosed(s.WhenStarted()), s.Now().AdditionalDirectories)
 		}
 	}
 }

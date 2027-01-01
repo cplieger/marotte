@@ -1,4 +1,4 @@
-// The line that asks a person to look at the settings once, after an update, a restore or a file: until somebody says
+// The line that asks a person to look at the settings once, after an update or a restore: until somebody says
 // yes, marotte holds back what they would delete, trust, share or start (internal/settings).
 
 import { effect, touch } from "@cplieger/reactive";
@@ -110,7 +110,7 @@ async function ask(s: EffectiveSettings): Promise<void> {
   }
   const what = list === null ? held(["deletes", "trusts", "shares", "starts"]) : held(list.waits);
   setStanding(
-    `Nobody has confirmed marotte's settings since an update, a restore or an import. Until you do, it ${what}.`,
+    `Nobody has confirmed marotte's settings since an update or a restore. Until you do, it ${what}.`,
     [
       { label: "Look at them", onClick: () => void look() },
       { label: "Open settings", onClick: () => void openSettingsView("general") },
