@@ -4,6 +4,7 @@ package translate
 // counterparts. Shape-compatible ones reuse the v2 handlers through the dispatch table.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -235,10 +236,10 @@ var entraCodeRe = regexp.MustCompile(`\bAADSTS\d+\b`)
 // entraReasons says what to repair for each Entra code KAS has guidance for (kiro-cli 3.14.0 acp-server.js
 // entraSignInGuidance).
 var entraReasons = map[string]string{
-	"AADSTS9010010": "Microsoft Entra ID accepts only the API that the requested scope belongs to. Set oauthScopes in the server's configuration to that API's scope, such as api://<app-id>/.default (AADSTS9010010)",
+	"AADSTS9010010": "Microsoft Entra ID accepts only the API that the requested scope belongs to. Set oauthScopes in the server's configuration to that API's scope, such as api://<app-id>/.default, and oauth.resource, if it is there, to api://<app-id> (AADSTS9010010)",
 	"AADSTS90009":   "the OAuth client is the API's own application in Microsoft Entra ID. Register a separate client application that may use the API, and enter its application (client) ID as the server's OAuth client ID (AADSTS90009)",
-	"AADSTS65001":   "nobody has allowed this OAuth client to use the API. Grant the client application consent to the API's scope in Microsoft Entra ID, then sign in again (AADSTS65001)",
-	"AADSTS9002327": "Microsoft Entra ID has the redirect URIs under the wrong platform. Register them under \"Mobile and desktop applications\", not \"Single-page application\" (AADSTS9002327)",
+	"AADSTS65001":   "nobody has allowed this OAuth client to use the API. Grant the client application consent to the API's scope in Microsoft Entra ID, which an administrator can do for everybody, then sign in again (AADSTS65001)",
+	"AADSTS9002327": "Microsoft Entra ID has Kiro's redirect URIs under the wrong platform. Register them under \"Mobile and desktop applications\", not \"Single-page application\" (AADSTS9002327)",
 	"AADSTS7000218": "Microsoft Entra ID asks this OAuth client for a secret. Turn on \"Allow public client flows\" for the client application in Entra ID, or store its client secret for this server (AADSTS7000218)",
 }
 
@@ -254,10 +255,7 @@ func (s *v3MCPServer) entraReason() string {
 // failureReason is the failed server's class; the errorMessage is read here only to classify it.
 func (s *v3MCPServer) failureReason() string {
 	msg := strings.TrimSpace(s.ErrorMessage)
-	entra := s.entraReason()
 	switch {
-	case entra != "":
-		return entra
 	case s.ErrorCode == "client_secret_required" || s.AuthorizationServer != "":
 		return clientRefusedReason
 	case s.EnterpriseAuthorization != nil && s.EnterpriseAuthorization.Reason != "":
@@ -451,13 +449,13 @@ func (s *v3MCPServer) report() (MCPServerReport, bool) {
 		switch {
 		case s.ErrorCode == "client_secret_required" || s.AuthorizationServer != "":
 			// A refused stored secret can carry failedAuthorization; its remedy is the secret, not headers or a token.
-			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, s.failureReason(), true
+			r.State, r.Error, r.ClientSecretRequired = MCPReportFailed, cmp.Or(s.entraReason(), s.failureReason()), true
 		case s.waitsForSignIn():
 			r.State, r.Error = MCPReportNeedsAuth, s.entraReason()
 		case s.EnterpriseAuthorization.needsOrgSignIn():
 			r.State, r.Error = MCPReportNeedsOrgSignIn, s.failureReason()
 		default:
-			r.State, r.Error = MCPReportFailed, s.failureReason()
+			r.State, r.Error = MCPReportFailed, cmp.Or(s.entraReason(), s.failureReason())
 		}
 	case "disabled":
 		r.State = MCPReportDisabled

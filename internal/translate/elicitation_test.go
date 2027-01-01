@@ -204,7 +204,9 @@ func TestHandleElicitationCreate_NamesTheServerOfTheCallItInterrupts(t *testing.
 		"the chat's own MCP call":    {mcpCall, FrameAttribution{}, "s", probe},
 		"a workflow step's MCP call": {mcpCall, step, "s-step", probe},
 		"a Power's MCP call": {
-			powerCall, FrameAttribution{}, "s",
+			powerCall,
+			FrameAttribution{},
+			"s",
 			&marotte.MCPToolIdentity{ServerName: "probe", ToolName: "echo_text", PowerName: "aws-docs"},
 		},
 		"a built-in tool's call":          {builtin, FrameAttribution{}, "s", nil},

@@ -103,9 +103,6 @@ func mcpCallIdentity(serverName, title string) *marotte.MCPToolIdentity {
 	return nil
 }
 
-// powerResource starts the resource id of an installed Power's member.
-const powerResource = "power::"
-
 // envelopeIdentity reads the id a `tool_call` envelope carries in rawInput.tool_id. KAS titles
 // an envelope whose tool it has not loaded "Tool Call", so this id is all such a frame names.
 // The grammar is KAS's resource id: `tool::<builtin>`, `tool::<server>::<tool>`,
@@ -121,18 +118,10 @@ func envelopeIdentity(rawInput json.RawMessage) (string, *marotte.MCPToolIdentit
 		return envelopeBuiltin(name), nil
 	}
 	id, power, member := in.ToolID, "", false
-	for _, kind := range [...]string{powerResource, "plugin::"} {
-		if rest, ok := strings.CutPrefix(id, kind); ok {
-			var name string
-			name, id, member = strings.Cut(rest, "::")
-			if !member {
-				return "", nil
-			}
-			if kind == powerResource {
-				power = name
-			}
-			break
-		}
+	if rest, ok := strings.CutPrefix(id, "power::"); ok {
+		power, id, member = strings.Cut(rest, "::")
+	} else if rest, ok := strings.CutPrefix(id, "plugin::"); ok {
+		_, id, member = strings.Cut(rest, "::")
 	}
 	rest, ok := strings.CutPrefix(id, "tool::")
 	if !ok {

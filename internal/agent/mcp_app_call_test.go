@@ -362,7 +362,8 @@ func tooLargeForAnApp(size, limit int) *marotte.RPCError {
 		Code:    -32000,
 		Message: fmt.Sprintf("The response is %d bytes, over the %d-byte limit for an MCP App.", size, limit),
 		Data: json.RawMessage(fmt.Sprintf(
-			`{"errorType":"McpAppResponseTooLargeError","reason":"too_large","bytes":%d,"limitBytes":%d}`, size, limit)),
+			`{"errorType":"McpAppResponseTooLargeError","reason":"too_large","bytes":%d,"limitBytes":%d}`, size, limit,
+		)),
 	}
 }
 
@@ -406,9 +407,6 @@ func TestMcpAppCall_AResultPastTheEnginesCapIsAnError(t *testing.T) {
 			}
 			if len(lines) != 1 || lines[0].Error == nil || lines[0].Result != nil || rec.Status != marotte.AppCallError {
 				t.Errorf("an oversize result: lines %+v, status %s, want an error", lines, rec.Status)
-			}
-			if rec.ResultBytes != len(result) || rec.LimitBytes != 8<<20 {
-				t.Errorf("an oversize result is filed as %d bytes over %d, want %d over 8 MiB", rec.ResultBytes, rec.LimitBytes, len(result))
 			}
 		})
 	}

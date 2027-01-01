@@ -216,8 +216,7 @@ func GatewayKeyRejected(name string) bool {
 // knownClasses are KAS error class names worth showing a reader: the classes
 // marotte keys a remedy on, every model-call class (kascap's
 // TestModelCallClassesAreKnown), every gateway class (TestGatewayClassesAreKnown), and the ones measured on real
-// session logs. Any
-// other errorType is an unmapped error whose class name the bundle minified.
+// session logs. Any other errorType is an unmapped error whose class name the bundle minified.
 var knownClasses = map[string]struct{}{
 	contextWindowExceededError:          {},
 	modelRegistryUnavailableError:       {},
