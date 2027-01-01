@@ -1207,8 +1207,8 @@ func runCompact(ctx context.Context, c *capture) error {
 	if json.Unmarshal(resp.Result, &result) != nil || !result.Success {
 		return fmt.Errorf("compact answered %s", resp.Result)
 	}
-	if indexOf(c.inFrames(lane), 0, infoKind("summarization_completed")) < 0 {
-		return errors.New("no summarization_completed before the compact's answer")
+	if indexOf(c.inFrames(lane), 0, compaction("completed")) < 0 {
+		return errors.New("no completed compaction_update before the compact's answer")
 	}
 	if err := c.prompt(ctx, s, lane, "Reply with the single word gamma and nothing else."); err != nil {
 		return err
@@ -1268,7 +1268,7 @@ func runCompactInTurn(ctx context.Context, c *capture) error {
 	c.mu.Lock()
 	c.onFrame = func(s *bridge.Session, msg *marotte.RPCResponse) {
 		var f frameView
-		if msg.Method != marotte.MethodSessionUpdate || json.Unmarshal(msg.Params, &f.Params) != nil || summarizationStatus(&f) != "running" {
+		if msg.Method != marotte.MethodSessionUpdate || json.Unmarshal(msg.Params, &f.Params) != nil || !compaction("in_progress")(&f) {
 			return
 		}
 		once.Do(func() {
@@ -1299,8 +1299,8 @@ func runCompactInTurn(ctx context.Context, c *capture) error {
 	c.onFrame = nil
 	c.mu.Unlock()
 	c.t.Logf("the prompt answered")
-	if summarized := indexOf(c.inFrames(lane), 0, func(f *frameView) bool { return summarizationStatus(f) == "running" }); summarized < 0 {
-		return errors.New("the turn crossed no threshold: no summarization running frame")
+	if indexOf(c.inFrames(lane), 0, compaction("in_progress")) < 0 {
+		return errors.New("the turn crossed no threshold: no in_progress compaction_update")
 	}
 	select {
 	case err := <-steerErr:
@@ -1315,11 +1315,11 @@ func runCompactInTurn(ctx context.Context, c *capture) error {
 	}
 	live := c.inFrames(lane)
 	start := indexOf(live, 0, infoKind("turn_start"))
-	running := indexOf(live, start, func(f *frameView) bool { return summarizationStatus(f) == "running" })
-	done := indexOf(live, running, func(f *frameView) bool { return summarizationStatus(f) == "success" })
+	running := indexOf(live, start, compaction("in_progress"))
+	done := indexOf(live, running, compaction("completed"))
 	end := indexOf(live, done, infoKind("turn_end"))
 	if start < 0 || running < 0 || done < 0 || end < 0 {
-		return fmt.Errorf("live half: turn_start %d, summarization running %d, success %d, turn_end after it %d", start, running, done, end)
+		return fmt.Errorf("live half: turn_start %d, compaction in_progress %d, completed %d, turn_end after it %d", start, running, done, end)
 	}
 	id := s.SessionID()
 	if err := c.closeSession(ctx, s, lane); err != nil {
@@ -1345,11 +1345,11 @@ func runCompactInTurn(ctx context.Context, c *capture) error {
 	return nil
 }
 
-// summarizationStatus is a session_info_update's _meta.kiro.summarization status, or "".
-func summarizationStatus(f *frameView) string {
-	block, _ := f.Params.Update.Meta.Kiro["summarization"].(map[string]any)
-	status, _ := block["status"].(string)
-	return status
+// compaction matches a compaction_update of status.
+func compaction(status string) func(*frameView) bool {
+	return func(f *frameView) bool {
+		return f.Params.Update.SessionUpdate == "compaction_update" && f.Params.Update.Status == status
+	}
 }
 
 func runDelegate(ctx context.Context, c *capture) error {
