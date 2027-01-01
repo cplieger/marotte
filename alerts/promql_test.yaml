@@ -717,8 +717,8 @@ tests:
               summary: "a database of marotte went away while it runs"
               description: >
                 The file was moved, deleted or replaced, or its disk is gone, so marotte
-                saves nothing in it. Bring it back, then restart marotte. The label id
-                names the database.
+                saves nothing in it. Bring it back. When this stays then, restart
+                marotte. The label id names the database.
 
   - name: MarotteSaveUnknown fires while its condition stands
     interval: 1m

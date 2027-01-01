@@ -443,6 +443,9 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 	d := open(t, dir)
 	chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats.db, storetest.Stored)
+	if err := d.chats.db.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
+		t.Fatalf("the save before = %v, want ErrUnknown", err)
+	}
 	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
 		t.Fatal(err)
 	}
@@ -451,6 +454,9 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 
 	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
 		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+	}
+	if _, err := os.Stat(filepath.Join(dir, DirName)); !os.IsNotExist(err) {
+		t.Errorf("an empty store lies in the place of the one that is away (%v)", err)
 	}
 }
 

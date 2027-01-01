@@ -38,7 +38,7 @@ const WORDS: Readonly<Record<string, (what: string) => string>> = {
   store_end_unknown: (what) =>
     `Nobody knows whether marotte's last save of ${what} arrived, so it saves nothing more there. Restart marotte.`,
   store_gone: (what) =>
-    `The database with ${what} is not in its place any more, so marotte saves nothing there. Bring its disk or folder back, then restart marotte.`,
+    `The database with ${what} is not in its place any more, so marotte saves nothing there. Bring its disk or folder back. When this stays then, restart marotte.`,
   store_damaged: (what) =>
     `The database with ${what} is damaged. Stop marotte and bring a backup back.`,
   store_saves_failing: (what) =>

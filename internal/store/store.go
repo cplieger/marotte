@@ -90,7 +90,7 @@ func Open(ctx context.Context, configDir, version string, setup ...sqlitestore.P
 	d.chats = File{d: d, name: ChatsFile, shut: ErrUnavailable, without: "the chats cannot be opened, so marotte runs without them until a restart"}
 	d.setup = File{d: d, name: setupFile, shut: ErrNoSetup, why: ErrNoSetup, without: "what was set up cannot be opened, so marotte runs without it until a restart: the settings are the standard ones and cannot be saved, the agent engine waits, also with an API key, no sign-in to Kiro, to a tool server or to a git site, no notifications, no approval of a spec, and nothing is deleted by age"}
 	d.keys.d, d.keys.path, d.keys.parts = d, filepath.Join(configDir, keyPath), setup
-	if err := d.open(ctx); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
+	if err := d.open(ctx, true); errors.Is(err, sqlitestore.ErrLocked) || errors.Is(err, sqlitestore.ErrNotMounted) {
 		return nil, fmt.Errorf("%s: %w", storecmd.Explain(appName, err), err)
 	}
 	return d, nil
@@ -113,10 +113,12 @@ func storeConfig(configDir, version string, setup []sqlitestore.Part) sqlitestor
 	}
 }
 
-// open opens the files, and answers the error of the folder. The caller holds mu alone, or nobody else has d yet.
-func (d *DB) open(ctx context.Context) error {
+// open opens the files, and answers the error of the folder. Only at a start it makes a store where none is: later the one
+// that was there is away, and an empty one in its place would look like a loss. The caller holds mu alone, or nobody else
+// has d yet.
+func (d *DB) open(ctx context.Context, start bool) error {
 	set, err := sqlitestore.Open(ctx, d.cfg)
-	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
+	if start && errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 		set, err = sqlitestore.CreateAnew(ctx, d.cfg)
 		d.created = err == nil
 	}
@@ -325,8 +327,7 @@ func (f *File) Save(ctx context.Context, fn func(context.Context, *sqlitestore.T
 	word := rand.Text()
 	for range 2 {
 		used, err := f.saveOnce(ctx, word, fn)
-		// A file that went away took nothing: opening it again finds it back in its place, or shuts it.
-		if !errors.Is(err, sqlitestore.ErrUnknown) && !errors.Is(err, sqlitestore.ErrGone) {
+		if !errors.Is(err, sqlitestore.ErrUnknown) {
 			return err
 		}
 		last, err := f.reopen(ctx, used)
@@ -376,7 +377,7 @@ func (f *File) reopen(ctx context.Context, used *sqlitestore.DB) (word string, e
 	if err = d.set.Close(ctx); err != nil {
 		slog.Error("the store could not be closed", "error", err)
 	}
-	_ = d.open(ctx) // each file has its reason
+	_ = d.open(ctx, false) // each file has its reason
 	for _, f := range []*File{&d.chats, &d.setup} {
 		if f.db != nil {
 			if f.word, err = lastWord(ctx, f.db); err != nil {

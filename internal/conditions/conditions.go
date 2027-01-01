@@ -42,7 +42,7 @@ var Codes = slices.Concat(sqlitestore.ConditionCodes(), backup.ConditionCodes(),
 var details = map[string]string{
 	sqlitestore.CondLost:          "The data is gone, and a backup or the key file is still there. Look whether the disk with the data is mounted. When it is, choose on marotte's page between a backup and a fresh start.",
 	sqlitestore.CondUnknown:       "Nobody knows whether the last save arrived, so nothing is saved any more. Restart marotte.",
-	sqlitestore.CondGone:          "A database was moved, deleted or replaced while marotte runs, or its disk went away, so nothing is saved. Bring it back and restart marotte.",
+	sqlitestore.CondGone:          "A database was moved, deleted or replaced while marotte runs, or its disk went away, so nothing is saved. Bring it back. When marotte does not go on by itself then, restart it.",
 	sqlitestore.CondDamaged:       "The last check has found damage in a database. Stop marotte and bring a backup back.",
 	sqlitestore.CondFailing:       "For two minutes or more the disk has taken no save. Look at its free space and its permissions.",
 	sqlitestore.CondFull:          "A database has reached the largest size it may have, so soon nothing can be saved. Delete old chats.",

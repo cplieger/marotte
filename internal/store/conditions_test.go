@@ -98,10 +98,20 @@ func TestConditions(t *testing.T) {
 			t.Fatal(err)
 		}
 		want(t, d, sqlitestore.CondGone+"! "+ChatsFile, sqlitestore.CondGone+"! "+setupFile)
+		if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); err == nil {
+			t.Error("a save while the folder is away says it landed")
+		}
+		if _, err := os.Lstat(live); !os.IsNotExist(err) {
+			t.Fatalf("an empty store lies in the place of the one that is away (%v)", err)
+		}
+		want(t, d, sqlitestore.CondGone+"! "+ChatsFile, sqlitestore.CondGone+"! "+setupFile)
 		if err := os.Rename(away, live); err != nil {
 			t.Fatal(err)
 		}
 		want(t, d)
+		if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); err != nil {
+			t.Errorf("a save once the folder is back = %v", err)
+		}
 	})
 
 	t.Run("a loss, and the key with it", func(t *testing.T) {
