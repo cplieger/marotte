@@ -120,29 +120,43 @@ func (k *Keys) find(ctx context.Context, anew bool) error {
 	if wrong != nil && (!anew || errors.Is(wrong, errUnknown)) {
 		return wrong
 	}
+	if err := k.take(ctx, there.KeyIDs(), wrong != nil); err != nil {
+		return err
+	}
+	if anew && wrong == nil && there.KeyIDs() != (sealed.KeyIDs{}) {
+		return ErrKeyFits
+	}
+	return nil
+}
+
+// take opens the key file for good, where the look found the key is, and makes it when there was none. With begin, or a
+// key just made, the store begins with it.
+func (k *Keys) take(ctx context.Context, is sealed.KeyIDs, begin bool) (err error) {
 	file, err := sealed.OpenKeyFile(ctx, k.path, sealed.WithLogger(slog.Default()))
 	if err != nil {
 		return k.unusable(err)
 	}
-	if file.Sealer().KeyIDs() != there.KeyIDs() {
-		return errors.Join(fmt.Errorf("the key file %s was replaced just now. Try again", k.path), file.Close())
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, file.Close())
+		}
+	}()
+	if file.Sealer().KeyIDs() != is {
+		return fmt.Errorf("the key file %s was replaced just now. Try again", k.path)
 	}
-	isNew := there.KeyIDs() == sealed.KeyIDs{}
-	if isNew {
+	if is == (sealed.KeyIDs{}) {
+		begin = true
 		if err := file.Create(ctx); err != nil {
-			return errors.Join(k.unusable(err), file.Close())
+			return k.unusable(err)
 		}
 	}
-	if isNew || wrong != nil {
+	if begin {
 		if err := k.ask(func(set *sqlitestore.Set) error { return set.NewKey(ctx, file.Sealer()) }); err != nil {
-			return errors.Join(k.unknown(err), file.Close())
+			return k.unknown(err)
 		}
 	}
 	k.file = file
 	k.fault.Store(nil)
-	if anew && wrong == nil && !isNew {
-		return ErrKeyFits
-	}
 	return nil
 }
 
