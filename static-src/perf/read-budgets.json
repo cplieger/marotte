@@ -103,6 +103,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -286,6 +290,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -473,6 +481,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -684,6 +696,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -871,6 +887,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1062,6 +1082,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1257,6 +1281,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1432,6 +1460,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1449,10 +1481,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -1460,6 +1488,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1611,6 +1643,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1794,6 +1830,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1971,6 +2011,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2156,6 +2200,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2347,6 +2395,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2364,10 +2416,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -2375,6 +2423,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -2534,6 +2586,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2676,6 +2732,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
