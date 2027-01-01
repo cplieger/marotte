@@ -50,22 +50,21 @@ func (l *EntryLog) brokenSinceLastPrompt() []string {
 	return broken
 }
 
+// lostJobEnds leaves a row that does not decode out.
 func lostJobEnds(entries []marotte.Entry, session string) []marotte.EntryJobEnded {
-	cleared, read := map[string]bool{}, map[string]bool{}
+	var cleared, read []string
 	var ended []marotte.EntryJobEnded
 	for i := range entries {
 		switch e := &entries[i]; e.Kind {
 		case marotte.EntryKindSteerCleared:
 			var c marotte.EntrySteerCleared
 			if json.Unmarshal(e.Payload, &c) == nil && c.Session == session && c.Cause == marotte.SteerClearCauseBoundary {
-				for _, id := range c.IDs {
-					cleared[id] = true
-				}
+				cleared = append(cleared, c.IDs...)
 			}
 		case marotte.EntryKindSteer:
 			var st marotte.EntrySteer
 			if json.Unmarshal(e.Payload, &st) == nil && st.State == marotte.SteerStateRead {
-				read[e.ID] = true
+				read = append(read, e.ID)
 			}
 		case marotte.EntryKindJobEnded:
 			var end marotte.EntryJobEnded
@@ -76,6 +75,6 @@ func lostJobEnds(entries []marotte.Entry, session string) []marotte.EntryJobEnde
 	}
 	return slices.DeleteFunc(ended, func(end marotte.EntryJobEnded) bool {
 		notice := marotte.JobNoticeID(end.JobID)
-		return !cleared[notice] || read[notice] || read[marotte.LostJobNoteID(end.JobID)]
+		return !slices.Contains(cleared, notice) || slices.Contains(read, notice) || slices.Contains(read, marotte.LostJobNoteID(end.JobID))
 	})
 }
