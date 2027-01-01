@@ -89,6 +89,7 @@ func TestAlerts(t *testing.T) {
 		},
 		QuietErrors: map[string]string{
 			"condition.state.began": "its code has an alert", "condition.state.changed": "its code has an alert", "condition.state.ended": "its code has an alert",
+			"backup.failed": "MarotteChatBackupFailing", "sqlitestore.file.not_in_place": "MarotteDatabaseGone", "sqlitestore.damage.found": "MarotteDatabaseDamaged",
 		},
 	})
 }
