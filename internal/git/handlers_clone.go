@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/workspace"
 )
@@ -33,13 +34,13 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !isAllowedRemoteScheme(body.URL) {
-		slog.Warn("git clone: invalid scheme rejected", "url", logField(body.URL))
+		slog.Warn("git clone: invalid scheme rejected", "url", urlform.LogURL(body.URL))
 		httpreply.BadRequest(w, "only https:// and git@ URLs allowed")
 		return
 	}
 	// `--` keeps the URL a positional argument against git argument-injection CVEs
 	// (CVE-2017-1000117, CVE-2018-11235 and variants), on top of the scheme prefix.
-	slog.Info("git clone", "url", logField(body.URL))
+	slog.Info("git clone", "url", urlform.LogURL(body.URL))
 	// From here the response is NDJSON progress lines while git transfers, then one final
 	// {output}/{error} line, so the client measures liveness rather than holding a wall-clock
 	// timeout.
@@ -55,11 +56,22 @@ func (h *Handler) handleClone(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.clone(r.Context(), body.URL, progress)
 	if err != nil {
-		slog.Error("git clone: failed", "url", logField(body.URL), "error", err, "out", logField(out))
+		slog.Error("git clone: failed", "url", urlform.LogURL(body.URL), "error", err, "out", cloneLogOutput(out))
 		writeCloneStreamLine(w, rc, map[string]string{"error": clientBlock(cmdFailure(out, err))})
 		return
 	}
 	writeCloneStreamLine(w, rc, map[string]string{jsonKeyOutput: clientBlock(out)})
+}
+
+var addressInText = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+
+// cloneLogOutput is what git said of a clone as a log line carries it, each address in it as urlform.LogURL shows one:
+// redactCredentials finds no password that holds a "/", a "#" or a "?".
+func cloneLogOutput(out string) string {
+	return logField(addressInText.ReplaceAllStringFunc(out, func(m string) string {
+		address := strings.TrimRight(m, `'":,.`)
+		return urlform.LogURL(address) + m[len(address):]
+	}))
 }
 
 // progressPercent is the one thing a progress frame carries: the percent of a git progress record
