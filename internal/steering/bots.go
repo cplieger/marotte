@@ -44,8 +44,9 @@ A trigger of any other kind than every and at waits for an event, such as an iss
 
 %[4]s
 
+- It goes into rules in step 4, beside the other one or alone, with a rule_id of its own. Try it as above, with the sample that the catalog has for its kind.
 - It needs limits: how often it may send in an hour, and how many events may wait.
-- connection is the id of an account in http://%[1]s/api/forges, and minutes how often marotte looks there.
+- connection, repo and authors are examples. connection is the id of a connected account in http://%[1]s/api/forges, and minutes how often marotte looks there.
 - issue_opened and pr_opened need authors: only what these accounts open wakes the Bot, so that no stranger can. Ask the user whom they mean.
 - A trigger's id is its own in the whole Bot, not only in its rule.
 
