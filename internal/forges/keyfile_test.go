@@ -148,8 +148,8 @@ func TestKeyFile_AnotherOne(t *testing.T) {
 	NewKeeper(h.m).pass(t.Context())
 
 	got := viewFor(t, h.m, ghID)
-	if got.Status != forgeReconnect || got.Error == nil || !strings.Contains(got.Error.Message, "key file") || got.Username != "alice" {
-		t.Errorf("row under another key = %+v (%+v), want alice's, naming the key file", got, got.Error)
+	if got.Status != forgeUnusable || got.Error == nil || !strings.Contains(got.Error.Message, "another installation") || got.Username != "alice" {
+		t.Errorf("row under another key = %+v (%+v), want alice's, unusable, naming the key file", got, got.Error)
 	}
 	if n := len(h.net.requests()) - sent; n != 0 {
 		t.Errorf("the site was sent %d requests", n)

@@ -101,7 +101,7 @@ const (
 	reconnectReason  = "the stored credential can be neither used nor renewed. Sign in to this forge again"
 	refusedReason    = "the forge refused this account at its last check"
 	noSecretReason   = "marotte has the settings of this account but no sign-in for it, as after a backup was brought back. Sign in to it again"
-	shutReason       = "the saved sign-in of this account does not open with marotte's key file. Put the right key file back and restart marotte, or sign in to it again"
+	shutReason       = "the saved sign-in of this account does not open with marotte's key file. Put the right key file back, or sign in to it again"
 	connectingReason = "marotte is connecting to it"
 	stoppedReason    = "marotte is stopping"
 )
