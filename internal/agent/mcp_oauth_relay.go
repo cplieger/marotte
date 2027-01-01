@@ -135,6 +135,11 @@ func (reg *mcpRegistry) handleOAuthRelay(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
+	// The name is the caller's text until kiro-cli has reported a server under it.
+	under := body.Server
+	if _, known := reg.actionSession(under); !known {
+		under = ""
+	}
 	target, err := validateRelayAddress(body.RedirectURL, attempt.anchor.authURL)
 	if err != nil {
 		reg.releaseOAuthRelay(attempt)
@@ -146,7 +151,7 @@ func (reg *mcpRegistry) handleOAuthRelay(w http.ResponseWriter, req *http.Reques
 	if err != nil {
 		reg.releaseOAuthRelay(attempt)
 		slog.Warn("mcp oauth relay: could not reach the loopback callback listener",
-			"pasted_under", body.Server, "port", target.Port(), "error", httpclient.LogSafeError(err))
+			"pasted_under", under, "port", target.Port(), "error", httpclient.LogSafeError(err))
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("the local sign-in listener did not answer, so the code was not delivered. The sign-in may have timed out"))
 		return
@@ -155,14 +160,14 @@ func (reg *mcpRegistry) handleOAuthRelay(w http.ResponseWriter, req *http.Reques
 		// Refused: give the reservation back so a corrected paste can retry.
 		reg.releaseOAuthRelay(attempt)
 		slog.Warn("mcp oauth relay: the loopback listener refused the callback",
-			"pasted_under", body.Server, "port", target.Port(), "status", status)
+			"pasted_under", under, "port", target.Port(), "status", status)
 		httpserver.WriteJSONStatus(w, http.StatusBadGateway,
 			httpreply.ErrorJSON("the local sign-in listener rejected that callback with HTTP "+strconv.Itoa(status)+". Start the sign-in again"))
 		return
 	}
 
 	slog.Info("mcp oauth relay: delivered a stranded callback to the loopback listener",
-		"pasted_under", body.Server, "port", target.Port(), "status", status)
+		"pasted_under", under, "port", target.Port(), "status", status)
 	// KAS ends a connect with the server's next _kiro/mcp/status and a mid-session re-auth with _kiro/mcp/oauthCompleted.
 	httpserver.WriteJSON(w, mcpOAuthRelayResp{Status: status})
 }
