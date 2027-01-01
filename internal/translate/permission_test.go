@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -912,5 +913,40 @@ func TestHandlePermissionRequest_NamesTheAskingSubagent(t *testing.T) {
 				t.Errorf("Subagent = %+v, want %+v", got.Subagent, tc.want)
 			}
 		})
+	}
+}
+
+// closedFolders is a marotte that opens only /workspace, and notes whether it was asked about a write.
+type closedFolders struct{ wrote bool }
+
+func (f *closedFolders) OutsideFolders(_ context.Context, _ marotte.ChatID, _, path string, write bool) bool {
+	f.wrote = write
+	return !strings.HasPrefix(path, "/workspace/")
+}
+
+func TestHandlePermissionRequest_SaysThatAFileToolReachesNoClosedFolder(t *testing.T) {
+	for _, tc := range []struct {
+		tool, capability, path string
+		want, write            bool
+	}{
+		{"fs_write", "fs_write", "/srv/plan.md", true, true},
+		{"read_file", "fs_read", "/srv/plan.md", true, false},
+		{"fs_write", "fs_write", "/workspace/plan.md", false, true},
+		{"grep_search", "fs_read", "/srv", false, false}, // kiro-cli searches by itself
+		{"execute_bash", "shell", "cat /srv/plan.md", false, false},
+	} {
+		base, events := newEventCaptureDeps()
+		folders := &closedFolders{}
+		roles := rolesOf(&pendingCaptureDeps{baseDeps: base})
+		roles.Folders = folders
+		id := int64(1)
+		New(roles).HandlePermissionRequest(t.Context(), "c1", nopOrigin{}, &marotte.RPCResponse{ID: &id, Params: mustJSON(t, map[string]any{
+			"sessionId": "sess_x", "toolCall": map[string]any{"toolCallId": "tc", "title": tc.tool},
+			"options": []map[string]any{{"optionId": "allow", "name": "Allow", "kind": "allow_once"}},
+			"_meta":   map[string]any{"kiro": map[string]any{"toolId": tc.tool, "consent": map[string]any{"capability": tc.capability, "resource": tc.path}}},
+		})})
+		if got, ok := findPermissionNeeded(t, events); !ok || got.Outside != tc.want || folders.wrote != tc.write {
+			t.Errorf("%s %s: outside %v, asked about a write %v; want %v and %v", tc.tool, tc.path, got.Outside, folders.wrote, tc.want, tc.write)
+		}
 	}
 }

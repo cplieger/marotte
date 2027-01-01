@@ -247,6 +247,22 @@ function buildToolPermissionCard(
     }
   }
 
+  if (payload.outside === true) {
+    const link = el("button", { type: "button", className: "approval-policy-link" }, "Settings");
+    link.addEventListener("click", () => {
+      openSetting("permissions", "agent-dirs-input");
+    });
+    body.appendChild(
+      el(
+        "div",
+        { className: "approval-origin approval-outside" },
+        "marotte does not open this folder to the agent, so this will fail even if you allow it. Add it under ",
+        link,
+        ", Permissions, Additional directories.",
+      ),
+    );
+  }
+
   const noteKind = payload.rejection_note;
   const note = noteKind === undefined ? null : buildRejectionNote(noteKind);
   const actions = el("div", { className: "approval-actions" });
