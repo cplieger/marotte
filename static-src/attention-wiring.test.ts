@@ -1431,7 +1431,7 @@ describe("initAttention", () => {
     });
 
     it("closes a read chat's delivered notification and no other", async () => {
-      delivered.push("marotte:a", "marotte:b", "marotte:c");
+      delivered.push("marotte:a", "marotte:b", "marotte:bot_setup:b", "marotte:c");
       await openChat("a");
       const b = await openChat("b", { activate: false });
       const c = await openChat("c", { activate: false });
@@ -1440,9 +1440,8 @@ describe("initAttention", () => {
 
       await activateTab(b);
       await vi.waitFor(() => {
-        expect(closed).toEqual(["marotte:b"]);
+        expect(closed).toEqual(["marotte:b", "marotte:bot_setup:b"]);
       });
-      expect(closed).not.toContain("marotte:c");
     });
 
     it("closes a run's delivered notification once its pause is resumed", async () => {

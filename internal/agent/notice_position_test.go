@@ -55,7 +55,7 @@ func TestNotify_ABotAnAgentSetUpIsNotReadWithItsTranscript(t *testing.T) {
 	h.coord.readBound = func(context.Context, marotte.TabKind, string) uint64 { return 7 }
 	for _, n := range []marotte.NotificationPayload{
 		notice.TurnFinished(notice.ChatTarget("c-bot", "Morning plan"), ""),
-		notice.BotChanged(notice.ChatTarget("c-bot", "Morning plan"), "Plan", []string{"goal"}),
+		notice.BotChanged(notice.BotTarget("c-bot", "Morning plan"), "Plan", []string{"goal"}),
 	} {
 		h.coord.Notify(t.Context(), "c-bot", &n)
 		awaitRunPush(t, fp)

@@ -137,7 +137,7 @@ func tellOfAgent(ctx context.Context, roles *botRoles, chatID marotte.ChatID, s 
 	if s.maker == nil || w.rec.Bot.StartedAt == 0 || len(w.changes) == 0 {
 		return
 	}
-	t := notice.ChatTarget(chatID, w.rec.Name)
+	t := notice.BotTarget(chatID, w.rec.Name)
 	if w.changes.has(fieldStarted) {
 		roles.agents.Tell(ctx, chatID, new(notice.BotStarted(t, s.maker.Name)))
 		return

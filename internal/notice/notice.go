@@ -55,6 +55,11 @@ func ChatTarget(chatID marotte.ChatID, name string) Target {
 	return Target{Subject: marotte.ChatSubject(chatID), Name: name}
 }
 
+// BotTarget is one Bot's tab, for what an agent did to its setup.
+func BotTarget(chatID marotte.ChatID, name string) Target {
+	return Target{Subject: marotte.BotSetupSubject(chatID), Name: name}
+}
+
 // RunTarget is one workflow run's tab; an unlabelled run reads as its id's short form.
 func RunTarget(workflowID, label string) Target {
 	if strings.TrimSpace(label) == "" {
