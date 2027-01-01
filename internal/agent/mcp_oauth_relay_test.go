@@ -88,6 +88,30 @@ func newCallbackListener(t *testing.T, status int) *callbackListener {
 	return l
 }
 
+// The server a paste names is the caller's text: a log line has it only when kiro-cli reported a server under it.
+func TestOAuthRelay_LogsNoUnknownServer(t *testing.T) {
+	const marker = "made-up-server-9417"
+	logs := captureLogs(t)
+	l := newCallbackListener(t, http.StatusOK)
+	h := newHubWithMCPConfig(t, nil)
+	stageFlow(t, h, "linear", l.srv.URL, "st-one")
+	if rec := postRelay(t, h, marker, pastedFor(t, l.srv.URL, "the-code", "st-one")); rec.Code != http.StatusOK {
+		t.Fatalf("a paste under an unknown server = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+	stageFlow(t, h, "linear", l.srv.URL, "st-two")
+	if rec := postRelay(t, h, "linear", pastedFor(t, l.srv.URL, "the-code", "st-two")); rec.Code != http.StatusOK {
+		t.Fatalf("a paste under linear = %d %s, want 200", rec.Code, rec.Body.String())
+	}
+
+	got := logs.String()
+	if strings.Contains(got, marker) {
+		t.Errorf("the unknown server's name reached the log:\n%s", got)
+	}
+	if !strings.Contains(got, `"pasted_under":"linear"`) {
+		t.Errorf("the known server is not named:\n%s", got)
+	}
+}
+
 // stageFlow runs one sign-in attempt up to its consent page: the server waits for sign-in in a session of its own (so
 // staging another server leaves it standing), the user presses Sign in, and KAS opens the consent URL.
 func stageFlow(t *testing.T, h *Runtime, server, listenerURL, state string) {

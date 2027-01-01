@@ -154,6 +154,8 @@ type PermissionNeededPayload struct {
 	// Consent names what this ask is about, present when KAS sent it; an always answer
 	// saves a rule for this capability.
 	Consent *PermissionConsent `json:"consent,omitempty"`
+	// Outside marks a file tool's ask at a path marotte does not open to the agent, which fails whatever the answer.
+	Outside bool `json:"outside,omitempty"`
 	// Command is the command a shell, hook or watch ask would run, absent on any other ask.
 	Command *PermissionCommand `json:"command,omitempty"`
 	// CreateSession is what a create_session ask would start, absent on any other ask.

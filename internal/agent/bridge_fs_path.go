@@ -99,6 +99,12 @@ func (lt *lifetime) confine(p string, access fsAccess) (fsTarget, error) {
 		confineAny = workspace.ConfineNameAnyAbs
 	}
 	won, rel, err := confineAny(roots, p)
+	if errors.Is(err, workspace.ErrOutside) {
+		// The agent passes these words on, and only a person can open a folder.
+		err = fmt.Errorf("%w: marotte opens to you only the workspace %s and the folders a person has added under Settings, "+
+			"Permissions, Additional directories, and %q is in none of them. Tell the person to add its folder there, or use one that is open",
+			err, lt.workDir, p)
+	}
 	if err != nil {
 		return fsTarget{}, err
 	}

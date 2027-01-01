@@ -4088,6 +4088,8 @@ export interface PermissionNeededPayload {
    * saves a rule for this capability.
    */
   consent?: PermissionConsent;
+  /** Outside marks a file tool's ask at a path marotte does not open to the agent, which fails whatever the answer. */
+  outside?: boolean;
   /** Command is the command a shell, hook or watch ask would run, absent on any other ask. */
   command?: PermissionCommand;
   /** CreateSession is what a create_session ask would start, absent on any other ask. */

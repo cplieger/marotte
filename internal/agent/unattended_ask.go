@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/textsafe"
+	"github.com/cplieger/go/core/urlform"
 	"github.com/cplieger/marotte/internal/translate"
 )
 
@@ -121,8 +122,12 @@ type askName struct {
 }
 
 // credentialFreeSubject drops the userinfo, query and fragment of a subject that is an absolute URL, where
-// a server URL or fetch target carries its token. A URL-shaped subject that does not parse is dropped whole.
+// a server URL or fetch target carries its token. A URL-shaped subject that does not parse is dropped whole, and one
+// that may hide a password behind a "/", "?" or "#" reads "[url withheld]".
 func credentialFreeSubject(s string) string {
+	if urlform.Classify(s).HasHiddenUserInfo {
+		return urlform.LogURL(s)
+	}
 	u, err := url.Parse(s)
 	if err != nil {
 		if strings.Contains(s, "://") {

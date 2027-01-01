@@ -261,7 +261,7 @@ func checkOpened(t *Trigger, path string, add addFunc) {
 	checkPlace(g, path, add)
 	switch {
 	case len(g.Authors) == 0:
-		add(path+".authors", "Name at least one account whose own count")
+		add(path+".authors", "Name at least one account. Only what these accounts open counts")
 	case len(g.Authors) > maxAuthors:
 		add(path+".authors", fmt.Sprintf("Name at most %d accounts", maxAuthors), KindOverBound)
 	case slices.ContainsFunc(g.Authors, func(a string) bool { return len(a) > maxPlaceBytes || !login.MatchString(a) }):

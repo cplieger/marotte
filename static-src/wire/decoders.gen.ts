@@ -4736,6 +4736,10 @@ export const decodePermissionNeededPayload: Decoder<PermissionNeededPayload> = (
     if ($v !== undefined && $v !== null) out.consent = decodePermissionConsent(own(o, "consent"));
   }
   {
+    const $v = own(o, "outside");
+    if ($v !== undefined && $v !== null) out.outside = reqBool(o, "outside", "$.permission_needed_payload");
+  }
+  {
     const $v = own(o, "command");
     if ($v !== undefined && $v !== null) out.command = decodePermissionCommand(own(o, "command"));
   }

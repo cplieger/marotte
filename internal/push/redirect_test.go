@@ -107,6 +107,9 @@ func TestPushRedirectCarriesNoEndpoint(t *testing.T) {
 		if i == 0 {
 			continue // the subscription's own request; only the hops must not carry the token
 		}
+		if auth := h.header.Get("Authorization"); auth != "" && !strings.HasPrefix(h.at, "fcm.googleapis.com/") {
+			t.Errorf("hop to %s got the signed Authorization header %q, want none on another host", h.at, auth)
+		}
 		if ref, ok := h.header["Referer"]; ok {
 			t.Errorf("hop to %s got Referer %q, want no Referer header", h.at, ref)
 		}
