@@ -697,7 +697,7 @@ func TestReopenSecretStore_RestartsTheEngine(t *testing.T) {
 	db := withoutItsKey(t)
 	h, _ := reopenFixture(t, WithStore(db))
 	awaitBoot(h)
-	if _, err := db.Keys().BeginAnew(t.Context()); err != nil {
+	if err := db.Keys().BeginAnew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.ReopenSecretStore(t.Context()); err != nil {
@@ -743,7 +743,7 @@ func TestReopenSecretStore_IsARestartReason(t *testing.T) {
 	if err := h.ReopenSecretStore(t.Context()); err == nil || h.engine.status().Restart.Pending || h.inbound.secrets.Load() != nil {
 		t.Fatalf("while the key file is missing = %v, %+v; want its error and nothing new", err, h.engine.status().Restart)
 	}
-	if _, err := db.Keys().BeginAnew(t.Context()); err != nil {
+	if err := db.Keys().BeginAnew(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.ReopenSecretStore(t.Context()); err != nil {
