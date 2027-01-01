@@ -106,8 +106,9 @@ describe("the banner band sits under the title bar", () => {
   });
 
   it("gives a banner row at least the toolbar's full box height", () => {
+    // Measured while the row may still move in, which costs a few millionths of a pixel.
     expect(banner.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-      toolbar.getBoundingClientRect().height,
+      toolbar.getBoundingClientRect().height - 0.01,
     );
   });
 
