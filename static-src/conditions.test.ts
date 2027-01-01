@@ -63,8 +63,10 @@ it("says each code once, for all that have it", async () => {
     ["folder_takes_nothing", "error", false],
     ["key_file_gone", "error", false],
   ]);
-  expect(all[0]?.[1]).toContain("the chats and the settings and sign-ins");
-  expect(all[1]?.[1]).toContain("The database with the chats is damaged");
+  expect(all[0]?.[1]).toContain(
+    "its databases with the chats and the settings and sign-ins, which",
+  );
+  expect(all[1]?.[1]).toContain("damage in marotte's database with the chats.");
   expect(all[3]?.[1]).toContain("the folder of the tools");
   expect(all[4]?.[1]).toContain("/made-up/marotte.key");
 });

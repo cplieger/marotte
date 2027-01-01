@@ -33,23 +33,22 @@ const NAMES: ReadonlyMap<string, string> = new Map([
   ["uploads", "the folder of the uploads"],
 ]);
 
-/** What each code says. `what` names all that have it. */
-const WORDS: Readonly<Record<string, (what: string) => string>> = {
+/** What each code says. `what` names all that have it, and `base` is the database or the databases with that. */
+const WORDS: Readonly<Record<string, (what: string, base: string) => string>> = {
   store_end_unknown: (what) =>
     `Nobody knows whether marotte's last save of ${what} arrived, so it saves nothing more there. Restart marotte.`,
-  store_gone: (what) =>
-    `The database with ${what} is not in its place any more, so marotte saves nothing there. Bring its disk or folder back. When this stays then, restart marotte.`,
-  store_damaged: (what) =>
-    `The database with ${what} is damaged. Stop marotte and bring a backup back.`,
+  store_gone: (_, base) =>
+    `marotte saves nothing any more in its ${base}, which went away while it runs. Bring the disk or the folder back. When this stays then, restart marotte.`,
+  store_damaged: (_, base) =>
+    `The last check has found damage in marotte's ${base}. Stop marotte and bring a backup back.`,
   store_saves_failing: (what) =>
     `marotte cannot save ${what}, because the disk takes nothing. Look at its free space and its permissions.`,
-  store_limit_reached: (what) =>
-    `The database with ${what} has reached the largest size it may have, so soon nothing can be saved there.`,
-  store_limit_near: (what) => `The database with ${what} is almost as large as it may be.`,
+  store_limit_reached: (_, base) =>
+    `There is soon no more room to save in marotte's ${base}, which may not grow any larger.`,
+  store_limit_near: (_, base) => `marotte's ${base} may not grow much larger.`,
   store_disk_low: (what) =>
     `The disk with ${what} has little room left, so an update or a backup may not fit. Make room.`,
-  store_log_long: (what) =>
-    `The log of the database with ${what} grows and grows. Restart marotte.`,
+  store_log_long: (_, base) => `The log of marotte's ${base} grows and grows. Restart marotte.`,
   folder_takes_nothing: (what) =>
     `marotte can write nothing in ${what}. Look at the free space of the disk, its permissions, and whether it is mounted read-only.`,
   key_file_gone: (path) =>
@@ -64,9 +63,10 @@ async function textOf(code: string, ids: readonly string[]): Promise<string> {
     return `Something is wrong with marotte that this page has no words for (${code}). marotte's log says more.`;
   }
   if (code === "key_file_gone") {
-    return words((await apiGetTyped("/api/key-file", decodeKeyFile))?.path ?? "its place");
+    return words((await apiGetTyped("/api/key-file", decodeKeyFile))?.path ?? "its place", "");
   }
-  return words(list.format(ids.map((id) => NAMES.get(id) ?? id)));
+  const what = list.format(ids.map((id) => NAMES.get(id) ?? id));
+  return words(what, `${ids.length > 1 ? "databases" : "database"} with ${what}`);
 }
 
 let shown: string[] = [];
