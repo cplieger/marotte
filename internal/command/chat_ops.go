@@ -192,7 +192,9 @@ func stopReaderTurn(
 	ctx context.Context, runq runQueue, bridges bridgeAccess, perms pendingPermAccess, terms terminalAccess,
 	stops turnStopper, chatID marotte.ChatID,
 ) (bool, error) {
-	return stopCarried(ctx, runq, bridges, perms, terms, stops, chatID, runq.Stop(ctx, chatID, ""), func() {})
+	rs := runq.Stop(ctx, chatID, "")
+	stopped, err := stopCarried(ctx, runq, bridges, perms, terms, stops, chatID, rs, func() {})
+	return stopped && rs.Arm != StopSession, err
 }
 
 // stopCarried finishes a stop the run order applied: nothing for a target it would not stop, no session/cancel for
@@ -209,7 +211,7 @@ func stopCarried(
 	case StopQuiet:
 		stops.ReleaseStop(rs.Stop)
 		return true, nil
-	case StopCancel:
+	case StopCancel, StopSession:
 	}
 	stop := rs.Stop
 	defer stops.ReleaseStop(stop)

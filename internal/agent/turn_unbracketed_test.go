@@ -875,3 +875,19 @@ func armWireStopGrace(t *testing.T, h *Runtime, d time.Duration) {
 		h.coord.ReleaseStop(rs.Stop)
 	}
 }
+
+func TestStop_AnIdleChatsStopNamesTheSessionAndNoTurn(t *testing.T) {
+	t.Parallel()
+	h, _, _ := heldRowHub(t)
+	rs := h.coord.Stop(t.Context(), "c1", "")
+	h.coord.ReleaseStop(rs.Stop)
+	if rs.Arm != command.StopSession {
+		t.Errorf("an idle chat's stop = %v, want StopSession", rs.Arm)
+	}
+	h.stagePromptTurn(t, "c1")
+	rs = h.coord.Stop(t.Context(), "c1", "")
+	h.coord.ReleaseStop(rs.Stop)
+	if rs.Arm != command.StopCancel {
+		t.Errorf("a running turn's stop = %v, want StopCancel", rs.Arm)
+	}
+}

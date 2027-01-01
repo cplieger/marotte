@@ -5,6 +5,7 @@ package command
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -136,5 +137,40 @@ func TestCloseChatTeardown_RecordsTheStopBeforeSignalling(t *testing.T) {
 	}
 	if len(deps.stops) != 1 || deps.stops[0] != "c1" {
 		t.Errorf("stops = %v, want [c1]", deps.stops)
+	}
+}
+
+// sessionStop is runQueue for a stop with nothing running: the list answers StopSession.
+type sessionStop struct{ stoppingRun }
+
+func (q *sessionStop) Stop(ctx context.Context, chatID marotte.ChatID, target string) RunStop {
+	rs := q.stoppingRun.Stop(ctx, chatID, target)
+	rs.Arm = StopSession
+	return rs
+}
+
+// A pause tells a Bot that its turn was stopped only when one ran: an idle chat's stop still cancels the session.
+func TestStopReaderTurn_ReportsATurnOnlyWhenOneRan(t *testing.T) {
+	for _, tc := range []struct {
+		runq func(turnStopper) runQueue
+		name string
+		want bool
+	}{
+		{name: "a running turn", runq: func(s turnStopper) runQueue { return stopRunOf(s) }, want: true},
+		{name: "nothing running", runq: func(s turnStopper) runQueue { return &sessionStop{stoppingRun{stops: s}} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newSteerBridge()
+			var sent []string
+			b.onCall = func(method string) { sent = append(sent, method) }
+			d := newCancelDeps(b)
+			got, err := stopReaderTurn(t.Context(), tc.runq(d), d, d, d, d, "c1")
+			if err != nil || got != tc.want {
+				t.Errorf("stopReaderTurn = %v, %v, want %v", got, err, tc.want)
+			}
+			if !slices.Equal(sent, []string{marotte.MethodCancel}) {
+				t.Errorf("sent %v, want one session/cancel", sent)
+			}
+		})
 	}
 }
