@@ -80,11 +80,12 @@ const UNREAD = "was not read: marotte cannot read its settings right now. Try ag
 
 /** Say what `picked` changes and bring it in for exactly that: when a setting changed meanwhile, say it anew. */
 async function bringIn(picked: File): Promise<void> {
-  let file: unknown = null;
+  let file: unknown;
   try {
     file = JSON.parse(await picked.text());
   } catch {
-    // The server says that it is none.
+    toast.error(`${picked.name} ${FOREIGN}.`);
+    return;
   }
   let note = "";
   for (;;) {
@@ -92,7 +93,7 @@ async function bringIn(picked: File): Promise<void> {
     const checked = await checkSettingsFile.dispatch({ file }).outcome;
     if (checked.status !== "success") {
       if (checked.status === "error") {
-        const why = checked.error.status === 422 ? FOREIGN : UNREAD;
+        const why = checked.error.status === 422 || checked.error.status === 400 ? FOREIGN : UNREAD;
         toast.error(`${picked.name} ${why}.`);
       }
       return;

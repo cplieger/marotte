@@ -198,9 +198,15 @@ it.each([
     (): Response => answer({ changed: { engine: ["engine_heap_mib"] }, after: { engine: {} } }),
     "marotte cannot read its settings right now. Try again.",
   ],
-])("takes in nothing of %s", async (_name, said, words) => {
+  [
+    "a file that is no JSON",
+    answer,
+    "mine.json is no file of marotte's settings that this version can read.",
+    "a: 1",
+  ],
+])("takes in nothing of %s", async (_name, said, words, text?: string) => {
   check = said;
-  bringIn("a: 1");
+  bringIn(text ?? JSON.stringify(other));
   await vi.waitFor(() => {
     expect(m.error).toHaveBeenCalledWith(expect.stringContaining(words));
   });
