@@ -308,7 +308,10 @@ func (o *engineOwner) runGeneration(ctx context.Context, attempt int) (next int,
 // startedBadly leaves a person's flags out of the next start, since kiro-cli exits on one it does not know, and no
 // setting may keep the chats down. When the start without them fails too, they were not the reason. Once an engine is
 // ready they are tried again with the next, so that a start which failed for another reason does not cost them.
-func (o *engineOwner) startedBadly(spec *engineSpec) {
+func (o *engineOwner) startedBadly(ctx context.Context, spec *engineSpec) {
+	if ctx.Err() != nil {
+		return // called off
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.badFlags = ""
@@ -414,9 +417,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	}
 	oomAtSpawn, oomKnown := o.oomKill()
 	if err := h.Start(ctx, spec.opts); err != nil {
-		if ctx.Err() == nil {
-			o.startedBadly(&spec)
-		}
+		o.startedBadly(ctx, &spec)
 		return h, gen, err
 	}
 	files, ms := h.StartLive()

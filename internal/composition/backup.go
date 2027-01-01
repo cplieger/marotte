@@ -52,7 +52,9 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 			return 1
 		}
 	}
-	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, setupParts...), args, out, errs)
+	c := store.BackupConfig(configDir, version.Build, setupParts...)
+	c.Settings = settings.ByFile()
+	return storecmd.Run(ctx, c, args, out, errs)
 }
 
 // beforeStoreCommand puts what the Bots remember into the database before the command copies it or sets it aside, so

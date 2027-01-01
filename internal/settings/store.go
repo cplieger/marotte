@@ -43,6 +43,9 @@ var all = func() *settings.Settings {
 	return made
 }()
 
+// ByFile are the sections by the name of their file, for the command that ends a restore with what they say.
+func ByFile() map[string]*settings.Settings { return map[string]*settings.Settings{"marotte": all} }
+
 // file is marotte.db as the store has it.
 type file interface {
 	Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error

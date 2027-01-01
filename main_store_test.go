@@ -68,7 +68,9 @@ func TestStoreCommand_TakesTheSettingsToAnotherMarotte(t *testing.T) {
 	if err := os.Rename(filepath.Join(to.config, "from", name), filepath.Join(to.config, "backups", name)); err != nil {
 		t.Fatal(err)
 	}
-	to.store(t, "restore", name)
+	if said := to.store(t, "restore", name); !strings.Contains(said, `"chat_retention_days":30`) {
+		t.Errorf("restore says %s, want it to end with the settings that count", said)
+	}
 	to.serve(t, func(url string) {
 		if days := getDays(t, url); days != 30 {
 			t.Errorf("%d days, want the 30 of the other marotte", days)
