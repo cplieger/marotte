@@ -3,7 +3,7 @@
 
 import type { TabKind, TabSubject } from "./types.js";
 import type { TabRoute } from "./route-path.js";
-import { withModule } from "./lazy-view.js";
+import { moduleNotLoaded } from "./lazy-view.js";
 import { TAB_ICONS, TAB_VIEWS, type TabDotStatus, type TabViewSpec } from "./tab-view.js";
 import { get, subagentStatusFor, turnLive } from "./store.js";
 import { runLabelOf } from "./run-store.js";
@@ -341,10 +341,10 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         owns: subject.owns,
         ...parentOf(subject),
         // No onShow: the activation is all data. `refresh` loads the panel the row's route names.
-        refresh: (signal) =>
-          withModule(import("./settings-tabs.js"), signal, ({ refreshSettingsPanel }) => {
+        refresh: () =>
+          import("./settings-tabs.js").then(({ refreshSettingsPanel }) => {
             refreshSettingsPanel();
-          }),
+          }, moduleNotLoaded),
       };
     case "git":
       return {
@@ -362,10 +362,10 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
             }),
           );
         },
-        refresh: (signal) =>
-          withModule(import("./git.js"), signal, ({ refreshGitView }) => {
+        refresh: () =>
+          import("./git.js").then(({ refreshGitView }) => {
             refreshGitView();
-          }),
+          }, moduleNotLoaded),
       };
     case "files": {
       // Normalised ONCE, and that value is spent on the name, the route and both lazy
@@ -384,9 +384,11 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         // ONE lazy import doing bind-then-load: split across `onShow` and `refresh`, the
         // two import() promises would decide the order and a load could precede the bind.
         refresh: (signal) =>
-          withModule(import("./files.js"), signal, ({ showFilesTab }) => {
-            showFilesTab(dir);
-          }),
+          import("./files.js").then(({ showFilesTab }) => {
+            if (!signal.aborted) {
+              showFilesTab(dir);
+            }
+          }, moduleNotLoaded),
         onClose: () => {
           lazily(
             import("./files.js").then(({ releaseFilesTab }) => {
@@ -406,9 +408,11 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         owns: subject.owns,
         ...parentOf(subject),
         refresh: (signal) =>
-          withModule(import("./web-view.js"), signal, ({ showWebTab }) => {
-            showWebTab(path);
-          }),
+          import("./web-view.js").then(({ showWebTab }) => {
+            if (!signal.aborted) {
+              showWebTab(path);
+            }
+          }, moduleNotLoaded),
         onClose: () => {
           lazily(
             import("./web-view.js").then(({ releaseWebTab }) => {
@@ -433,10 +437,10 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
             }),
           );
         },
-        refresh: (signal) =>
-          withModule(import("./docs.js"), signal, ({ refreshDocsView }) => {
+        refresh: () =>
+          import("./docs.js").then(({ refreshDocsView }) => {
             refreshDocsView();
-          }),
+          }, moduleNotLoaded),
       };
   }
 }
