@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -163,10 +164,10 @@ done
 	return &engineProcessFake{installed: make(chan struct{}), dir: dir, script: script}
 }
 
-func (f *engineProcessFake) CLIPath() string             { return f.script }
-func (f *engineProcessFake) Installed() <-chan struct{}  { return f.installed }
-func (*engineProcessFake) Env() []string                 { return nil }
-func (*engineProcessFake) EnvAllow() map[string]struct{} { return nil }
+func (f *engineProcessFake) CLIPath() string              { return f.script }
+func (f *engineProcessFake) Installed() <-chan struct{}   { return f.installed }
+func (*engineProcessFake) Env() []string                  { return nil }
+func (*engineProcessFake) EnvAllow() kirorelease.EnvAllow { return nil }
 
 type initializeFrame struct {
 	Params struct {

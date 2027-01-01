@@ -12,6 +12,7 @@ import (
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
@@ -369,7 +370,7 @@ type Workspace struct {
 	// Terminal is the built-in shell; nil resolves a terminal reference to a reason.
 	Terminal shellReader
 	// EnvAllow re-permits credential-shaped names the git behind a diff reference would not get.
-	EnvAllow map[string]struct{}
+	EnvAllow kirorelease.EnvAllow
 	// Settings is what people set.
 	Settings *settings.Store
 	// Dir is the workspace root every relative path resolves against.

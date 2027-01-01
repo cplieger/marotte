@@ -38,6 +38,8 @@ const (
 	reasonDebugLogs         = marotte.EngineReason(settings.KeyDebugLogs)
 	reasonHighThroughput    = marotte.EngineReason(settings.KeyHighThroughput)
 	reasonWorkspaceTrust    = marotte.EngineReason(settings.KeyWorkspaceTrust)
+	reasonACPArgs           = marotte.EngineReason(settings.KeyACPArgs)
+	reasonBridgeEnv         = marotte.EngineReason(settings.KeyBridgeEnv)
 	reasonTelemetry         = marotte.EngineReason(kiroTelemetryKey)
 )
 
@@ -63,10 +65,13 @@ var engineReasonLabels = map[marotte.EngineReason]string{
 	reasonDebugLogs:                      "Debug logs",
 	reasonHighThroughput:                 "High throughput optimizations",
 	reasonWorkspaceTrust:                 "Workspace trust",
+	reasonACPArgs:                        "Flags for kiro-cli",
+	reasonBridgeEnv:                      "Variables that pass through",
 	reasonTelemetry:                      "Usage telemetry",
 	marotte.EngineReasonKiroCLIVersion:   "the new kiro-cli version",
 	marotte.EngineReasonAccountSwitch:    "the new Kiro account",
 	marotte.EngineReasonSignOut:          "the sign-out",
+	marotte.EngineReasonAPIKey:           "the API key",
 	marotte.EngineReasonIdentityProvider: "the organization provider change",
 	marotte.EngineReasonSecretStore:      "the key file",
 }
@@ -94,7 +99,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		IgnoreFiles:       rt.spawnIgnoreFiles,
 		TerminalTimeout:   rt.terminalTimeout,
 		ContentCollection: rt.contentCollection,
-		ExtraArgs:         rt.acpArgs,
+		ExtraArgs:         rt.engine.flagsToTry(v.ACPArgs),
 		AuthArgs:          rt.signin.spawnArgs(),
 		Features:          features,
 		HeapMiB:           v.EngineHeapMiB,
@@ -129,14 +134,17 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		reasonDebugLogs:                      strconv.FormatBool(v.DebugLogs),
 		reasonHighThroughput:                 strconv.FormatBool(v.HighThroughput),
 		reasonWorkspaceTrust:                 strconv.FormatBool(untrusted),
+		reasonACPArgs:                        v.ACPArgs,
+		reasonBridgeEnv:                      strings.Join(v.BridgeEnv, ","),
 		reasonTelemetry:                      strconv.FormatBool(telemetryOff),
 		marotte.EngineReasonKiroCLIVersion:   path,
 		marotte.EngineReasonAccountSwitch:    strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:          strconv.FormatBool(rt.signin.signOutPending()),
+		marotte.EngineReasonAPIKey:           strconv.FormatBool(rt.signin.apiKeyPending()),
 		marotte.EngineReasonIdentityProvider: strconv.FormatBool(rt.identityProviderFenced()),
 		marotte.EngineReasonSecretStore:      strconv.FormatBool(secrets),
 	}
-	return engineSpec{opts: opts, fingerprint: fp, trustUnknown: trustUnknown}
+	return engineSpec{opts: opts, env: rt.signin.env(), fingerprint: fp, trustUnknown: trustUnknown}
 }
 
 // terminalTimeout is EngineOpts.TerminalTimeout.

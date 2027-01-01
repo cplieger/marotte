@@ -314,8 +314,8 @@ tests:
               description: >
                 Kiro refused marotte's sign-in or its renewal, so every chat and
                 workflow step fails. Sign in again from the account menu in
-                marotte. When marotte signs in with KIRO_API_KEY, Kiro refused the
-                key: replace it in marotte's environment, then restart marotte.
+                marotte. When marotte signs in with an API key, Kiro refused the
+                key: enter another one there.
       - eval_time: 3m
         alertname: MarotteSignedOut
         exp_alerts: []

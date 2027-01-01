@@ -32,12 +32,13 @@ import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import type { ThemeStorage } from "./legacy-ui/theme.js";
 import { initSettingsTabs } from "./settings-tabs.js";
 import { initIntegrationsPanel, loadIntegrationsPanel } from "./settings-integrations.js";
-import type { IdentityVerdict } from "./identity.js";
+import { resolveIdentity, type IdentityVerdict } from "./identity.js";
 import { initPermissionsUI, initNativePolicyUI, loadNativePolicy } from "./permissions-ui.js";
 import { applyAgentDirs, initAgentDirsUI } from "./agent-dirs-ui.js";
 import { initMCP } from "./mcp-ui.js";
 import { initKnowledge, loadKnowledge } from "./knowledge.js";
 import { initKnowledgeTuningControls, paintKnowledgeTuning } from "./knowledge-tuning.js";
+import { initServerOptions, paintServerOptions } from "./server-options.js";
 import { saveControl } from "./save-control.js";
 import { apiGet } from "./api-client.js";
 import { loadVersions, getVersions } from "./versions.js";
@@ -54,6 +55,7 @@ import { showSaving, showSaved, showError } from "./save-indicator.js";
 import {
   DEFAULT_MODEL_KEY,
   logout,
+  removeAPIKey,
   setDefaultModel,
   setAgentCommandMemory,
   setEngineHeap,
@@ -491,9 +493,18 @@ export function initPostAuthUI(): void {
 
 function initLogoutButton(): void {
   bindLoadingState("settings.logout", $.logoutBtn);
+  bindLoadingState("settings.remove_api_key", $.logoutBtn);
   $.logoutBtn.addEventListener("click", () => {
     // The callback is injected because settings.ts imports that action, so importing renderIdentity
     // there would close a cycle.
+    if (keyedBy(lastVerdict)) {
+      void removeAPIKey.dispatch(undefined).then((r) => {
+        if (r !== null) {
+          void resolveIdentity().then(renderIdentity);
+        }
+      });
+      return;
+    }
     void logout.dispatch({ render: renderIdentity, prev: currentIdentity() });
   });
 }
@@ -511,6 +522,16 @@ async function loadAbout(): Promise<void> {
   }
   if (kiroEl !== null) {
     kiroEl.textContent = v.kiroCli === "" ? "—" : v.kiroCli;
+  }
+  const moved = maybeEl("moved-variables");
+  if (moved !== null) {
+    moved.classList.toggle("hidden", v.moved.length === 0);
+    moved.textContent =
+      v.moved.length === 0
+        ? ""
+        : "These environment variables do nothing any more: " +
+          v.moved.map((m) => `${m.name} (now ${m.place})`).join("; ") +
+          ". Enter here what they said, then remove them from marotte's environment.";
   }
 }
 
@@ -719,8 +740,12 @@ function paintAuthLine(): void {
 }
 
 const TEXT_SIGN_OUT = "Log out";
-const TEXT_SIGN_OUT_API_KEY =
-  "marotte signs in with the KIRO_API_KEY environment variable. Remove it from marotte's environment to sign out.";
+const TEXT_REMOVE_API_KEY = "Log out: remove the API key";
+
+/** Whether an API key is saved, which signs in instead of an account; one that cannot be read counts. */
+function keyedBy(v: IdentityVerdict): boolean {
+  return v.state !== "signed_out" && (v.apiKey ?? false);
+}
 
 /** Paint the sidebar identity row, the status card's auth and sign-in lines, and Sign out. Takes the VERDICT rather
  *  than an email because three answers reach it and only one carries an address. */
@@ -736,11 +761,9 @@ export function renderIdentity(v: IdentityVerdict): void {
   setSignInRows(
     account === null ? [] : [account.method, account.startUrl, account.region, account.profile],
   );
-  // The server refuses a sign-out while the key signs the engine in.
-  const keyed = account?.apiKey === true;
+  const keyed = keyedBy(v);
   adoptAPIKeySignIn(keyed);
-  $.logoutBtn.disabled = keyed;
-  $.logoutBtn.setAttribute("data-tooltip", keyed ? TEXT_SIGN_OUT_API_KEY : TEXT_SIGN_OUT);
+  $.logoutBtn.setAttribute("data-tooltip", keyed ? TEXT_REMOVE_API_KEY : TEXT_SIGN_OUT);
 }
 
 /** The account a verdict names, as one comparable key; the usage rows belong to it. */
@@ -1378,6 +1401,7 @@ function applyAgentCapabilities(s: EffectiveSettings): void {
   }
   paintCountInputs(s);
   paintKnowledgeTuning(s);
+  paintServerOptions(s);
   applyAutoCompaction(s);
   applyCompactionInstructions(s);
   paintSettingLocks();
@@ -1556,6 +1580,7 @@ function initAgentCapabilityControls(): void {
   });
   initCountControls();
   initKnowledgeTuningControls();
+  initServerOptions();
   initAutoCompactionControls();
   initCompactionInstructions();
 }

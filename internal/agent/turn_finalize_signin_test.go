@@ -72,7 +72,7 @@ func TestCloseTurn_AnAuthClassClosesWithTheSignInCause(t *testing.T) {
 		},
 		"the provider answers": {arrange: none, want: marotte.SignInFailedRefusedReason, wantKind: marotte.FailureKindSignIn, latches: true},
 		"an API key signs the engine in": {
-			arrange: none, want: marotte.SignInFailedAPIKeyReason, wantKind: marotte.FailureKindAPIKeyRefused, opts: []Option{WithAPIKey(true)},
+			arrange: none, want: marotte.SignInFailedAPIKeyReason, wantKind: marotte.FailureKindAPIKeyRefused, opts: []Option{withAPIKey(t)},
 			latches: true,
 		},
 	}

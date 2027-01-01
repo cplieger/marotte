@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -20,46 +19,6 @@ func testRoots(dirs ...string) []Root {
 		roots[i] = Root{Dir: d, Label: fmt.Sprintf("browse root %d", i+1)}
 	}
 	return roots
-}
-
-func TestParseBrowseRoots(t *testing.T) {
-	cases := []struct {
-		name        string
-		raw         string
-		wantRoots   []string
-		wantInvalid int
-	}{
-		{name: "empty", raw: "", wantRoots: nil},
-		{name: "single", raw: "/tmp", wantRoots: []string{"/tmp"}},
-		{name: "multiple", raw: "/tmp:/data", wantRoots: []string{"/tmp", "/data"}},
-		{name: "whitespace_and_empty_entries", raw: " /tmp : :/data ", wantRoots: []string{"/tmp", "/data"}},
-		{name: "relative_rejected", raw: "tmp:/data", wantRoots: []string{"/data"}, wantInvalid: 1},
-		{name: "root_grant_rejected", raw: "/:/data", wantRoots: []string{"/data"}, wantInvalid: 1},
-		{name: "cleaned_and_deduped", raw: "/tmp/:/tmp//x/..:/tmp", wantRoots: []string{"/tmp"}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			roots, invalid := ParseBrowseRoots(tc.raw)
-			dirs := make([]string, 0, len(roots))
-			for _, r := range roots {
-				dirs = append(dirs, r.Dir)
-			}
-			if !slices.Equal(dirs, tc.wantRoots) {
-				t.Errorf("roots = %v, want %v", dirs, tc.wantRoots)
-			}
-			if len(invalid) != tc.wantInvalid {
-				t.Errorf("invalid = %v, want %d entries", invalid, tc.wantInvalid)
-			}
-		})
-	}
-}
-
-func TestParseBrowseRoots_LabelsEachRootByItsPositionInTheList(t *testing.T) {
-	roots, _ := ParseBrowseRoots(" :rel:/srv/a:/srv/a/:/srv/b")
-	want := []Root{{Dir: "/srv/a", Label: "MAROTTE_BROWSE_ROOTS entry 3"}, {Dir: "/srv/b", Label: "MAROTTE_BROWSE_ROOTS entry 5"}}
-	if !slices.Equal(roots, want) {
-		t.Errorf("ParseBrowseRoots() = %v, want %v", roots, want)
-	}
 }
 
 func TestNew_SkipsUnusableRoots_FailsOnZero(t *testing.T) {

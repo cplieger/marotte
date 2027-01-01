@@ -47,7 +47,7 @@ type EngineOpts struct {
 	// AgentShell is the internal/agentshell link KAS runs every command it hosts with, passed as SHELL; empty sets no
 	// SHELL.
 	AgentShell string
-	// ExtraArgs are the operator's kiro-cli flags (MAROTTE_KIRO_ACP_ARGS, bridge.ParseACPArgs),
+	// ExtraArgs are the operator's kiro-cli flags (settings.KeyACPArgs),
 	// appended after marotte's own.
 	ExtraArgs []string
 	// AuthArgs are the sign-in backend declaration's SpawnArgs, copied from nowhere else, so the

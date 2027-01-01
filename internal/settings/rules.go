@@ -4,13 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
+	"github.com/cplieger/go/core/pathinside"
+	"github.com/cplieger/marotte/internal/acpargs"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/memlimit"
 	"github.com/cplieger/marotte/internal/nodeopts"
@@ -143,6 +149,11 @@ var rules = map[string]rule{
 	KeyHistoryWindowHours: takes("must be one of 1, 6, 12, 24, 48, 72 or 168", func(n int) bool { return slices.Contains(historyWindowChoices, n) }),
 
 	KeyWorkspaceTrust: oneOf(workspaceTrustTrusted, WorkspaceTrustUntrusted),
+	KeyBrowseRoots:    checkBrowseRoots,
+	KeyBridgeEnv:      checkEnvNames,
+	KeyACPArgs:        checkACPArgs,
+	KeyToolCatalogURL: takes("must be an address that begins with https://", isAddress("https")),
+	keyVapidSubject:   takes("must be an email address after mailto:, or an address that begins with https://", isAddress("https", "mailto")),
 }
 
 // patchRules take the place of rules for a patch, where a stored value has another answer: the heap depends on this
@@ -207,6 +218,65 @@ func checkPatterns(key string, raw json.RawMessage) error {
 		if p == "" || strings.TrimSpace(p) != p {
 			return fmt.Errorf("%s entry %d is empty or has surrounding spaces", key, i+1)
 		}
+	}
+	return nil
+}
+
+// isAddress takes "" too, which is marotte's own.
+func isAddress(schemes ...string) func(string) bool {
+	return func(v string) bool {
+		if v == "" {
+			return true
+		}
+		u, err := url.Parse(v)
+		return err == nil && slices.Contains(schemes, u.Scheme) && u.User == nil && (u.Host != "" || u.Scheme == "mailto" && strings.Contains(u.Opaque, "@"))
+	}
+}
+
+// checkBrowseRoots judges what the disk has no say in; the file browser judges each folder again when it opens it.
+func checkBrowseRoots(key string, raw json.RawMessage) error {
+	all, ok := decode[[]string](raw)
+	if !ok {
+		return fmt.Errorf("%s must be a list of folder paths", key)
+	}
+	for i, dir := range all {
+		switch {
+		case !filepath.IsAbs(dir) || filepath.Clean(dir) != dir:
+			return entryError(key, i, "give an absolute path without a trailing slash, doubled slashes or . and .. parts")
+		case dir == "/":
+			return entryError(key, i, "the filesystem root would show everything")
+		case slices.ContainsFunc([]string{"/proc", "/sys", "/dev"}, func(tree string) bool { return pathinside.Root(tree).Contains(dir) }):
+			return entryError(key, i, "the kernel's own folders cannot be shown")
+		}
+	}
+	return repeats(key, all)
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func checkEnvNames(key string, raw json.RawMessage) error {
+	all, ok := decode[[]string](raw)
+	if !ok {
+		return fmt.Errorf("%s must be a list of names of variables", key)
+	}
+	for i, name := range all {
+		switch {
+		case !envName.MatchString(name):
+			return entryError(key, i, "it is no name of a variable: give the name alone, without its value")
+		case name == "KIRO_API_KEY":
+			return entryError(key, i, "enter Kiro's API key with the Kiro account, and marotte hands it over")
+		}
+	}
+	return repeats(key, all)
+}
+
+func checkACPArgs(key string, raw json.RawMessage) error {
+	flags, ok := decode[string](raw)
+	if !ok || strings.ContainsFunc(flags, unicode.IsControl) {
+		return fmt.Errorf("%s must be flags on one line", key)
+	}
+	if err := acpargs.Refused(flags); err != nil {
+		return fmt.Errorf("%s: %w", key, err)
 	}
 	return nil
 }

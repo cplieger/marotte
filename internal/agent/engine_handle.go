@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -17,16 +18,16 @@ type EngineSource interface {
 	// Env is appended to the engine's environment, so the active install directory leads PATH.
 	Env() []string
 	// EnvAllow re-permits credential-shaped names the engine's inherit screen would drop.
-	EnvAllow() map[string]struct{}
+	EnvAllow() kirorelease.EnvAllow
 }
 
 // noEngine is the source of a runtime with no kiro-cli: no path and no install to wait for, so the owner never starts.
 type noEngine struct{}
 
-func (noEngine) CLIPath() string               { return "" }
-func (noEngine) Installed() <-chan struct{}    { return nil }
-func (noEngine) Env() []string                 { return nil }
-func (noEngine) EnvAllow() map[string]struct{} { return nil }
+func (noEngine) CLIPath() string                { return "" }
+func (noEngine) Installed() <-chan struct{}     { return nil }
+func (noEngine) Env() []string                  { return nil }
+func (noEngine) EnvAllow() kirorelease.EnvAllow { return nil }
 
 // engineSpawner builds the engine for one generation. An EngineSource that implements it replaces the kiro-cli
 // process, which is how the package's tests run a fake engine.

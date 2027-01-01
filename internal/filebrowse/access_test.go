@@ -178,10 +178,6 @@ func TestBrowseRootRefusesKernelTrees(t *testing.T) {
 	}
 	for _, root := range []string{"/proc", "/proc/self", "/sys/x", "/dev", link} {
 		t.Run(root, func(t *testing.T) {
-			roots, invalid := ParseBrowseRoots(root)
-			if len(roots) != 0 || len(invalid) != 1 || !strings.Contains(invalid[0], "kernel trees cannot be browsed") {
-				t.Errorf("ParseBrowseRoots(%q) = %v, %v; want one kernel-tree refusal", root, roots, invalid)
-			}
 			mounts, errs := openMounts(testRoots(root))
 			for _, m := range mounts {
 				_ = m.root.Close()
@@ -190,9 +186,6 @@ func TestBrowseRootRefusesKernelTrees(t *testing.T) {
 				t.Errorf("openMounts(%q) = %d mounts, %v; want one kernel-tree refusal", root, len(mounts), errs)
 			}
 		})
-	}
-	if roots, invalid := ParseBrowseRoots("/procfs:/devices"); len(roots) != 2 || len(invalid) != 0 {
-		t.Errorf("a sibling name sharing a prefix = %v, %v; want both kept", roots, invalid)
 	}
 }
 

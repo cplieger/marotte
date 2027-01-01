@@ -2,6 +2,7 @@
 package composition
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/cplieger/go/core/lifecycle"
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/kirocli"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
 	"github.com/cplieger/marotte/internal/buildstamp"
@@ -150,7 +152,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// bypasses logfmt.
 	slog.Info("boot paths resolved",
 		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
-	logBridgeEnvPosture(cfg)
 	logNotifyPosture(cfg)
 
 	// Before the first write into any root: every writer below would otherwise run in a second
@@ -186,6 +187,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the calls of the settings: %w", err)
 	}
+	envAllow := func(name string) bool { return slices.Contains(set.Now().BridgeEnv, name) }
 	logctl.SetDebug(set.Now().DebugLogs)
 	rule.SetZone(set.Now().Zone())
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
@@ -202,29 +204,30 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	restoreMemories(ctx, db, chatStore.Dir())
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
 	vault := signin.Open(appCtx, db.Setup(), db.Keys(), signinBackends()...)
+	// A key that signs in waits for the yes to settings nobody here has confirmed.
+	vault.KeepAPIKeyBack(func() bool { return !set.Now().May(settingsapi.Trusts) })
 	startQASignIn(appCtx, vault, engineBackend)
-	apiKey := apiKeyReachesEngine(cfg)
 
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
 		mcp.WithWaitForReady(func(context.Context) (bool, bool) {
 			v := set.Now()
 			return v.MCPWaitForReady, v.Known()
 		}),
-		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
+		mcp.WithEnvProbe(kiroCLIEnvProbe(envAllow)))
 	if err != nil {
 		return nil, err
 	}
 
 	powersMgr := powers.NewManager(
 		powers.NewCatalog(),
-		mcpStore, kiro.cliPath, kiro.env, cfg.BridgeEnvAllow,
+		mcpStore, kiro.cliPath, kiro.env, envAllow,
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)
 
 	leaseStore := openRunLeaseStore(ctx, db)
 
 	presence := push.NewPresence()
-	pushSvc := push.New(appCtx, set, db.Setup(), db.Keys(), cfg.VapidSub, push.WithPresence(presence))
+	pushSvc := push.New(appCtx, set, db.Setup(), db.Keys(), push.WithPresence(presence))
 
 	removes := removesIn(appCtx, roots, cfg.ConfigDir, workspace.KiroHome())
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
@@ -241,18 +244,17 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the deny list: the SSH directory it protects is the one the gate opened.
 	home := os.Getenv("HOME")
-	sshRunner := sshhosts.NewRunner(cfg.BridgeEnvAllow)
+	sshRunner := sshhosts.NewRunner(envAllow)
 	sshDir, sshOff := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
-	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
+	sshDirs, sshFiles := sshProtected(home, sshDir, append(slices.Clone(cfg.BrowseRoots), listRoots(settings.KeyBrowseRoots, set.Now().BrowseRoots, nil)...))
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
-	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
-		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
+	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: envAllow}, chatStore,
+		agent.WithSignIn(vault, engineBackend),
 		agent.WithConfigDir(cfg.ConfigDir), agent.WithSettings(set), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
 		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
-		agent.WithACPArgs(cfg.ACPArgs),
 		agent.WithTelemetryOffEnv(cfg.TelemetryOffVar),
 		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
@@ -339,13 +341,13 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	obs.ReadChatBackup(backups.failing)
 	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
 
-	tools, err := wireToolsEngine(cfg, h, newToolsGitHub(forgesManager.GitHub))
+	tools, err := wireToolsEngine(cfg, set.Now().ToolCatalogURL, h, newToolsGitHub(forgesManager.GitHub))
 	if err != nil {
 		return nil, err
 	}
 	stopToolsSteering := wireToolsSteering(appCtx, tools, steer)
 
-	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(cfg.BridgeEnvAllow))
+	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(envAllow))
 	ensureUploadDir()
 	userHome, _ := os.UserHomeDir()
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
@@ -353,7 +355,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots,
 		filebrowse.WithOwner(tools.manifest, tools),
 		filebrowse.WithLiveRoots(func(context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.Assess(set.Now().AdditionalDirectories))
+			v := set.Now()
+			return append(listRoots(settings.KeyBrowseRoots, v.BrowseRoots, nil), additionalDirRoots(agentDirs.Assess(v.AdditionalDirectories))...)
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
@@ -365,7 +368,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	proxies := trustedProxies(appCtx, cfg.TrustedProxies)
 	authHandler := auth.NewHandler(vault, engineBackend,
 		auth.WithTrustedProxies(proxies),
-		auth.WithAPIKey(apiKey),
 		auth.WithSignInHealth(h.SignInHealth))
 	forgesHTTP := forges.NewHTTPHandler(forgesManager)
 
@@ -433,8 +435,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		// profile that was in force before it.
 		server.WithPolicyReload(h),
 		server.WithStaticFS(static),
-		server.WithKiroCLI(kiro.cliPath, kiro.env, cfg.BridgeEnvAllow),
+		server.WithKiroCLI(kiro.cliPath, kiro.env, envAllow),
 		server.WithKiroVersion(kiro.version),
+		server.WithMovedVariables(movedStillSet()),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
 		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),
@@ -882,9 +885,9 @@ func forgeSnapshot(m *forges.Manager) steering.ForgeSnapshot {
 
 // wireToolsEngine starts the tools engine in its slot. An error is a failure the boot stops on;
 // a survivable one leaves the slot down with its reason.
-func wireToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
+func wireToolsEngine(cfg *Config, catalogURL string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
-		return buildToolsEngine(cfg, h, github)
+		return buildToolsEngine(cfg, catalogURL, h, github)
 	})
 	toolsDir, _ := cfg.Tools.use()
 	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
@@ -901,15 +904,18 @@ var bakedCommands = []string{
 	"openssl", "tar", "bash",
 }
 
+// defaultCatalogURL is where the catalog comes from when nobody set another place. A var for the tests.
+var defaultCatalogURL = toolbelt.DefaultCatalogURL
+
 // A failed enqueue only logs, since installed tools persist on the volume. A toolbelt.New failure
 // is returned as is, for the slot to classify.
-func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolbelt.Engine, error) {
+func buildToolsEngine(cfg *Config, catalogURL string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolbelt.Engine, error) {
 	toolsDir, err := cfg.Tools.use()
 	if err != nil {
 		return nil, err
 	}
 	catalogRefresh := &toolbelt.CatalogRefresh{
-		URL:      cfg.ToolCatalogURL,
+		URL:      cmp.Or(catalogURL, defaultCatalogURL),
 		Require:  cfg.ToolCatalogRequire,
 		Interval: cfg.ToolCatalogRefresh,
 	}
@@ -1316,7 +1322,7 @@ func (l *lateLockSink) bind(ctx context.Context, apply func(context.Context)) {
 // read after DropListenerEnv, minus the bridge's credential screen. A withheld name reads withheld whether
 // or not it is set, since setting it would not reach kiro-cli. A value starting with "()" is one KAS
 // refuses to expand.
-func kiroCLIEnvProbe(allow map[string]struct{}) mcp.EnvProbe {
+func kiroCLIEnvProbe(allow kirorelease.EnvAllow) mcp.EnvProbe {
 	return func(name string) mcp.EnvRefCause {
 		if kirorelease.Withholds(name, allow) {
 			return mcp.EnvRefWithheld

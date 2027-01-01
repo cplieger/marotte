@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -177,6 +178,11 @@ var ruleCases = map[string]struct {
 	"supervised_default":     {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
 	"bot_auto_approve":       {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
 	"bots_by_agents_enabled": {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
+	"browse_roots":           {good: []string{`["/tmp"]`, `[]`}, bad: []string{`"/tmp"`}, sentence: " must be a list of folder paths"},
+	"bridge_env":             {good: []string{`["A_TOKEN", "b"]`, `[]`}, bad: []string{`"A_TOKEN"`}, sentence: " must be a list of names of variables"},
+	"acp_args":               {good: []string{`"-v --future x"`, `""`}, bad: []string{`"-v\n-x"`, `["-v"]`}, sentence: " must be flags on one line"},
+	"tool_catalog_url":       {good: []string{`"https://example.com/c.json"`, `""`}, bad: []string{`"http://example.com/c.json"`, `"https:///x"`, `"https://me:secret@example.com/"`, `1`}, sentence: " must be an address that begins with https://"},
+	"vapid_subject":          {good: []string{`"mailto:me@example.com"`, `"https://example.com"`, `""`}, bad: []string{`"me@example.com"`, `"mailto:me"`, `"http://example.com"`}, sentence: " must be an email address after mailto:, or an address that begins with https://"},
 	"security_profile":       {good: []string{`"custom"`}, bad: []string{`1`}, sentence: noSuchValue},
 }
 
@@ -216,6 +222,38 @@ func TestRules_HoldForAPatchAndForWhatIsStored(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The sentence names the entry, never what stands in it.
+func TestPatch_SaysWhatIsWrongWithAnEntry(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "gone")
+	for _, tc := range []struct{ key, value, want string }{
+		{KeyBrowseRoots, `["/tmp", "srv"]`, "entry 2: give an absolute path"},
+		{KeyBrowseRoots, `["/tmp/"]`, "entry 1: give an absolute path without a trailing slash"},
+		{KeyBrowseRoots, `["/"]`, "entry 1: the filesystem root would show everything"},
+		{KeyBrowseRoots, `["/proc/self"]`, "entry 1: the kernel's own folders cannot be shown"},
+		{KeyBrowseRoots, `["/tmp", "/tmp"]`, "entry 2: it repeats entry 1"},
+		{KeyBrowseRoots, `["` + gone + `"]`, "entry 1: marotte finds no folder there"},
+		{KeyBridgeEnv, `["MY_TOKEN=hush"]`, "entry 1: it is no name of a variable"},
+		{KeyBridgeEnv, `["A_TOKEN", "KIRO_API_KEY"]`, "entry 2: enter Kiro's API key with the Kiro account"},
+		{KeyACPArgs, `"-v --model x"`, "--model cannot be set here"},
+	} {
+		s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+		_, err := s.Patch(t.Context(), ByPage, patchOf(t, fmt.Sprintf(`{%q: %s}`, tc.key, tc.value)))
+		if _, refused := errors.AsType[RefusedError](err); !refused || !strings.Contains(err.Error(), tc.key) || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hush") {
+			t.Errorf("%s = %s is refused with %v, want %q and no value", tc.key, tc.value, err, tc.want)
+		}
+	}
+}
+
+func TestPatch_AFolderThatWentDoesNotHoldTheListUp(t *testing.T) {
+	f, gone := newFile(t), filepath.Join(t.TempDir(), "gone")
+	plant(t, f, all.Names()[home[KeyBrowseRoots]], fmt.Sprintf(`{"browse_roots": [%q]}`, gone))
+	s := Open(t.Context(), f, AgentDirs{}, Past{})
+	mustPatch(t, s, fmt.Sprintf(`{"browse_roots": [%q, "/tmp"]}`, gone))
+	if got := s.Chosen().BrowseRoots; len(got) != 2 {
+		t.Errorf("browse_roots = %v, want both", got)
 	}
 }
 

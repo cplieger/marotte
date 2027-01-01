@@ -24,7 +24,7 @@ const (
 
 // Part is the table of the sign-ins in marotte.db. A step a released version has gone through is never edited.
 //
-// credential is sealed for its backend. It is null after a restore, which is signed out. lapsed is the vault's own mark:
+// credential and api_key are sealed for their backend. They are null after a restore, which is signed out. lapsed is the vault's own mark:
 // the backend's grant was rejected.
 var Part = sqlitestore.Part{
 	Name: "kiro_sign_ins",
@@ -34,8 +34,13 @@ create table kiro_sign_ins (
   lapsed     integer not null check (lapsed in (0, 1)),
   credential text
 ) strict;
+create table kiro_api_keys (
+  backend text primary key,
+  api_key text
+) strict;
 `}},
-	Secret: []string{"kiro_sign_ins.credential"}, Sealed: []string{"kiro_sign_ins.credential"},
+	Secret: []string{"kiro_sign_ins.credential", "kiro_api_keys.api_key"},
+	Sealed: []string{"kiro_sign_ins.credential", "kiro_api_keys.api_key"},
 }
 
 // file is marotte.db as the store has it.
@@ -142,9 +147,12 @@ func (v *Vault) takeSaved(s *slot, r *record, unavailable string) {
 	}
 }
 
-// Reload reads the saved sign-ins again that could not be used, once the key file is another one, and tells who listens.
+// Reload reads the saved sign-ins and API keys again that could not be used, once the key file is another one, and tells who listens.
 // The error is why they cannot be read now either.
 func (v *Vault) Reload(ctx context.Context) error {
+	if err := v.reloadKeys(ctx); err != nil {
+		return err
+	}
 	from := map[BackendID]StatusKind{}
 	for id, s := range v.slots {
 		s.mu.Lock()

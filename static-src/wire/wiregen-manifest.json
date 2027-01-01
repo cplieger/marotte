@@ -5,6 +5,36 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbAPIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeAPIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "APIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
         "name": "LoginChoice"
       },
       "ts": {

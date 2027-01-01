@@ -137,15 +137,15 @@ func TestStart_UntrustedReachesTheArgvAndOnlyItsRefusalNamesTheCause(t *testing.
 			argv := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 			trust, exact := 0, 0
 			for _, a := range argv {
-				if strings.HasPrefix(a, flagWorkspaceTrust) {
+				if strings.HasPrefix(a, workspaceTrustFlag) {
 					trust++
 				}
-				if a == flagWorkspaceTrust+"=untrusted" {
+				if a == workspaceTrustFlag+"=untrusted" {
 					exact++
 				}
 			}
 			if trust != tc.flags || exact != tc.flags {
-				t.Errorf("argv = %q, want %d %s=untrusted and no other trust argument", argv, tc.flags, flagWorkspaceTrust)
+				t.Errorf("argv = %q, want %d %s=untrusted and no other trust argument", argv, tc.flags, workspaceTrustFlag)
 			}
 			if got := e.Exit().StderrCause; got != tc.cause {
 				t.Errorf("Exit().StderrCause = %q, want %q", got, tc.cause)

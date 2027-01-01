@@ -8,6 +8,13 @@ interface VersionPayload {
   marotte?: string;
   kiro_cli?: string;
   config_dir?: string;
+  /** The environment variables a setting replaced that are still set, each with its place on the page. */
+  moved_variables?: readonly MovedVariable[];
+}
+
+interface MovedVariable {
+  readonly name: string;
+  readonly place: string;
 }
 
 /** A version pair. `""` means "not known", never "absent" — a reader renders
@@ -15,9 +22,10 @@ interface VersionPayload {
 interface Versions {
   readonly marotte: string;
   readonly kiroCli: string;
+  readonly moved: readonly MovedVariable[];
 }
 
-const EMPTY: Versions = { marotte: "", kiroCli: "" };
+const EMPTY: Versions = { marotte: "", kiroCli: "", moved: [] };
 
 /** Strip the program name the server answers with the version (`kiro-cli 2.20.2`, the shape
  *  kiro-cli's `--version` prints), since every consumer already supplies the word. Only that exact
@@ -58,6 +66,7 @@ function load(): Promise<boolean> {
     versions.value = {
       marotte: (v.marotte ?? "").trim(),
       kiroCli: bareKiroVersion(v.kiro_cli ?? ""),
+      moved: v.moved_variables ?? [],
     };
     return true;
   });

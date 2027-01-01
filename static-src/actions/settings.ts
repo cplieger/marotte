@@ -81,6 +81,17 @@ export const logout = apiAction<
       : serverSentence(err, "Could not sign out"),
 });
 
+/** Remove the saved API key; what was signed in before it signs in again. */
+export const removeAPIKey = apiAction<undefined>({
+  name: "settings.remove_api_key",
+  effect: "write",
+  retryable: retryNetwork,
+  request: () => ({ method: "DELETE", path: "/api/login/key" }),
+  success:
+    "The API key is removed. The agent engine restarts without it once nothing is running; Restart now in Settings does it at once.",
+  error: (_args, err) => serverSentence(err, "Could not remove the API key"),
+});
+
 /** kiro-cli's saved default model, the one a new chat opens on; unset is Kiro's own default. */
 export const DEFAULT_MODEL_KEY = "chat.defaultModel";
 

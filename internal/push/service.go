@@ -1,6 +1,7 @@
 package push
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/tls"
@@ -69,6 +70,7 @@ var (
 
 // Service manages push subscriptions and sends notifications.
 type Service struct {
+	set      *settings.Store
 	lifetime context.Context
 	file     file
 	sealer   keys
@@ -85,7 +87,6 @@ type Service struct {
 	// suppressed counts per kind, for the test-only probe, the notices a present profile was not
 	// pushed at raise; zero while presence shows attended profiles means the tags are not matching.
 	suppressed map[marotte.PushKind]*atomic.Uint64
-	subject    string
 	// frames publishes the page's notification frame; set once before the first Raise.
 	frames func(marotte.ChatID, marotte.NotificationPayload)
 	// ledger holds every undelivered notice (ledger.go).
@@ -103,21 +104,27 @@ func WithPresence(p *Presence) Option {
 	return func(s *Service) { s.presence = p }
 }
 
-// New creates a Service with the saved key, devices and preferences. subject is the VAPID subject. ctx is the service's
+// noContact is the contact when nobody set one: a push service wants one, and Apple's wants an address.
+const noContact = "mailto:marotte@noreply.invalid"
+
+// contact is whom a push service writes to about what marotte sends.
+func (s *Service) contact() string { return cmp.Or(s.set.Now().VapidSubject, noContact) }
+
+// New creates a Service with the saved key, devices and preferences. ctx is the service's
 // lifetime and is required; f stays open until Close has returned.
-func New(ctx context.Context, set *settings.Store, f file, k keys, subject string, opts ...Option) *Service {
+func New(ctx context.Context, set *settings.Store, f file, k keys, opts ...Option) *Service {
 	ctx, cancel := context.WithCancel(ctx)
 	suppressed := make(map[marotte.PushKind]*atomic.Uint64, len(kindRegistry))
 	for _, kr := range kindRegistry {
 		suppressed[kr.Kind] = new(atomic.Uint64)
 	}
 	s := &Service{
+		set:        set,
 		file:       f,
 		sealer:     k,
 		subs:       make(map[string]marotte.PushSubscription),
 		lastPush:   make(map[pushDebounceKey]time.Time),
 		suppressed: suppressed,
-		subject:    subject,
 		lifetime:   ctx,
 		cancel:     cancel,
 		prefs:      ResolvePreferences(set.Now()),

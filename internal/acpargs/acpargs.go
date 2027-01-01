@@ -1,12 +1,9 @@
-// Operator-supplied kiro-cli launch flags (MAROTTE_KIRO_ACP_ARGS). marotte emits --agent-engine, the sign-in backend's --auth-method
-// and --workspace-trust,
-// refuses every flag that conflicts with them, that kiro-cli rejects on v3 or that makes it exit instead of serving,
-// and passes -v and future flags.
-
-package bridge
+// Package acpargs holds which of a person's own flags for `kiro-cli acp` marotte refuses: those it gives itself, those
+// kiro-cli rejects on v3 and those that make it exit instead of serving. -v and future flags pass.
+package acpargs
 
 import (
-	"log/slog"
+	"fmt"
 	"strings"
 )
 
@@ -26,47 +23,15 @@ const (
 	flagWorkspaceTrust  = "--workspace-trust"
 )
 
-var valueBearing = map[string]bool{
-	flagAgentEngine:     true,
-	flagAuthMethod:      true,
-	flagAuthMethodAlias: true,
-	flagAgent:           true,
-	flagTrustTools:      true,
-	flagModel:           true,
-	flagEffort:          true,
-	flagWorkspaceTrust:  true,
-}
-
-// ParseACPArgs splits an operator-supplied flag string and filters refused flags.
-func ParseACPArgs(raw string) []string {
-	fields := strings.Fields(raw)
-	if len(fields) == 0 {
-		return nil
-	}
-	kept := filterACPArgs(fields)
-	slog.Info("appending extra kiro-cli acp flags",
-		"acp_args_count", len(kept), "refused_count", len(fields)-len(kept))
-	return kept
-}
-
-// filterACPArgs drops flags owned by marotte's wire and session configuration.
-func filterACPArgs(fields []string) []string {
-	kept := make([]string, 0, len(fields))
-	skipValue := false
-	for _, f := range fields {
-		if skipValue {
-			skipValue = false
-			continue
-		}
-		name, _, hasInlineValue := strings.Cut(f, "=")
+// Refused is the first of flags, separated by spaces, that marotte's wire and session configuration own, and why.
+func Refused(flags string) error {
+	for f := range strings.FieldsSeq(flags) {
+		name, _, _ := strings.Cut(f, "=")
 		if reason, refused := refuseReason(name); refused {
-			slog.Warn("refusing kiro-cli acp flag", "flag", name, "reason", reason)
-			skipValue = valueBearing[name] && !hasInlineValue
-			continue
+			return fmt.Errorf("%s cannot be set here: %s", name, reason)
 		}
-		kept = append(kept, f)
 	}
-	return kept
+	return nil
 }
 
 // v3Refused opens every reason for a flag kiro-cli rejects alongside --agent-engine=v3.

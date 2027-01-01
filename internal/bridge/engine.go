@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kascap"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -135,7 +136,7 @@ type Engine struct {
 	cpuTicks func() (ticks uint64, ok bool)
 	sessions map[marotte.SessionID]*Session
 	// envAllow re-permits names the credential screen would drop (kirorelease.ScreenEnv).
-	envAllow map[string]struct{}
+	envAllow kirorelease.EnvAllow
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
 	done     chan struct{}
@@ -220,8 +221,8 @@ type Option func(*Engine)
 // WithEnv appends environment variables to the engine's process, to put the active install directory first on PATH.
 func WithEnv(env []string) Option { return func(e *Engine) { e.extraEnv = env } }
 
-// WithEnvAllow re-permits credential-shaped names the inherit screen would drop (kirorelease.ParseEnvAllowlist).
-func WithEnvAllow(allowed map[string]struct{}) Option {
+// WithEnvAllow re-permits credential-shaped names the inherit screen would drop.
+func WithEnvAllow(allowed kirorelease.EnvAllow) Option {
 	return func(e *Engine) { e.envAllow = allowed }
 }
 
@@ -434,7 +435,7 @@ func decodeKASLogging(result json.RawMessage) kasLogging {
 	return envelope.AgentCapabilities.Meta.Kiro.Logging
 }
 
-const initializeRefusedMsg = "kiro-cli refused initialize; its message is not shown, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
+const initializeRefusedMsg = "kiro-cli refused initialize; its message is not shown, check the flags for kiro-cli in Settings, Permissions, and NODE_OPTIONS"
 
 func (e *Engine) initialize(ctx context.Context) error {
 	initStart := time.Now()
@@ -472,7 +473,7 @@ func (e *Engine) initialize(ctx context.Context) error {
 		},
 	})
 	if rpcErr, ok := errors.AsType[*marotte.RPCError](err); ok && rpcErr != undecodedResp.Error {
-		// kiro-cli's message can quote an operand of MAROTTE_KIRO_ACP_ARGS or NODE_OPTIONS.
+		// kiro-cli's message can quote an operand of a flag from the settings or NODE_OPTIONS.
 		return fmt.Errorf("initialize: ACP error %d: %w", rpcErr.Code, &marotte.RPCError{Code: rpcErr.Code, Message: initializeRefusedMsg})
 	}
 	if err != nil {

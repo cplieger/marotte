@@ -63,12 +63,12 @@ type Runner interface {
 // execRunner is the production Runner. It spawns the binary from the system directories in its own session, so a
 // ProxyJump child dies with it.
 type execRunner struct {
-	envAllow map[string]struct{}
+	envAllow kirorelease.EnvAllow
 }
 
 // NewRunner is the Runner that runs OpenSSH. envAllow names the credential-shaped variables its children still get
-// (kirorelease.EnvAllowVar).
-func NewRunner(envAllow map[string]struct{}) Runner { return execRunner{envAllow: envAllow} }
+// (settings.KeyBridgeEnv).
+func NewRunner(envAllow kirorelease.EnvAllow) Runner { return execRunner{envAllow: envAllow} }
 
 var _ Runner = execRunner{}
 

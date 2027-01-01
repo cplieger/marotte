@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	earlyExitMsg   = "kiro-cli exited before initialize; check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
-	earlyStderrMsg = "kiro-cli wrote to stderr before initialize; the text is not logged, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS if the engine misbehaves"
+	earlyExitMsg   = "kiro-cli exited before initialize; check the flags for kiro-cli in Settings, Permissions, and NODE_OPTIONS"
+	earlyStderrMsg = "kiro-cli wrote to stderr before initialize; the text is not logged, check the flags for kiro-cli in Settings, Permissions, and NODE_OPTIONS if the engine misbehaves"
 )
 
 // fdConn is a pipe end whose unread length the hold asks the kernel for (FIONREAD, which Linux names TIOCINQ).

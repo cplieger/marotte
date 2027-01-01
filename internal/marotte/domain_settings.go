@@ -212,6 +212,8 @@ type NotificationSettings struct {
 	NotifySignIn         bool `json:"notify_sign_in"`
 	NotifyBotRule        bool `json:"notify_bot_rule"`
 	NotifyBotSetup       bool `json:"notify_bot_setup"`
+	// VapidSubject is the contact in the signature of each push, "" for marotte's own.
+	VapidSubject string `json:"vapid_subject"`
 }
 
 // SecuritySettings widen what an agent reaches without asking, so only a person changes them, on marotte's page.
@@ -223,6 +225,15 @@ type SecuritySettings struct {
 	// AdditionalDirectories are the folders beyond the workspace that agents may read and write. One that
 	// settings.AgentDirs.Assess refuses stays listed and grants nothing.
 	AdditionalDirectories []string `json:"additional_directories"`
+	// BrowseRoots are more folders that the file browser shows, and no agent.
+	BrowseRoots []string `json:"browse_roots"`
+	// BridgeEnv names variables of marotte's own environment that pass to kiro-cli, agent commands, git and ssh though
+	// their names look like a credential's.
+	BridgeEnv []string `json:"bridge_env"`
+	// ACPArgs are more flags for `kiro-cli acp`, separated by spaces.
+	ACPArgs string `json:"acp_args"`
+	// ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own. It applies when marotte restarts.
+	ToolCatalogURL string `json:"tool_catalog_url"`
 	// SupervisedDefault starts a new chat with its review gate on.
 	SupervisedDefault bool `json:"supervised_default"`
 	// BotAutoApprove approves an automatic Bot turn's tool request once, instead of refusing it after its wait.
@@ -312,3 +323,9 @@ const KiroHookStatusKey = "hooks.showStatus"
 
 // KiroDefaultModelKey is kiro-cli's saved default model, the one a new chat opens on; unset is KAS's own default.
 const KiroDefaultModelKey = "chat.defaultModel"
+
+// MovedVariable is an environment variable whose job a setting does now, and the place of that on the page.
+type MovedVariable struct {
+	Name  string `json:"name"`
+	Place string `json:"place"`
+}

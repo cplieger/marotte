@@ -175,6 +175,16 @@ func openVault(t *testing.T, db *store.DB, backends ...signin.Backend) *signin.V
 	return vault
 }
 
+// withAPIKey signs the engine in with a saved API key; it goes after WithSignIn.
+func withAPIKey(t *testing.T) Option {
+	return func(h *Runtime) {
+		if err := h.signin.vault.SaveAPIKey(t.Context(), h.signin.backend, "test-key"); err != nil {
+			t.Fatalf("SaveAPIKey: %v", err)
+		}
+		h.signin.engineSpawned()
+	}
+}
+
 func newGateRun(t *testing.T, db *store.DB, opts ...Option) *gateRun {
 	t.Helper()
 	b := newGateBackend()
@@ -357,7 +367,7 @@ func TestSignInGate_ALapsedSignInAtBootHoldsTheRun(t *testing.T) {
 // An API key authenticates the engine, so the vault's sign-in never holds a run.
 func TestSignInGate_APIKeyModePassesTheGate(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, noSignInDB(t), WithAPIKey(true))
+	g := newGateRun(t, noSignInDB(t), withAPIKey(t))
 	resumes := countResumes(t, g.br, gateRunID)
 	if _, err := g.h.runs.admitRunWork(refuseClosed, gateRunID, ""); err != nil {
 		t.Errorf("admission with an API key = %v, want none", err)

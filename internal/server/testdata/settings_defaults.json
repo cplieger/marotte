@@ -1,4 +1,5 @@
 {
+  "acp_args": "",
   "additional_directories": [],
   "additional_directories_refused": {},
   "agent_command_memory_default_mib": 16384,
@@ -17,6 +18,8 @@
   "background_jobs_auto_move": true,
   "bot_auto_approve": false,
   "bots_by_agents_enabled": false,
+  "bridge_env": [],
+  "browse_roots": [],
   "chat_awareness_enabled": false,
   "chat_local_sessions_enabled": false,
   "chat_message_delivery_limit": 50,
@@ -85,6 +88,8 @@
   "supervised_default": false,
   "terminal_command_timeout_ms": 0,
   "theme": "",
+  "tool_catalog_url": "",
+  "vapid_subject": "",
   "work_validation": "",
   "workflow_creator_effort": "",
   "workflow_launch": "when-asked",

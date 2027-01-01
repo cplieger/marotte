@@ -105,7 +105,7 @@ type Manager struct {
 	writer       ServersWriter
 	cliPath      func() string
 	env          func() []string
-	allow        map[string]struct{}
+	allow        kirorelease.EnvAllow
 	installedDir string
 	// mu serializes installs, removals and syncs: each rewrites shared files.
 	mu sync.Mutex
@@ -116,7 +116,7 @@ type Manager struct {
 // an overlay appended to the inherited environment, which kirorelease.ScreenEnv
 // screens with allow as its allowlist. installedDir is `<KiroHome>/powers/installed`.
 func NewManager(catalog *Catalog, writer ServersWriter, cliPath func() string, env func() []string,
-	allow map[string]struct{}, installedDir string,
+	allow kirorelease.EnvAllow, installedDir string,
 ) *Manager {
 	return &Manager{catalog: catalog, writer: writer, cliPath: cliPath, env: env, allow: allow, installedDir: installedDir}
 }

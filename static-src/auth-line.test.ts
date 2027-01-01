@@ -174,23 +174,29 @@ describe("the sign-in rows and Sign out", () => {
     expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out");
   });
 
-  it("names the API key and disables Sign out while KIRO_API_KEY signs the engine in", () => {
+  it("names the API key, which Log out then removes", () => {
     renderIdentity(
       signedIn("", {
-        method: "API key (KIRO_API_KEY)",
+        method: "API key",
         startUrl: "",
         region: "",
         profile: "",
         apiKey: true,
       }),
     );
-    expect(shown("st-signin-method")).toBe("API key (KIRO_API_KEY)");
+    expect(shown("st-signin-method")).toBe("API key");
     expect(shown("st-signin-url"), "an unreported label hides").toBeNull();
     expect(shown("st-signin-region")).toBeNull();
     expect(shown("st-signin-profile")).toBeNull();
-    expect(logoutBtn().disabled, "the server refuses a sign-out here").toBe(true);
-    expect(logoutBtn().getAttribute("data-tooltip")).toContain("KIRO_API_KEY");
+    expect(logoutBtn().disabled).toBe(false);
+    expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out: remove the API key");
     expect(apiKeySignsIn().peek(), "the server refuses a sign-in here too").toBe(true);
+  });
+
+  it("lets an API key that cannot be read be removed", () => {
+    renderIdentity({ state: "unavailable", reason: "x", apiKey: true });
+    expect(logoutBtn().getAttribute("data-tooltip")).toBe("Log out: remove the API key");
+    expect(apiKeySignsIn().peek()).toBe(true);
   });
 
   it("hides every sign-in row and offers Sign out again for the arms that name nobody", () => {

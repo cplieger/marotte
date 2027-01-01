@@ -27,6 +27,7 @@ insert into forge_connections values ('github:a', '{}', 'sealed', 1, 'sealed');
 insert into spec_approvals values ('specs/a', 'design', 'h', 1, 'ada');
 insert into retention_clock values (1, 1, 1);
 insert into kiro_sign_ins values ('kiro', 0, 'sealed');
+insert into kiro_api_keys values ('kiro', 'sealed');
 insert into tool_secrets values ('kiro.mcp.a.tokens', 'sealed');
 insert into push_key values (1, 'sealed');
 insert into push_devices values ('a', 'sealed');`)

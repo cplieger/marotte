@@ -16,8 +16,6 @@ import (
 	"github.com/cplieger/go/kirocli"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
-	"github.com/cplieger/marotte/internal/kirorelease"
-	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 	"github.com/cplieger/marotte/internal/workspace"
 	"github.com/cplieger/toolbelt/v3"
@@ -401,36 +399,6 @@ func rootDirs(roots []filebrowse.Root) []string {
 	return dirs
 }
 
-// TestBrowseRoots pins the lenient parser: the standard mounts always survive, and only a real
-// malformed entry is reported.
-func TestBrowseRoots(t *testing.T) {
-	t.Run("several valid extras all survive alongside the standard mounts", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-
-		got := rootDirs(browseRoots("/work", "/config", "/srv/a:/srv/b:/srv/c"))
-		want := []string{"/work", "/config", marotte.DefaultUploadDir, "/srv/a", "/srv/b", "/srv/c"}
-		if !slices.Equal(got, want) {
-			t.Errorf("browseRoots() = %v, want %v", got, want)
-		}
-		if strings.Contains(logs.String(), "MAROTTE_BROWSE_ROOTS") {
-			t.Errorf("logs = %q, must stay silent for a list with nothing malformed in it", logs.String())
-		}
-	})
-
-	t.Run("a malformed entry is dropped, named, and does not take the mounts down", func(t *testing.T) {
-		logs := captureDefaultLogger(t)
-
-		got := rootDirs(browseRoots("/work", "/config", "relative/path:/srv/ok"))
-		want := []string{"/work", "/config", marotte.DefaultUploadDir, "/srv/ok"}
-		if !slices.Equal(got, want) {
-			t.Errorf("browseRoots() = %v, want %v", got, want)
-		}
-		if !strings.Contains(logs.String(), "MAROTTE_BROWSE_ROOTS") {
-			t.Errorf("logs = %q, want a warning naming the variable", logs.String())
-		}
-	})
-}
-
 // TestParseAllowedHosts_WarnsOnlyOnADroppedEntry pins the parser's one warning, and its silence.
 func TestParseAllowedHosts_WarnsOnlyOnADroppedEntry(t *testing.T) {
 	for _, raw := range []string{"", "marotte.example.com, 192.0.2.5"} {
@@ -450,79 +418,6 @@ func TestParseAllowedHosts_WarnsOnlyOnADroppedEntry(t *testing.T) {
 			t.Errorf("logs = %q, want a warning naming ALLOWED_HOSTS and position 1", out)
 		}
 	})
-}
-
-// The key's presence is the only fact the boot report needs, so the value never
-// enters Config: a Config is logged, diffed and handed around freely.
-func TestConfigFromEnv_RecordsKiroAPIKeyPresenceNotValue(t *testing.T) {
-	const secret = "kiro-api-key-test-value"
-	t.Setenv("KIRO_API_KEY", secret)
-	cfg := ConfigFromEnv()
-	if !cfg.KiroAPIKeySet {
-		t.Error("KiroAPIKeySet = false with KIRO_API_KEY set, want true")
-	}
-	if dump := fmt.Sprintf("%+v", cfg); strings.Contains(dump, secret) {
-		t.Errorf("Config carries the API key value: %s", dump)
-	}
-
-	t.Setenv("KIRO_API_KEY", "")
-	if ConfigFromEnv().KiroAPIKeySet {
-		t.Error("KiroAPIKeySet = true with KIRO_API_KEY empty, want false")
-	}
-}
-
-// Only a key that is both set and allowlisted reaches the engine; the account surface and the engine's
-// restart reasons follow this one answer.
-func TestAPIKeyReachesEngine(t *testing.T) {
-	cases := []struct {
-		name   string
-		keySet bool
-		allow  string
-		want   bool
-	}{
-		{name: "key unset", allow: "KIRO_API_KEY"},
-		{name: "key set, not allowlisted", keySet: true, allow: "GH_TOKEN"},
-		{name: "key set and allowlisted", keySet: true, allow: "GH_TOKEN,KIRO_API_KEY", want: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := apiKeyReachesEngine(&Config{KiroAPIKeySet: tc.keySet, BridgeEnvAllow: kirorelease.ParseEnvAllowlist(tc.allow)})
-			if got != tc.want {
-				t.Errorf("apiKeyReachesEngine(keySet=%t, allow=%q) = %t, want %t", tc.keySet, tc.allow, got, tc.want)
-			}
-		})
-	}
-}
-
-// An allowlisted API key replaces the signed-in account as the agent's identity, which
-// earns a boot line. Not allowlisted is already named by the per-spawn drop warning.
-//
-// Not parallel: it swaps the slog default.
-func TestLogBridgeEnvPosture(t *testing.T) {
-	const identityMsg = "KIRO_API_KEY reaches kiro-cli"
-	cases := []struct {
-		name     string
-		keySet   bool
-		allow    string
-		wantWarn bool
-	}{
-		{name: "key unset", allow: "KIRO_API_KEY"},
-		{name: "key set, not allowlisted", keySet: true, allow: "GH_TOKEN"},
-		{name: "key set and allowlisted", keySet: true, allow: "GH_TOKEN,KIRO_API_KEY", wantWarn: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			logs := captureDefaultLogger(t)
-			logBridgeEnvPosture(&Config{
-				KiroAPIKeySet:  tc.keySet,
-				BridgeEnvAllow: kirorelease.ParseEnvAllowlist(tc.allow),
-			})
-			if got := strings.Contains(logs.String(), identityMsg); got != tc.wantWarn {
-				t.Errorf("logBridgeEnvPosture(keySet=%t, allow=%q) warned = %t, want %t; logs:\n%s",
-					tc.keySet, tc.allow, got, tc.wantWarn, logs.String())
-			}
-		})
-	}
 }
 
 func TestConfigFromEnv_KASLookupReadsKiroCLIsVariables(t *testing.T) {

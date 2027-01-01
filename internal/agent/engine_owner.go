@@ -34,7 +34,9 @@ const (
 
 // engineSpec is what one spawn resolves: the options and the fingerprint of everything in them that is not live.
 type engineSpec struct {
-	opts        *marotte.EngineOpts
+	opts *marotte.EngineOpts
+	// env is what signs the engine in.
+	env         []string
 	fingerprint map[marotte.EngineReason]string
 	// trustUnknown says opts.Untrusted is not the owner's choice: the settings could not be read, or the stored
 	// workspace_trust is neither value. storeResolveLocked settles it from the last known trust.
@@ -139,7 +141,9 @@ type engineOwner struct {
 	source      EngineSource
 	held        *interruptSet `wiring:"optional"`
 	spawnedWith map[marotte.EngineReason]string
-	ready       chan struct{}
+	// badFlags are the flags with which the engine did not start (startedBadly).
+	badFlags string
+	ready    chan struct{}
 	// retired closes when exited clears the engine of the generation that made it; one per ready generation.
 	retired chan struct{} `wiring:"optional"`
 	// firstReady closes when the first generation is ready and never reopens.
@@ -299,6 +303,28 @@ func (o *engineOwner) runGeneration(ctx context.Context, attempt int) (next int,
 	return attempt, false
 }
 
+// startedBadly leaves a person's flags out of the next start, since kiro-cli exits on one it does not know, and no
+// setting may keep the chats down. When the start without them fails too, they were not the reason.
+func (o *engineOwner) startedBadly(spec *engineSpec) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.badFlags = ""
+	if len(spec.opts.ExtraArgs) > 0 {
+		o.badFlags = spec.fingerprint[reasonACPArgs]
+		slog.Warn("the agent engine did not start with the flags of Settings, Permissions; the next start leaves them out until they change", "flags", len(spec.opts.ExtraArgs))
+	}
+}
+
+// flagsToTry splits a person's flags, none while the last start with the same ones failed.
+func (o *engineOwner) flagsToTry(flags string) []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if flags == o.badFlags {
+		return nil
+	}
+	return strings.Fields(flags)
+}
+
 // backoffDelay is the wait before respawn attempt n (1-based): 1 s doubling to 60 s.
 func backoffDelay(n int) time.Duration {
 	d := respawnBaseDelay
@@ -377,7 +403,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 		h = sp.spawnEngine(gen, path, opts...)
 	} else {
 		h = bridgeEngine{bridge.NewEngine(path, o.lt.workDir,
-			append(opts, bridge.WithEnv(o.source.Env()), bridge.WithEnvAllow(o.source.EnvAllow()))...)}
+			append(opts, bridge.WithEnv(slices.Concat(o.source.Env(), spec.env)), bridge.WithEnvAllow(o.source.EnvAllow()))...)}
 	}
 	h = guardedEngine{h}
 	if o.hooks.attach != nil {
@@ -385,6 +411,7 @@ func (o *engineOwner) spawn(ctx context.Context) (engineHandle, uint64, error) {
 	}
 	oomAtSpawn, oomKnown := o.oomKill()
 	if err := h.Start(ctx, spec.opts); err != nil {
+		o.startedBadly(&spec)
 		return h, gen, err
 	}
 	files, ms := h.StartLive()
@@ -1127,6 +1154,7 @@ func (o *engineOwner) status() marotte.EngineStatus {
 		Unavailable:       o.unavailable,
 		HighThroughputOff: off,
 		Untrusted:         o.untrusted,
+		FlagsLeftOut:      o.state == marotte.EngineReady && o.badFlags != "" && o.spawnedWith[reasonACPArgs] == o.badFlags,
 	}
 	if st.Restart.Reasons == nil {
 		st.Restart.Reasons = []marotte.EngineReason{}

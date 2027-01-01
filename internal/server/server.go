@@ -72,6 +72,8 @@ type Server struct {
 	cliRunner     cliRunner
 	// kiroVersion is the install manager's active kiro-cli version; nil or "" means none.
 	kiroVersion func() string
+	// moved are the environment variables that do nothing any more and are still set.
+	moved []marotte.MovedVariable
 	// kiroDocs memoizes the .kiro inventory; a pointer so the zero Server needs no init.
 	kiroDocs *docsCache
 	tools    toolsSource
@@ -231,7 +233,7 @@ func WithStaticFS(staticFS fs.FS) Option {
 // because the install manager selects (and can switch) the active version after the bind.
 // allow re-permits names the credential screen drops (kirorelease.Runner.Allow). kiro-cli runs
 // in the WithWorkDir directory, whichever option comes first.
-func WithKiroCLI(resolvePath func() string, resolveEnv func() []string, allow map[string]struct{}) Option {
+func WithKiroCLI(resolvePath func() string, resolveEnv func() []string, allow kirorelease.EnvAllow) Option {
 	return func(s *Server) {
 		s.cliRunner = &kirorelease.Runner{
 			Path: resolvePath, Env: resolveEnv, Allow: allow, Dir: func() string { return s.workDir },
@@ -276,6 +278,9 @@ func WithSettings(st *settings.Store) Option { return func(s *Server) { s.settin
 
 // WithSettingsCalls serves the calls of settings.Store.Handler.
 func WithSettingsCalls(h http.Handler) Option { return func(s *Server) { s.settingsCalls = h } }
+
+// WithMovedVariables names the environment variables that do nothing any more and are still set.
+func WithMovedVariables(v []marotte.MovedVariable) Option { return func(s *Server) { s.moved = v } }
 
 // WithConfigDir sets the configuration directory, which the page names.
 func WithConfigDir(d string) Option { return func(s *Server) { s.configDir = d } }

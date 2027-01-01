@@ -106,8 +106,8 @@ func newProgram(t *testing.T) *program {
 	env := slices.DeleteFunc(testchild.Env(), func(v string) bool {
 		return strings.HasPrefix(v, "MAROTTE_") || strings.HasPrefix(v, "KIRO_") || strings.HasPrefix(v, "ADMIN_SOCKET=")
 	})
-	// Without a kiro-cli on the PATH, and with no list of tools from outside.
-	env = append(env, "LISTEN_ADDR="+free.Addr().String(), "PATH=/usr/bin:/bin", "MAROTTE_TOOL_CATALOG_URL=http://127.0.0.1:1/")
+	// Without a kiro-cli on the PATH.
+	env = append(env, "LISTEN_ADDR="+free.Addr().String(), "PATH=/usr/bin:/bin")
 	for name, dir := range map[string]string{"KIRO_CONFIG_DIR": "config", "KIRO_WORK_DIR": "work", "HOME": "home", "KIRO_HOME": "home/.kiro"} {
 		path := filepath.Join(root, dir)
 		if err := os.MkdirAll(path, 0o700); err != nil {

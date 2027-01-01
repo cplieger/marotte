@@ -218,7 +218,7 @@ func firstSubcommand(args []string) string {
 // envAllowKey carries the names the operator lets through to git despite the credential screen.
 type envAllowKey struct{}
 
-func withEnvAllow(ctx context.Context, allow map[string]struct{}) context.Context {
+func withEnvAllow(ctx context.Context, allow kirorelease.EnvAllow) context.Context {
 	return context.WithValue(ctx, envAllowKey{}, allow)
 }
 
@@ -264,7 +264,7 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	//nolint:gosec,nolintlint // G702: the subcommand is checked against allowedSubcommands above and argv[0] is an absolute path from a fixed system-directory set that reads no environment; every remaining argv element is a separate token to execve with no shell, and the ref/path-shaped ones are validated at the handler boundary (isValidGitRef, validateFilePath, resolveRepoDir)
 	cmd := exec.CommandContext(ctx, gitBin, hardenedArgs...)
 	cmd.Dir = dir
-	allow, _ := ctx.Value(envAllowKey{}).(map[string]struct{})
+	allow, _ := ctx.Value(envAllowKey{}).(kirorelease.EnvAllow)
 	cmd.Env, _ = kirorelease.ScreenEnv(cmd.Environ(), allow)
 	cmd.Env = append(cmd.Env,
 		"GIT_TERMINAL_PROMPT=0",

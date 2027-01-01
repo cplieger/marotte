@@ -11,21 +11,29 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
 | `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and `localhost` need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost` only)_ |
 | `TRUSTED_PROXIES` | Addresses or networks of your reverse proxy, comma-separated, so the logs record the real client address. | _(unset)_ |
-| `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
-| `MAROTTE_ALLOW_BRIDGE_ENV` | Variable names that look like credentials but should still reach kiro-cli, the agent's commands, git and ssh, comma-separated. | _(unset)_ |
-| `MAROTTE_KIRO_ACP_ARGS` | Extra `kiro-cli acp` flags for the agent engine. | _(unset)_ |
 | `KIRO_WORK_DIR` | Folder chats and the terminal start in. It must exist and must not be or contain `KIRO_CONFIG_DIR`, or startup fails. Startup also fails when its path holds a backtick, a line break, a tab or another control or invisible character, because marotte writes it into the agent's instructions. | `/workspace` |
 | `KIRO_CONFIG_DIR` | Folder for chats, the Kiro sign-in, settings and the tools list, and by default the installed tools. The container creates it when it is missing, and it must be writable. Its path follows the same character rule as `KIRO_WORK_DIR`, or startup fails. The home folder stays `/config/home` unless you also set `HOME`. Each marotte needs its own: a second one started on the same folder refuses to start. | `/config` |
 | `KIRO_HOME` | Where marotte and kiro-cli keep kiro-cli's own state: steering, settings, permissions and session files. A relative path, `/`, or a path that is `HOME` or holds `HOME` inside it is ignored with a warning at startup, as kiro-cli ignores it. kiro-cli's test for "inside" does not count a `HOME` whose path relative to `KIRO_HOME` starts with `..`, such as a `..home` folder directly below it, and marotte follows it. Each marotte needs its own: a second one started on the same folder refuses to start. | `$HOME/.kiro` |
 | `KIRO_RUNTIME_DIR` | Where kiro-cli unpacks the programs it runs on: node, its agent server and its terminal UI, in one folder per kiro-cli version. Unset, they go to the `runtime/` folder in kiro-cli's data folder, `/config/home/.local/share/kiro-cli/runtime/`. Each time kiro-cli starts, it deletes every other version's folder that no running kiro-cli is using. It must be an absolute path. A relative one is ignored. | _(unset)_ |
 | `MAROTTE_TOOLS_DIR` | Where the tools engine installs tools, on the persistent volume. Its `bin/` and `go/bin/` take the place of `/config/tools/bin` and `/config/tools/go/bin` on `PATH`, or go in front when you set a `PATH` without them, and `GOPATH` and `GOBIN` follow it unless you set them to another folder. When its path holds a colon, which `PATH` and `GOPATH` cannot carry, or a character `KIRO_WORK_DIR` refuses, marotte still starts but uses nothing in that folder: the tools engine stays off, kiro-cli is not installed, so chats stay unavailable, and the folder's `bin/` and `go/bin/`, spelled as you set them or as absolute paths, are removed from `PATH`, `GOPATH` and `GOBIN`, also from a `GOPATH` that lists other folders, which stay. Where the colon splits them into the image's system folders, such as `/usr/bin`, those stay. Settings > Tools and the server log name the variable and the character. Each marotte needs its own: a second one started on the same folder refuses to start. | `<KIRO_CONFIG_DIR>/tools` |
 | `MAROTTE_TOOL_CATALOG` | Tool catalog built into the image. marotte starts from it unless the copy kept from its last catalog update is valid and at least as new. | `/opt/marotte/tool-catalog.json` |
-| `MAROTTE_TOOL_CATALOG_URL` | Where catalog updates come from. Point it at a fork or a mirror. | the [tool-catalog](https://github.com/cplieger/tool-catalog) latest release |
 | `MAROTTE_BUNDLED_TOOLS` | File inside the image naming the tools marotte bundles. A wrong path leaves the suggested language servers unable to install. | `/opt/marotte/bundled-tools.json` |
-| `VAPID_SUBJECT` | Contact address placed in the keys used for push notifications. | `mailto:marotte@noreply.invalid` |
 | `KIRO_DISABLE_TELEMETRY`, `Q_DISABLE_TELEMETRY` | Either one set, with any value, turns [kiro-cli telemetry](#kiro-cli-telemetry) off and locks its switch. | _(unset)_ |
 | `MAROTTE_NOTIFY_TOKEN` | Bearer token another service sends to [wake a chat](#waking-a-chat-from-another-service-marotte_notify_token). `MAROTTE_NOTIFY_TOKEN_FILE` reads it from a file instead. | _(unset: off)_ |
 | `ADMIN_SOCKET` | Where marotte listens for git inside the container, as a file path. git asks there for the sign-in of your [forge accounts](features.md#git-and-forges). Set it only when the disk of `/config` can hold no socket. Its folder must be one of its own, which marotte creates. | `<KIRO_CONFIG_DIR>/admin/admin.sock` |
+
+## What was a variable before
+
+These variables do nothing any more. Their work is done by a setting on the page, and marotte takes nothing over from the variable. While one is still set, the log names it at each start, and so does a line at the top of **Settings**. Enter its value on the page, then remove it from `environment:`.
+
+| Variable | Now | Takes effect |
+| --- | --- | --- |
+| `MAROTTE_BROWSE_ROOTS` | **Folders in the file browser** on the **Permissions** tab, separated by commas | at once |
+| `MAROTTE_ALLOW_BRIDGE_ENV` | **Variables that pass through** on the **Permissions** tab. `KIRO_API_KEY` does not go there | at once for git and ssh, after the agent engine restarts for kiro-cli |
+| `MAROTTE_KIRO_ACP_ARGS` | **Flags for kiro-cli** on the **Permissions** tab | after the agent engine restarts |
+| `MAROTTE_TOOL_CATALOG_URL` | **Address of the tool catalog** on the **Tools** tab | after marotte restarts |
+| `VAPID_SUBJECT` | **Contact address** under **Notifications** on the **General** tab | with the next notification |
+| `KIRO_API_KEY` | **Use an API key** in the sign-in dialog | after the agent engine restarts |
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
@@ -51,16 +59,11 @@ marotte installs programs into the tools folder and runs them, so whoever can wr
 
 `~/.ssh` is the one exception. marotte sets it to `700` at each start, because ssh refuses keys that others can read.
 
-## Extra file-browser folders (`MAROTTE_BROWSE_ROOTS`)
+## Extra file-browser folders
 
-The file browser shows `/workspace`, `/config`, `/uploads` and the [folders the agent can use](#folders-the-agent-can-use-beyond-workspace), and nothing else in the container. To show another mount, list its absolute path. Separate several with colons.
+The file browser shows `/workspace`, `/config`, `/uploads` and the [folders the agent can use](#folders-the-agent-can-use-beyond-workspace), and nothing else in the container. To show another mount, enter its absolute path under **Folders in the file browser** on the **Permissions** tab in **Settings**. Separate several with commas.
 
-```yaml
-environment:
-  MAROTTE_BROWSE_ROOTS: "/tmp:/data"
-```
-
-Mount each folder with `volumes:` first. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
+Mount each folder with `volumes:` first. A path with no folder behind it is refused. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
 
 ## Folders the agent can use beyond `/workspace`
 
@@ -220,20 +223,15 @@ An engine that runs without the flags while the setting is on shows a warning ba
 
 The same start turns on Node.js's compile cache for kiro-cli's Node.js alone, so the engine starts faster the next time. The cache lives in `kas-compile-cache` in marotte's configuration folder, and the programs the agent runs never see it. marotte uses the folder only when it is a real folder, not a symlink, that the container's user owns and no other account can write to; otherwise the engine starts without the cache and logs why. Delete the folder to clear it. A `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE` you set takes precedence.
 
-## Credentials in the container environment (`MAROTTE_ALLOW_BRIDGE_ENV`)
+## Credentials in the container environment
 
-The kiro-cli process, the shell commands the agent runs and the kiro-cli commands marotte runs itself, such as `kiro-cli settings` and `kiro-cli powers`, start with a screened copy of the container's `environment:`. That holds with **Background jobs** under **Agent capabilities** in **Settings** on or off. So do the git and ssh commands marotte runs for the page, and with them the hooks and filters of a repository. A `GITHUB_TOKEN` added there for another reason does not reach any of them. The one list in `MAROTTE_ALLOW_BRIDGE_ENV` lets a name through to all of them. The screen keeps credentials out of command output and the chat, and a command can still [read them on purpose](hardening.md#the-agents-shell-commands).
+The kiro-cli process, the shell commands the agent runs and the kiro-cli commands marotte runs itself, such as `kiro-cli settings` and `kiro-cli powers`, start with a screened copy of the container's `environment:`. That holds with **Background jobs** under **Agent capabilities** in **Settings** on or off. So do the git and ssh commands marotte runs for the page, and with them the hooks and filters of a repository. A `GITHUB_TOKEN` added there for another reason does not reach any of them. The one list **Variables that pass through**, on the **Permissions** tab in **Settings**, lets a name through to all of them. The screen keeps credentials out of command output and the chat, and a command can still [read them on purpose](hardening.md#the-agents-shell-commands).
 
-marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. An allowlisted `KIRO_API_KEY` makes the agent run as that key's identity instead of the account signed in on the page, because kiro-cli prefers the key, and marotte logs a warning at start when it does. While it does, the account menu shows the API key, and signing in or out on the page is refused. marotte keeps the saved sign-in, and it is used again once you remove the variable and recreate the container.
+marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. A Kiro API key is not handed over this way: [enter it in the sign-in dialog](features.md#signing-in-with-an-api-key).
 
 An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 
-Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
-
-```yaml
-environment:
-  MAROTTE_ALLOW_BRIDGE_ENV: "BUILDKITE_AGENT_TOKEN"
-```
+Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, such as `BUILDKITE_AGENT_TOKEN`, enter its name under **Variables that pass through**.
 
 ## Waking a chat from another service (`MAROTTE_NOTIFY_TOKEN`)
 
@@ -258,7 +256,7 @@ secrets:
   - marotte_notify_token
 ```
 
-`MAROTTE_NOTIFY_TOKEN` set to the value itself works too. When `MAROTTE_NOTIFY_TOKEN_FILE` is set, it alone is read, even when empty. A token outside 32 to 512 of the characters `A-Z a-z 0-9 - . _ ~ + /`, with optional trailing `=`, a token that is blank on the channel read (empty, or only characters such as spaces or U+3164 HANGUL FILLER), or a `_FILE` that is blank or cannot be read leaves the route off until the token is fixed, and startup logs a warning naming the variable. With both variables unset, startup logs one line saying the route is off. marotte keeps only a hash of the token and never logs it. kiro-cli and the agent's shell commands do not get `MAROTTE_NOTIFY_TOKEN`, because [its name ends in `_TOKEN`](#credentials-in-the-container-environment-marotte_allow_bridge_env). A command can still read the container's starting environment from `/proc`, so the `_FILE` form keeps the value out of its reach unless it opens the file.
+`MAROTTE_NOTIFY_TOKEN` set to the value itself works too. When `MAROTTE_NOTIFY_TOKEN_FILE` is set, it alone is read, even when empty. A token outside 32 to 512 of the characters `A-Z a-z 0-9 - . _ ~ + /`, with optional trailing `=`, a token that is blank on the channel read (empty, or only characters such as spaces or U+3164 HANGUL FILLER), or a `_FILE` that is blank or cannot be read leaves the route off until the token is fixed, and startup logs a warning naming the variable. With both variables unset, startup logs one line saying the route is off. marotte keeps only a hash of the token and never logs it. kiro-cli and the agent's shell commands do not get `MAROTTE_NOTIFY_TOKEN`, because [its name ends in `_TOKEN`](#credentials-in-the-container-environment). A command can still read the container's starting environment from `/proc`, so the `_FILE` form keeps the value out of its reach unless it opens the file.
 
 The request names the chat by its session ID, which the agent's shell commands carry as `KIRO_SESSION_ID`, except in a forked or branched chat, where that variable names the chat it came from ([a known kiro-cli issue](known-upstream-issues.md#a-forked-or-branched-chat-carries-the-id-of-the-chat-it-came-from)):
 
@@ -290,7 +288,7 @@ The token opens this route and nothing else: a request that carries it to any ot
 
 ## Launch flags
 
-`MAROTTE_KIRO_ACP_ARGS` has its own page, [Launch flags](launch-flags.md).
+**Flags for kiro-cli**, on the **Permissions** tab in **Settings**, have their own page, [Launch flags](launch-flags.md).
 
 ## Uploads
 

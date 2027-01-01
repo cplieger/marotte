@@ -47,7 +47,7 @@ func TestHandleVAPIDKey_ReturnsPublicKey(t *testing.T) {
 // Push is off for this boot: nothing could be read.
 func TestRoutes_AnswerUnavailableWhilePushIsOff(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
-	s := New(t.Context(), on(t), &brokenDisk{file: db.Setup(), read: errDisk}, db.Keys(), testSubject)
+	s := New(t.Context(), on(t), &brokenDisk{file: db.Setup(), read: errDisk}, db.Keys())
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
 	for _, req := range []*http.Request{

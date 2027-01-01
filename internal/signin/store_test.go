@@ -223,6 +223,9 @@ func TestSave_TheCredentialIsNotReadableInTheFiles(t *testing.T) {
 	fb := newFake(nil, "cb", "_test/auth/token")
 	h := newHarness(t, fb)
 	h.signIn(fb, approval{cred: credOf(t, h.account("alice"))})
+	if err := h.v.SaveAPIKey(t.Context(), "cb", "hush-key"); err != nil {
+		t.Fatal(err)
+	}
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(t.TempDir()), "*", store.DirName, "marotte.db*"))
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +241,7 @@ func TestSave_TheCredentialIsNotReadableInTheFiles(t *testing.T) {
 	if !bytes.Contains(all, []byte(h.sealedFor("cb"))) {
 		t.Fatalf("Setup: the saved sign-in is not in %v", files)
 	}
-	for _, plain := range []string{"alice-token", `"account"`} {
+	for _, plain := range []string{"alice-token", `"account"`, "hush-key"} {
 		if bytes.Contains(all, []byte(plain)) {
 			t.Errorf("the files hold %q as it is", plain)
 		}

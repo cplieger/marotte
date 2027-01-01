@@ -23,6 +23,10 @@ var held = map[string]any{
 	KeyBotAutoApprove:        false,
 	KeyBotsByAgents:          false,
 	KeySupervisedDefault:     true, // as does this
+	KeyBrowseRoots:           []string{},
+	KeyBridgeEnv:             []string{},
+	KeyACPArgs:               "",
+	KeyToolCatalogURL:        "",
 
 	KeyContentCollection: false,
 

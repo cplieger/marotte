@@ -5,6 +5,10 @@ CREATE TABLE forge_connections (
   binding    integer not null,
   credential text
 ) strict;
+CREATE TABLE kiro_api_keys (
+  backend text primary key,
+  api_key text
+) strict;
 CREATE TABLE kiro_sign_ins (
   backend    text primary key,
   lapsed     integer not null check (lapsed in (0, 1)),

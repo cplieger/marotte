@@ -85,7 +85,7 @@ Debian packages from [OS packages](os-packages.md) do not install on a read-only
 
 **Background jobs**, under **Agent capabilities** in **Settings**, is on by default, as in kiro-cli's own client. While it is on, kiro-cli runs the agent's shell commands itself. marotte does not see those commands, so it cannot refuse one that edits Kiro's permission files, and the agent can change a saved rule from its shell. Turn **Background jobs** off to have marotte run the commands instead. It then refuses one that names Kiro's permission files, unless it is one plain read such as `cat`.
 
-In both modes, the agent's commands start without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`. That keeps those values out of command output and the chat. It does not stop a command that looks for them on purpose.
+In both modes, the agent's commands start without names ending in `_TOKEN` or `_SECRET`, the AWS key pair and `KIRO_API_KEY`. That keeps those values out of command output and the chat. It does not stop a command that looks for them on purpose, nor one that looks for an [API key you sign in with](features.md#signing-in-with-an-api-key), which kiro-cli holds in its environment.
 
 A command runs as the container's user. It can read the container's starting environment from `/proc`, the files the container mounts, and marotte's credential files in `/config`: the Kiro sign-in, MCP sign-ins, push keys, and the forge sign-ins with the key they are encrypted with. It also gets forge tokens from git's credential helper. Untrusted under [Workspace trust](#workspace-trust) and keeping the port private are what protect them.
 

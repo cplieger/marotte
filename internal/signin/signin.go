@@ -141,6 +141,8 @@ type Change struct {
 	From           StatusKind
 	To             StatusKind
 	AccountPending bool
+	// APIKey is a change of the saved API key, not of the account.
+	APIKey bool
 }
 
 // Answerability is the last state the vault observed for answering the running engine's host callback, read off

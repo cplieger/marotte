@@ -527,7 +527,7 @@ func TestToolsRoot_ARejectedFolderIsOffAtEveryConsumer(t *testing.T) {
 			if ready, reason := kiro.ready(); ready || reason != pin.ReasonUnavailable {
 				t.Errorf("kiro-cli ready() = (%v, %s), want (false, %s)", ready, reason, pin.ReasonUnavailable)
 			}
-			if _, err := buildToolsEngine(cfg, testRuntime(t), nil); !errors.Is(err, errToolsDirUnusable) {
+			if _, err := buildToolsEngine(cfg, "", testRuntime(t), nil); !errors.Is(err, errToolsDirUnusable) {
 				t.Errorf("buildToolsEngine = %v, want errToolsDirUnusable", err)
 			}
 			for _, r := range ownedRoots(cfg) {

@@ -364,8 +364,6 @@ type Runtime struct {
 	// powersBackend is WithPowers' value, read once into powers.
 	powersBackend powersBackend
 	powers        *powersSurface
-	// acpArgs are the filtered operator launch flags (WithACPArgs), the engine's.
-	acpArgs []string
 	// build is the embedded bundle's stamp (WithBuild), stated on every connect.
 	build       string
 	sessionSeen sessionBaseline
@@ -412,11 +410,6 @@ func WithSensitive(s filebrowse.Sensitive) Option {
 // tree); absent, connect states "" and no page reloads for it.
 func WithBuild(stamp string) Option {
 	return func(h *Runtime) { h.build = stamp }
-}
-
-// WithACPArgs sets the operator kiro-cli flags appended to the agent engine's argv, pre-filtered by bridge.ParseACPArgs.
-func WithACPArgs(args []string) Option {
-	return func(h *Runtime) { h.acpArgs = args }
 }
 
 // WithTelemetryOffEnv names the kiro-cli telemetry opt-out variable set in marotte's environment ("" for none),

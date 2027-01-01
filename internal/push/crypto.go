@@ -26,7 +26,7 @@ func (s *Service) vapidHeader(endpoint string) (string, error) {
 	if pair == nil {
 		return "", errOff
 	}
-	return buildVAPIDHeader(pair.signs, pair.public, s.subject, endpoint)
+	return buildVAPIDHeader(pair.signs, pair.public, s.contact(), endpoint)
 }
 
 // ecdhToECDSA converts an ECDH P-256 private key to an ECDSA private key, so a

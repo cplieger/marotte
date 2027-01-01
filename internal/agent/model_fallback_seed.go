@@ -12,7 +12,7 @@ import (
 // kiroAccountSignedIn reports whether a Kiro account, not an API key, signs the engine in with its asks answered: only
 // then does KAS hold an account layer a fallback can be written to.
 func (rt *Runtime) kiroAccountSignedIn() bool {
-	return !rt.signin.apiKey && rt.signInHealth.snapshot().State == marotte.SignInOK
+	return !rt.signin.keyed() && rt.signInHealth.snapshot().State == marotte.SignInOK
 }
 
 // seedModelFallbacksSoon runs seedModelFallbacks off the caller, which is a lane consumer: the write is an engine

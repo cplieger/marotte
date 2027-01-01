@@ -35,7 +35,7 @@ type Runner struct {
 	Path  func() string
 	Env   func() []string
 	Dir   func() string
-	Allow map[string]struct{}
+	Allow EnvAllow
 }
 
 func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {

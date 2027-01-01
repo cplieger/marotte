@@ -248,7 +248,9 @@ func TestWhoami_CarriesSignInHealth(t *testing.T) {
 		check(t, hs.whoami())
 	})
 	t.Run("API key", func(t *testing.T) {
-		check(t, newHarness(t, WithAPIKey(true), WithSignInHealth(health)).whoami())
+		hs := newHarness(t, WithSignInHealth(health))
+		hs.saveKey("test-key")
+		check(t, hs.whoami())
 	})
 	t.Run("no health source", func(t *testing.T) {
 		if w := newHarness(t).whoami(); w.Health != nil {
@@ -309,9 +311,8 @@ func TestLoginChoice_MapsTheVaultsAnswers(t *testing.T) {
 	if code := choice(pick(lr.Attempt, profileChoices[0].ID)); code != http.StatusConflict {
 		t.Errorf("a second choice = %d, want 409, nothing is waiting", code)
 	}
-	keyed := NewHandler(hs.vault, "fake", WithAPIKey(true))
-	hk := &harness{t: t, backend: hs.backend, vault: hs.vault, h: keyed, db: hs.db}
-	if rec := hk.do(http.MethodPost, "/api/login/choice", pick(lr.Attempt, profileChoices[0].ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "KIRO_API_KEY") {
+	hs.saveKey("test-key")
+	if rec := hs.do(http.MethodPost, "/api/login/choice", pick(lr.Attempt, profileChoices[0].ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "API key") {
 		t.Errorf("a choice with the key = %d %s, want 409 naming the key", rec.Code, rec.Body.String())
 	}
 }
@@ -457,23 +458,53 @@ func TestWhoami_LoginErrorClearsOnTheNextStart(t *testing.T) {
 	}
 }
 
+func (hs *harness) saveKey(key string) {
+	hs.t.Helper()
+	if rec := hs.do(http.MethodPut, "/api/login/key", `{"key":"`+key+`"}`); rec.Code != http.StatusNoContent {
+		hs.t.Fatalf("PUT /api/login/key = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAPIKey_RefusesLoginAndLogoutAndKeepsTheStoredAccount(t *testing.T) {
 	hs := newHarness(t)
 	hs.signIn("a@example.com")
-	keyed := NewHandler(hs.vault, "fake", WithAPIKey(true))
-	keyed.managedSettingsPath = hs.h.managedSettingsPath
-	hk := &harness{t: t, backend: hs.backend, vault: hs.vault, h: keyed, db: hs.db}
-	if w := hk.whoami(); w.State != whoamiSignedIn || w.Auth != textAPIKeyAuth || !w.APIKey {
+	hs.saveKey(" test-key ")
+	if w := hs.whoami(); w.State != whoamiSignedIn || w.Auth != textAPIKeyAuth || !w.APIKey || w.Email != "" {
 		t.Errorf("with the key whoami = %+v, want the API key named and flagged", w)
 	}
 	for _, path := range []string{"/api/login", "/api/logout"} {
-		if rec := hk.do(http.MethodPost, path, ""); rec.Code != http.StatusConflict {
+		if rec := hs.do(http.MethodPost, path, ""); rec.Code != http.StatusConflict {
 			t.Errorf("POST %s with the key = %d, want 409", path, rec.Code)
 		}
 	}
-	// Removing the key (a handler without it) reveals the account the vault kept.
+	hs.vault.EngineSpawned("fake")
+	if got := hs.vault.EngineKey("fake"); got != "test-key" {
+		t.Error("the next engine does not get the key as it was entered, without the spaces around it")
+	}
+	if rec := hs.do(http.MethodDelete, "/api/login/key", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/login/key = %d %s, want 204", rec.Code, rec.Body.String())
+	}
 	if w := hs.whoami(); w.State != whoamiSignedIn || w.Email != "a@example.com" || w.APIKey {
 		t.Errorf("without the key whoami = %+v, want the stored account, not flagged", w)
+	}
+}
+
+func TestAPIKey_RefusesWhatIsNoKeyAndNamesNoValue(t *testing.T) {
+	hs := newHarness(t)
+	for name, body := range map[string]string{
+		"empty": `{"key":"  "}`, "two words": `{"key":"hush hush"}`, "two lines": `{"key":"hush\nhush"}`,
+		"not ASCII": `{"key":"húsh"}`, "too long": `{"key":"` + strings.Repeat("h", maxAPIKey+1) + `"}`,
+	} {
+		rec := hs.do(http.MethodPut, "/api/login/key", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), textKeyShape) || strings.Contains(rec.Body.String(), "hush") {
+			t.Errorf("%s = %d %s, want 400 with the sentence alone", name, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := hs.do(http.MethodGet, "/api/login/key", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET = %d, want 405: nobody reads the key back", rec.Code)
+	}
+	if hs.whoami().APIKey {
+		t.Error("a refused key is saved")
 	}
 }
 

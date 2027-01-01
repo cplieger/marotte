@@ -104,7 +104,7 @@ func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 		}},
 		{"API key refused", SignInKeyRefused(), marotte.NotificationPayload{
 			Kind: marotte.PushKindSignIn, Title: "Kiro sign-in",
-			Body: "Kiro sign-in ended · Kiro refused the KIRO_API_KEY marotte signs in with. Replace the key in marotte's environment, then restart marotte",
+			Body: "Kiro sign-in ended · Kiro refused the API key marotte signs in with. Enter another key, or log out to use an account",
 		}},
 		{"pr flip", PRStatus(marotte.PRSubject("github:github.com", "r1", 7), "acme/web", 7, "Add login", true), marotte.NotificationPayload{
 			PushSubject: marotte.PRSubject("github:github.com", "r1", 7), Kind: marotte.PushKindPRStatus,

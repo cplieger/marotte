@@ -1,6 +1,6 @@
 // Package filebrowse serves the browser's file surface: browsing, reading, editing, uploading and
 // downloading. The browsable surface is an ALLOW-LIST of granted roots (/workspace, /config,
-// uploads, plus MAROTTE_BROWSE_ROOTS grants and the WithLiveRoots list), each kernel-confined
+// uploads, plus the WithLiveRoots list), each kernel-confined
 // through its own os.Root; a sensitive-path list additionally blocks the credential and state
 // files inside /config. URLs are container-absolute paths, and "/" lists the mounts.
 // Every route that takes a path runs it through resolveOrForbid, or resolveEntry for an action on
@@ -167,7 +167,7 @@ func (h *Handler) ownedAtOrAbove(abs string) string {
 
 // Root is one directory the file browser mounts. Label names it in a message about it, in place
 // of Dir, which is operator-supplied and must not reach the log: "KIRO_WORK_DIR" or
-// "MAROTTE_BROWSE_ROOTS entry 3", naming the setting and its position.
+// "browse_roots entry 3", naming the setting and its position.
 type Root struct {
 	Dir   string
 	Label string

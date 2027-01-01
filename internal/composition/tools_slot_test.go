@@ -85,7 +85,7 @@ func TestWireToolsEngine_StartsOverABrokenManifestAndGoesOnAfterItsRepair(t *tes
 			writeConfig(t, manifest, tc.doc)
 			logs := captureDefaultLogger(t)
 
-			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, "", testRuntime(t), nil)
 			if err != nil {
 				t.Fatalf("a tools.json with a mistake stopped the boot: %v", err)
 			}
@@ -140,7 +140,7 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	}
 	captureDefaultLogger(t)
 
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, "", testRuntime(t), nil)
 	if err != nil {
 		t.Fatalf("an unreadable tools.json stopped the boot: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestWireToolsEngine_StaysDownOverAnUnusableToolsFolder(t *testing.T) {
 	captureDefaultLogger(t)
 	cfg := &Config{ConfigDir: configDir, Tools: paths.tools}
 
-	tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
+	tools, err := wireToolsEngine(cfg, "", testRuntime(t), nil)
 	if err != nil {
 		t.Fatalf("an unusable tools folder stopped the boot: %v", err)
 	}

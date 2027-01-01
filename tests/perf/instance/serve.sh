@@ -52,11 +52,9 @@ setsid "$python" "$here/../synth/fake-gitea.py" --data "$inst/forge/forge.json" 
   --log "$logs/forge.jsonl" --churn "$inst/trigger/forge-churn.json" \
   >"$logs/forge.log" 2>&1 </dev/null &
 fpid=$!
-# KIRO_API_KEY is a placeholder so whoami reads signed in and the sign-in modal stays shut.
 env -i PATH="$inst/bin:$(dirname "$python"):/usr/local/bin:/usr/bin:/bin" HOME="$inst/home" \
   KIRO_HOME="$inst/home/.kiro" KIRO_CONFIG_DIR="$inst/config" KIRO_WORK_DIR="$inst/work" \
   LISTEN_ADDR="127.0.0.1:$port" TZ=Europe/Paris LANG=C.UTF-8 \
-  KIRO_API_KEY=perf-not-a-key MAROTTE_ALLOW_BRIDGE_ENV=KIRO_API_KEY \
   MAROTTE_TEST_GIT="$inst/bin/git" PERF_GIT_REAL="$real_git" PERF_GIT_LOG="$logs/git.jsonl" \
   FAKE_KIRO_LOG="$logs/fake-kiro.jsonl" FAKE_KIRO_TRIGGER_DIR="$inst/trigger" \
   FAKE_KIRO_RUNS="$inst/engine/fake-runs.json" FAKE_KIRO_INSPECT_DIR="$inst/engine/inspect" \
@@ -90,6 +88,9 @@ for _ in $(seq 1 900); do
   }
   # /api/test/sse exists only in the marotte_test build, so a release binary never reads ready.
   if sse=$(curl -sf --max-time 2 "http://127.0.0.1:$port/api/test/sse" 2>/dev/null) && grep -q '"clients"' <<<"$sse"; then
+    # A placeholder, so whoami reads signed in and the sign-in window stays shut.
+    curl -s -o /dev/null -X PUT -H "Origin: http://127.0.0.1:$port" -H 'Content-Type: application/json' \
+      -d '{"key":"perf-not-a-key"}' "http://127.0.0.1:$port/api/login/key"
     # The fixture's chats are older than its settings, so no agent starts before a person's yes, which only the page
     # gives. A build from before that question has no such route.
     tag=$(curl -s "http://127.0.0.1:$port/api/settings/sections" | "$python" -c 'import json, sys; print(json.load(sys.stdin)["tag"])' 2>/dev/null || true)

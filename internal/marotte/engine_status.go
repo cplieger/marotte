@@ -14,7 +14,7 @@ const (
 )
 
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
-// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut,
+// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut, EngineReasonAPIKey,
 // EngineReasonIdentityProvider or EngineReasonSecretStore.
 type EngineReason string
 
@@ -25,6 +25,8 @@ const (
 	EngineReasonAccountSwitch EngineReason = "account_switch"
 	// EngineReasonSignOut means the running engine was answered an account that has since been signed out.
 	EngineReasonSignOut EngineReason = "sign_out"
+	// EngineReasonAPIKey means another API key is saved than the running engine was started with.
+	EngineReasonAPIKey EngineReason = "api_key"
 	// EngineReasonIdentityProvider means the organization identity provider changed after the running engine began,
 	// so that engine can no longer save an organization sign-in.
 	EngineReasonIdentityProvider EngineReason = "identity_provider"
@@ -49,6 +51,8 @@ type EngineStatus struct {
 	// Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
 	// a trust change applies only at a restart.
 	Untrusted bool `json:"untrusted"`
+	// FlagsLeftOut: kiro-cli did not start with the flags of Settings (KeyACPArgs), so the ready engine runs without them.
+	FlagsLeftOut bool `json:"flags_left_out,omitempty"`
 }
 
 // ThroughputOff is why an engine started without the high throughput optimizations its setting asks for.

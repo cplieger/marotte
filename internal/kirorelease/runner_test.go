@@ -344,12 +344,12 @@ func TestRunner_ScreensCredentialShapedNames(t *testing.T) {
 	}
 	t.Setenv(KiroAPIKeyVar, "k-leak")
 	for name, tc := range map[string]struct {
-		allow map[string]struct{}
+		allow EnvAllow
 		want  string
 	}{
 		"no allowlist":             {want: ""},
-		"the key is allowlisted":   {allow: ParseEnvAllowlist(KiroAPIKeyVar), want: "k-leak"},
-		"another name allowlisted": {allow: ParseEnvAllowlist("GH_TOKEN"), want: ""},
+		"the key is allowlisted":   {allow: func(name string) bool { return name == KiroAPIKeyVar }, want: "k-leak"},
+		"another name allowlisted": {allow: func(name string) bool { return name == "GH_TOKEN" }, want: ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := &Runner{Path: func() string { return sh }, Allow: tc.allow}

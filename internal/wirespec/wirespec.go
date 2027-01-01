@@ -441,6 +441,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[auth.LoginResponse](),
 	// POST /api/login/choice's body: the pick for one of whoami's loginChoices.
 	wiregen.TypeRef[auth.LoginChoiceRequest](),
+	// PUT /api/login/key's body: the API key that signs in.
+	wiregen.TypeRef[auth.APIKeyRequest](),
 	wiregen.TypeRef[auth.LoginOptions](),
 	// The search replies embed textsearch.Tally, which wiregen flattens, so
 	// `scanned`/`matched`/`truncated` are REQUIRED on every one.

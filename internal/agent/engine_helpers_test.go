@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
@@ -78,9 +79,9 @@ func (s *fakeEngineSource) CLIPath() string {
 	return s.cliPath
 }
 
-func (*fakeEngineSource) Installed() <-chan struct{}    { return nil }
-func (*fakeEngineSource) Env() []string                 { return nil }
-func (*fakeEngineSource) EnvAllow() map[string]struct{} { return nil }
+func (*fakeEngineSource) Installed() <-chan struct{}     { return nil }
+func (*fakeEngineSource) Env() []string                  { return nil }
+func (*fakeEngineSource) EnvAllow() kirorelease.EnvAllow { return nil }
 
 // setCLIPath moves the kiro-cli the next spawn runs, as an install of a new version does.
 func (s *fakeEngineSource) setCLIPath(path string) {

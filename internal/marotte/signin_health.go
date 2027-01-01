@@ -29,8 +29,8 @@ const (
 	SignInCauseRejected SignInCause = "rejected"
 	// SignInCauseRefused: Kiro refused a credential marotte served (signed_out).
 	SignInCauseRefused SignInCause = "refused"
-	// SignInCauseAPIKeyRefused: Kiro refused the KIRO_API_KEY the engine signs in with (signed_out). marotte refuses
-	// every sign-in while the key is set, so only replacing it helps.
+	// SignInCauseAPIKeyRefused: Kiro refused the API key the engine signs in with (signed_out). marotte refuses
+	// every sign-in while one is saved, so only another key or its removal helps.
 	SignInCauseAPIKeyRefused SignInCause = "api_key_refused"
 )
 
@@ -64,8 +64,8 @@ const (
 	// SignInFailedRefusedReason is a turn's failure row once Kiro refused the sign-in itself.
 	SignInFailedRefusedReason = "Kiro sign-in failed: Kiro refused the sign-in. Sign in again, then send the message again."
 	// SignInAPIKeyCause is the api_key_refused cause, and SignInAPIKeyRemedy its remedy.
-	SignInAPIKeyCause  = "Kiro refused the KIRO_API_KEY marotte signs in with"
-	SignInAPIKeyRemedy = "Replace the key in marotte's environment, then restart marotte"
+	SignInAPIKeyCause  = "Kiro refused the API key marotte signs in with"
+	SignInAPIKeyRemedy = "Enter another key, or log out to use an account"
 	// SignInFailedAPIKeyReason is a turn's failure row once Kiro refused the API key.
 	SignInFailedAPIKeyReason = "Kiro sign-in failed: " + SignInAPIKeyCause + ". " + SignInAPIKeyRemedy + "."
 	// SignInFailedReason is a replayed turn's failure row, whose cause at the time is not known.

@@ -64,7 +64,7 @@ const SIGN_IN =
 const REFUSED =
   "Kiro sign-in failed: Kiro refused the sign-in. Sign in again, then send the message again.";
 const API_KEY =
-  "Kiro sign-in failed: Kiro refused the KIRO_API_KEY marotte signs in with. Replace the key in marotte's environment, then restart marotte.";
+  "Kiro sign-in failed: Kiro refused the API key marotte signs in with. Enter another key, or log out to use an account.";
 
 function sealed(turnID: string, seq: number, kind: Entry["kind"], payload: unknown): Entry {
   return {
@@ -220,7 +220,7 @@ describe("the sign-in failure row", () => {
   });
 });
 
-// The server refuses every sign-in while KIRO_API_KEY signs the engine in, whatever kind a replayed close carries.
+// The server refuses a sign-in with an account while an API key is saved, whatever kind a replayed close carries.
 describe("the sign-in failure row under an API key", () => {
   afterEach(() => {
     adoptAPIKeySignIn(false);

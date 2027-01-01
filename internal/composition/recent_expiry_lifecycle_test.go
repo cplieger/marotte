@@ -37,7 +37,6 @@ func TestBuild_StartsTheRecentlyClosedExpiry(t *testing.T) {
 		WorkDir:         mkdir(t, root, "work"),
 		Tools:           toolsRoot{dir: filepath.Join(root, "tools")},
 		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
-		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
 	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
 	chats, err := chattest.Open(t, cfg.ConfigDir)

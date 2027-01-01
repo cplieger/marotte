@@ -33,11 +33,11 @@ func newService(ctx context.Context, t testing.TB, opts ...Option) *Service {
 
 func serviceOn(ctx context.Context, t testing.TB, db *store.DB, opts ...Option) *Service {
 	t.Helper()
-	return New(ctx, on(t), db.Setup(), db.Keys(), testSubject, opts...)
+	return New(ctx, on(t), db.Setup(), db.Keys(), opts...)
 }
 
 func on(t testing.TB) *settings.Store {
-	return testsupport.Settings(t, `{"notifications_enabled": true}`)
+	return testsupport.Settings(t, `{"notifications_enabled": true, "vapid_subject": "`+testSubject+`"}`)
 }
 
 func statement(t *testing.T, db *store.DB, text string, args ...any) {
@@ -117,7 +117,7 @@ func TestAKeyThatDoesNotOpenMakesRoomForANewOne(t *testing.T) {
 	kept := savedKey(t, db)
 
 	var k keys = noKey{}
-	off := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
+	off := New(t.Context(), on(t), db.Setup(), swapped{&k})
 	if err := off.Reload(t.Context()); err == nil || savedKey(t, db) != kept {
 		t.Errorf("Reload without a key file = %v, and the saved key is %q; want it kept and read again", err, savedKey(t, db))
 	}
@@ -130,7 +130,7 @@ func TestAKeyThatDoesNotOpenMakesRoomForANewOne(t *testing.T) {
 		t.Errorf("the log says\n%s\nwant once what to do", said)
 	}
 	subscribed(t, off, firefoxDevice)
-	again := New(t.Context(), on(t), db.Setup(), swapped{&k}, testSubject)
+	again := New(t.Context(), on(t), db.Setup(), swapped{&k})
 	if again.publicKey() != off.publicKey() {
 		t.Error("the new key was not saved")
 	}
@@ -213,7 +213,7 @@ func TestPushIsOffWhileNothingCanBeReadOrSaved(t *testing.T) {
 			db := testsupport.SetupDB(t, Part)
 			d, k := &brokenDisk{file: db.Setup()}, keys(db.Keys())
 			at(d, &k)
-			s := New(t.Context(), on(t), d, k, testSubject)
+			s := New(t.Context(), on(t), d, k)
 			if s.publicKey() != "" {
 				t.Errorf("public key %q, want push off", s.publicKey())
 			}
@@ -227,7 +227,7 @@ func TestPushIsOffWhileNothingCanBeReadOrSaved(t *testing.T) {
 func TestADeviceThatIsNotSavedIsRefused(t *testing.T) {
 	db := testsupport.SetupDB(t, Part)
 	d := &brokenDisk{file: db.Setup()}
-	s := New(t.Context(), on(t), d, db.Keys(), testSubject)
+	s := New(t.Context(), on(t), d, db.Keys())
 	subscribed(t, s, chromeDevice)
 	d.save = errDisk
 	if err := s.Subscribe(marotte.PushSubscription{Endpoint: firefoxDevice}); !errors.Is(err, errNotSaved) {

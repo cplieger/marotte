@@ -200,8 +200,11 @@ func securityGroup() section {
 	g := newGroup("security", "Security", func(v *Values) *Security { return &v.Security }, Security{
 		WorkspaceTrust:        workspaceTrustTrusted,
 		AdditionalDirectories: []string{},
+		BrowseRoots:           []string{},
+		BridgeEnv:             []string{},
 	}, settingsapi.SectionEffect{Effect: settingsapi.Trusts, Fields: []string{
 		KeyWorkspaceTrust, KeyAdditionalDirectories, KeySecurityProfile, KeyBotAutoApprove, KeyBotsByAgents, KeySupervisedDefault,
+		KeyBrowseRoots, KeyBridgeEnv, KeyACPArgs, KeyToolCatalogURL,
 	}})
 	g.calls.SaveRight = rightPerson
 	return g

@@ -48,7 +48,7 @@ func listingsInOneDiscoveryInterval(t *testing.T, f gateFixture) (listed, presen
 	}
 	synctest.Test(t, func(t *testing.T) {
 		presence := push.NewPresence()
-		svc := push.New(t.Context(), set, db.Setup(), db.Keys(), "mailto:test@example.com", push.WithPresence(presence))
+		svc := push.New(t.Context(), set, db.Setup(), db.Keys(), push.WithPresence(presence))
 		defer svc.Close()
 		if f.subscribed {
 			svc.Subscribe(marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/gate"})

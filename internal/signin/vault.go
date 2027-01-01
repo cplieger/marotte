@@ -103,6 +103,7 @@ type slot struct {
 	attemptState AttemptState
 	attemptErr   string
 	decl         Declaration
+	key          slotKey
 	mu           sync.Mutex
 	attempt      uint64
 	// spawns counts EngineSpawned calls, so an answer to a replaced engine never sets basis.
@@ -153,6 +154,9 @@ func (s *slot) signOutPendingLocked() bool { return s.desired == nil && s.basis 
 
 func (s *slot) answerabilityLocked() Answerability {
 	switch {
+	case s.key.running != "":
+		// The engine never asks.
+		return Answerable
 	case s.effective == nil || s.effective.lapsed:
 		return NeedsSignIn
 	case s.unreachable:
@@ -192,6 +196,9 @@ type Vault struct {
 	queueMu      sync.Mutex
 	listenMu     sync.Mutex
 	notifyMu     sync.Mutex
+	// keyMu is held while a key is saved or read, so the file and the slot change in one order.
+	keyMu   sync.Mutex
+	keyBack func() bool
 }
 
 type config struct {
@@ -256,6 +263,9 @@ func open(lifetime context.Context, f file, k keys, cfg *config, backends ...Bac
 	}
 	if err := v.load(lifetime); err != nil {
 		slog.Error("sign-in: the saved sign-in cannot be read", "error", err)
+	}
+	if err := v.loadKeys(lifetime); err != nil {
+		slog.Error("sign-in: the saved API key cannot be read", "error", err)
 	}
 	for _, s := range v.slots {
 		s.answer = s.answerabilityLocked()
@@ -366,7 +376,7 @@ func (v *Vault) ReadingAccount(id BackendID) (gen uint64, ok bool) {
 	return held.gen, true
 }
 
-// EngineSpawned promotes the desired record to effective and clears basis, because a new engine
+// EngineSpawned promotes the desired record to effective and the saved API key to the running one, and clears basis, because a new engine
 // holds no cached credential. The engine owner calls it at each spawn before it computes the
 // fingerprint it records; it fires neither OnChange nor OnAnswerability.
 func (v *Vault) EngineSpawned(id BackendID) {
@@ -380,6 +390,7 @@ func (v *Vault) EngineSpawned(id BackendID) {
 		s.unreachable, s.failingSince = false, time.Time{}
 	}
 	s.effective = s.desired
+	s.key.running = v.wantedKeyLocked(s)
 	s.basis = nil
 	s.spawns++
 	s.answer = s.answerabilityLocked()

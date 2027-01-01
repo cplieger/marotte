@@ -333,6 +333,11 @@ export const ENUM_VALUES = {
   WhoamiState: ["signed_in", "signed_out", "unavailable"],
 } as const;
 
+/** APIKeyRequest is PUT /api/login/key's body. */
+export interface APIKeyRequest {
+  key: string;
+}
+
 /** AccountExtra is one grant of credits beside the plan's. */
 export interface AccountExtra {
   /** Name is what Kiro calls a bonus, "" for a bought pack. */
@@ -1551,6 +1556,17 @@ export interface EffectiveSettings {
    * settings.AgentDirs.Assess refuses stays listed and grants nothing.
    */
   additional_directories: string[];
+  /** BrowseRoots are more folders that the file browser shows, and no agent. */
+  browse_roots: string[];
+  /**
+   * BridgeEnv names variables of marotte's own environment that pass to kiro-cli, agent commands, git and ssh though
+   * their names look like a credential's.
+   */
+  bridge_env: string[];
+  /** ACPArgs are more flags for `kiro-cli acp`, separated by spaces. */
+  acp_args: string;
+  /** ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own. It applies when marotte restarts. */
+  tool_catalog_url: string;
   /** SupervisedDefault starts a new chat with its review gate on. */
   supervised_default: boolean;
   /** BotAutoApprove approves an automatic Bot turn's tool request once, instead of refusing it after its wait. */
@@ -1612,6 +1628,8 @@ export interface EffectiveSettings {
   notify_sign_in: boolean;
   notify_bot_rule: boolean;
   notify_bot_setup: boolean;
+  /** VapidSubject is the contact in the signature of each push, "" for marotte's own. */
+  vapid_subject: string;
   /**
    * HookStatusShown is kiro-cli's hooks.showStatus as its settings file holds it, default on,
    * which the transcript applies when it draws hook cards. Read-only here: the Experimental
@@ -1773,6 +1791,8 @@ export interface EngineStatus {
    * a trust change applies only at a restart.
    */
   untrusted: boolean;
+  /** FlagsLeftOut: kiro-cli did not start with the flags of Settings (KeyACPArgs), so the ready engine runs without them. */
+  flags_left_out?: boolean;
 }
 
 /**
@@ -7128,7 +7148,10 @@ export interface WhoamiResponse {
   /** LoginChoices is what a pending attempt waits for the user to pick, through POST /api/login/choice. */
   loginChoices?: LoginChoice[];
   loginAttempt?: number;
-  /** APIKey is true while KIRO_API_KEY signs the engine in: sign-in and sign-out answer 409, so the UI offers neither. */
+  /**
+   * APIKey is true while an API key is saved, which signs the engine in: sign-in and sign-out answer 409, so the UI
+   * offers neither.
+   */
   apiKey?: boolean;
 }
 

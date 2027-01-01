@@ -14,6 +14,7 @@ import {
   decodeWhoamiResponse,
 } from "./wire/decoders.gen.js";
 import type {
+  APIKeyRequest,
   LoginChoice,
   LoginChoiceRequest,
   LoginOptions,
@@ -339,6 +340,9 @@ export function initLoginModal(onLoggedIn: () => void): void {
   const ssoSubmit = byId<HTMLButtonElement>("modal-sso-submit");
   const providerInput = byId<HTMLInputElement>("modal-provider");
   const regionInput = byId<HTMLInputElement>("modal-region");
+  const keyForm = byId<HTMLDivElement>("modal-key-form");
+  const keyInput = byId<HTMLInputElement>("modal-api-key");
+  const keySubmit = byId<HTMLButtonElement>("modal-key-submit");
   const status = byId<HTMLDivElement>("modal-status");
   const modal = $.loginModal;
   holdUnsaved(
@@ -350,12 +354,53 @@ export function initLoginModal(onLoggedIn: () => void): void {
 
   freeBtn.addEventListener("click", () => {
     ssoForm.classList.add("hidden");
+    keyForm.classList.add("hidden");
     status.textContent = "Connecting…";
     doLogin({}, status, onLoggedIn);
   });
   ssoBtn.addEventListener("click", () => {
+    keyForm.classList.add("hidden");
     ssoForm.classList.toggle("hidden");
     status.textContent = "";
+  });
+
+  onModalClose(modal, () => {
+    keyInput.value = "";
+  });
+  byId<HTMLButtonElement>("modal-login-key").addEventListener("click", () => {
+    ssoForm.classList.add("hidden");
+    keyForm.classList.toggle("hidden");
+    status.textContent = "";
+    keyInput.focus();
+  });
+  const sendKey = (): void => {
+    const body: APIKeyRequest = { key: keyInput.value.trim() };
+    if (body.key === "") {
+      status.textContent = "Enter the API key";
+      return;
+    }
+    const signal = startLogin();
+    setLoginButtonsDisabled(true);
+    void apiWriteOrError("PUT", "/api/login/key", body, signal).then((r) => {
+      if (signal.aborted) {
+        return;
+      }
+      abortLogin();
+      if (!r.ok) {
+        status.textContent = loginStartError(r.status, r.error);
+        return;
+      }
+      keyInput.value = "";
+      status.textContent = "";
+      onLoggedIn();
+    });
+  };
+  keySubmit.addEventListener("click", sendKey);
+  keyInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      sendKey();
+    }
   });
 
   const submit = (): void => {

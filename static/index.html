@@ -548,6 +548,8 @@
             </nav>
           </header>
 
+          <p id="moved-variables" class="settings-panel-intro field-error hidden" role="status"></p>
+
           <div class="settings-panel" data-settings-panel="general">
             <div class="page-section" id="general-about-section">
               <h2 class="section-title">About</h2>
@@ -662,6 +664,16 @@
                       <span class="settings-save-status sr-only" data-save-status="notify_bot_rule" aria-live="polite"></span>
                     </div>
                     <p class="section-hint">When a Bot finishes a turn one of its rules started, or the turn after a run it launched. Off by default, because a Bot's rules can start a turn every few minutes.</p>
+                  </div>
+                </div>
+                <div class="section-option section-option-fixed">
+                  <div class="section-field">
+                    <div class="section-title-status-row">
+                      <label class="section-option-label" for="notify-contact">Contact address</label>
+                      <span class="settings-save-status sr-only" data-save-status="vapid_subject" aria-live="polite"></span>
+                    </div>
+                    <input type="text" id="notify-contact" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="mailto:you@example.com" aria-describedby="notify-contact-hint">
+                    <p class="section-hint" id="notify-contact-hint">Each push tells the browser maker's push service whom to write to about it. Enter an address that starts with <code>mailto:</code> or <code>https://</code>; empty, the default, names nobody. It counts with the next notification.</p>
                   </div>
                 </div>
                 <div class="section-option section-option-fixed">
@@ -1481,6 +1493,16 @@
                 <button type="button" id="tool-open-manifest" class="btn btn-small" aria-label="Open tools.json in the editor">tools.json</button>
                 <p class="section-hint">Changes install or remove tools when you save. An invalid file is refused.</p>
               </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="tool-catalog-url">Address of the tool catalog</label>
+                    <span class="settings-save-status sr-only" data-save-status="tool_catalog_url" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="tool-catalog-url" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="https://tools.example.com/catalog.json" aria-describedby="tool-catalog-url-hint">
+                  <p class="section-hint" id="tool-catalog-url-hint">Where marotte gets the list of tools it can install, such as your own copy of it. Empty, the default, is the tool-catalog project on GitHub. A change counts once marotte starts again.</p>
+                </div>
+              </div>
             </div>
 
             <div class="page-section" id="mcp-section">
@@ -1683,6 +1705,45 @@
                   <button id="agent-dirs-add" class="btn" type="submit" disabled>Add directory</button>
                   <output id="agent-dirs-error" class="rf-error"></output>
                 </form>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <h2 class="section-title">File browser</h2>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="browse-roots">Folders in the file browser</label>
+                    <span class="settings-save-status sr-only" data-save-status="browse_roots" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="browse-roots" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="/data, /srv/media" aria-describedby="browse-roots-hint">
+                  <p class="section-hint" id="browse-roots-hint">Folders of the container you can open in the file browser besides the workspace, the config folder and the uploads, separated by commas. They give the agent nothing. A change counts at once.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <h2 class="section-title">Start of the agent engine</h2>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="bridge-env">Variables that pass through</label>
+                    <span class="settings-save-status sr-only" data-save-status="bridge_env" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="bridge-env" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="BUILDKITE_AGENT_TOKEN" aria-describedby="bridge-env-hint">
+                  <p class="section-hint" id="bridge-env-hint">marotte keeps variables of its container that look like passwords, such as names ending in <code>_TOKEN</code>, from kiro-cli, the agent's commands, git and ssh. Name the ones they may read, separated by commas. kiro-cli gets them after the agent engine restarts.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="acp-args">Flags for kiro-cli</label>
+                    <span class="settings-save-status sr-only" data-save-status="acp_args" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="acp-args" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="-v" aria-describedby="acp-args-hint">
+                  <p class="section-hint" id="acp-args-hint">Added to <code>kiro-cli acp</code>, separated by spaces, after the agent engine restarts. When kiro-cli does not start with them, marotte leaves them out.</p>
+              <p class="section-hint field-error hidden" id="acp-args-left-out" role="status">kiro-cli did not start with these flags, so the agent engine runs without them. Change them to try again.</p>
+                </div>
               </div>
             </div>
           </div>
@@ -2282,11 +2343,17 @@
     <div class="modal-actions">
       <button type="button" id="modal-login-free" class="modal-btn"><span>Sign in</span><span class="modal-btn-sub">AWS Builder ID</span></button>
       <button type="button" id="modal-login-sso" class="modal-btn"><span>Sign in with SSO</span><span class="modal-btn-sub">Identity Center / Enterprise</span></button>
+      <button type="button" id="modal-login-key" class="modal-btn"><span>Use an API key</span><span class="modal-btn-sub">From your Kiro account</span></button>
     </div>
     <div id="modal-sso-form" class="hidden">
       <input id="modal-provider" class="modal-input" type="url" autocomplete="off" aria-label="Start URL" placeholder="Start URL, for example https://d-xxxxxxxxxx.awsapps.com/start">
       <input id="modal-region" class="modal-input" type="text" autocomplete="off" aria-label="Region" placeholder="Region, for example us-east-1">
       <button type="button" id="modal-sso-submit" class="modal-btn modal-btn-accent">Connect</button>
+    </div>
+    <div id="modal-key-form" class="hidden">
+      <input id="modal-api-key" class="modal-input" type="password" autocomplete="off" aria-label="API key" aria-describedby="modal-api-key-hint" placeholder="Kiro API key">
+      <p id="modal-api-key-hint" class="modal-hint">marotte stores the key encrypted and signs in to Kiro with it in place of an account, in every chat, Bot and workflow.</p>
+      <button type="button" id="modal-key-submit" class="modal-btn modal-btn-accent">Sign in with the key</button>
     </div>
     <div id="modal-status" class="modal-status"></div>
   </div>

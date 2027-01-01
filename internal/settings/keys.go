@@ -54,6 +54,12 @@ const (
 	KeyBotAutoApprove        = "bot_auto_approve"
 	KeyBotsByAgents          = "bots_by_agents_enabled"
 	KeySupervisedDefault     = "supervised_default"
+	KeyBrowseRoots           = "browse_roots"
+	KeyBridgeEnv             = "bridge_env"
+	KeyACPArgs               = "acp_args"
+	KeyToolCatalogURL        = "tool_catalog_url"
+
+	keyVapidSubject = "vapid_subject"
 )
 
 // The sections by which marotte deletes.

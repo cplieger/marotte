@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 )
@@ -20,9 +21,6 @@ type signinLink struct {
 	// claim is the newest engine generation's claim on the vault; nil with no vault.
 	claim   *laneClaim
 	backend signin.BackendID
-	// apiKey: the engine authenticates with an allowlisted API key, which KAS prefers over the host callback, so a
-	// vault change is never pending against the engine.
-	apiKey bool
 }
 
 // WithSignIn wires the sign-in vault and the backend the agent engine runs.
@@ -32,11 +30,19 @@ func WithSignIn(v *signin.Vault, backend signin.BackendID) Option {
 	}
 }
 
-// WithAPIKey records that an API key reaches the agent engine: a sign-in or a switch then marks no restart pending
-// and reloads no session, and the stored account applies again on an engine started without the key.
-func WithAPIKey(active bool) Option {
-	return func(h *Runtime) { h.signin.apiKey = active }
+// keyed reports that the running engine authenticates with the saved API key, which KAS prefers over the host callback,
+// so a change of the account is never pending against it.
+func (l signinLink) keyed() bool { return l.vault != nil && l.vault.EngineKey(l.backend) != "" }
+
+// env is what signs the next engine in beside its arguments. The vault has promoted the key by then (engineSpawned).
+func (l signinLink) env() []string {
+	if !l.keyed() {
+		return nil
+	}
+	return []string{kirorelease.KiroAPIKeyVar + "=" + l.vault.EngineKey(l.backend)}
 }
+
+func (l signinLink) apiKeyPending() bool { return l.vault != nil && l.vault.APIKeyPending(l.backend) }
 
 // spawnArgs are the backend declaration's SpawnArgs, the only source of the engine's authentication argv.
 func (l signinLink) spawnArgs() []string {
@@ -51,17 +57,17 @@ func (l signinLink) spawnArgs() []string {
 }
 
 func (l signinLink) accountPending() bool {
-	return !l.apiKey && l.vault != nil && l.vault.AccountPending(l.backend)
+	return l.vault != nil && !l.keyed() && l.vault.AccountPending(l.backend)
 }
 
 func (l signinLink) signOutPending() bool {
-	return !l.apiKey && l.vault != nil && l.vault.SignOutPending(l.backend)
+	return l.vault != nil && !l.keyed() && l.vault.SignOutPending(l.backend)
 }
 
 // readingAccount names the account an engine reading taken now describes, ok only when it is the signed-in one. With no
 // vault or with the API key the engine's account changes only with a restart, so every reading is the current one.
 func (l signinLink) readingAccount() (uint64, bool) {
-	if l.vault == nil || l.apiKey {
+	if l.vault == nil || l.keyed() {
 		return 0, true
 	}
 	return l.vault.ReadingAccount(l.backend)
@@ -77,7 +83,7 @@ func (a resendAccount) foreign(now resendAccount) bool { return a != "" && a != 
 // account is the account a prompt fails under now. With no vault or with the API key the engine's account changes
 // only with a restart, so it is one account.
 func (l signinLink) account() resendAccount {
-	if l.vault == nil || l.apiKey {
+	if l.vault == nil || l.keyed() {
 		return "engine"
 	}
 	id, ok := l.vault.Account(l.backend)
@@ -151,10 +157,9 @@ func (l signinLink) hostCallback(gen uint64, method string) (answer hostAnswer, 
 	}, true
 }
 
-// answerability reads whether the engine's credential ask can be answered, nil when the vault answers no ask: none is
-// wired, or the API key authenticates the engine.
+// answerability reads whether the engine's credential ask can be answered, nil with no vault.
 func (l signinLink) answerability() func() signin.Answerability {
-	if l.vault == nil || l.apiKey {
+	if l.vault == nil {
 		return nil
 	}
 	return func() signin.Answerability { return l.vault.Answerability(l.backend) }
@@ -169,7 +174,7 @@ func (l signinLink) signedOut() bool {
 // turnFailure is the failure row and kind of a turn opened at mark that the engine failed on its credential.
 func (l signinLink) turnFailure(mark uint64) (reason string, kind marotte.FailureKind) {
 	switch {
-	case l.apiKey:
+	case l.keyed():
 		return marotte.SignInFailedAPIKeyReason, marotte.FailureKindAPIKeyRefused
 	case l.asks.refusalFor(mark) == signin.RefusedUnreachable:
 		return marotte.SignInFailedUnreachableReason, marotte.FailureKindSignInUnreachable
@@ -184,7 +189,7 @@ const turnReprobeWait = 3 * time.Second
 // turnBlocked reports whether the vault holds the identity provider unreachable and one reprobe, bounded by
 // turnReprobeWait, found it still down; false when the vault answers no ask.
 func (l signinLink) turnBlocked(ctx context.Context) bool {
-	if l.vault == nil || l.apiKey || l.vault.Answerability(l.backend) != signin.ProviderUnreachable {
+	if l.vault == nil || l.keyed() || l.vault.Answerability(l.backend) != signin.ProviderUnreachable {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, turnReprobeWait)
@@ -194,7 +199,7 @@ func (l signinLink) turnBlocked(ctx context.Context) bool {
 
 // onAnswerability registers fn for every move of the engine backend's Answerability; none when answerability is nil.
 func (l signinLink) onAnswerability(fn func()) {
-	if l.vault == nil || l.apiKey {
+	if l.vault == nil {
 		return
 	}
 	l.vault.OnAnswerability(func(id signin.BackendID, _ signin.Answerability) {
@@ -204,14 +209,14 @@ func (l signinLink) onAnswerability(fn func()) {
 	})
 }
 
-// onChange registers fn for every committed sign-in edge of the engine's backend; none reaches an engine the API key
-// authenticates.
+// onChange registers fn for every committed sign-in edge of the engine's backend that reaches the running engine: with
+// an API key only a change of that.
 func (l signinLink) onChange(fn func(signin.Change)) {
-	if l.vault == nil || l.apiKey {
+	if l.vault == nil {
 		return
 	}
 	l.vault.OnChange(func(c signin.Change) {
-		if c.Backend == l.backend {
+		if c.Backend == l.backend && (c.APIKey || !l.keyed()) {
 			fn(c)
 		}
 	})

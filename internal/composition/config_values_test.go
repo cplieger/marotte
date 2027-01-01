@@ -33,15 +33,6 @@ func assertNone(t *testing.T, what, out string, forbidden ...string) {
 	}
 }
 
-func TestBrowseRoots_ReportsRejectedEntriesByPosition(t *testing.T) {
-	logs := captureDefaultLogger(t)
-	roots := browseRoots("/work", "/config", "/srv/a:rel-"+marker+"::/"+"/../"+":/srv/b")
-	if len(roots) != 5 {
-		t.Errorf("browseRoots() = %v, want the three mounts and two grants", roots)
-	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS", `"rejected":"2 (not absolute), 4 (root grant defeats the allow-list)"`)
-}
-
 func TestAbsDir_DoesNotLogTheValue(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -145,15 +136,6 @@ func TestValidateConfig_RefusalsOmitTheValues(t *testing.T) {
 			assertValueFree(t, "error", err.Error(), tc.wants...)
 		})
 	}
-}
-
-func TestBrowseRoots_UnopenableEntryIsNamedByItsPosition(t *testing.T) {
-	logs := captureDefaultLogger(t)
-	roots := browseRoots(t.TempDir(), t.TempDir(), ":rel:/missing-"+marker)
-	if _, err := filebrowse.New(filebrowse.Sensitive{}, roots); err != nil {
-		t.Fatalf("filebrowse.New() error = %v, want the standard mounts opened", err)
-	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS entry 3: lstat: no such file or directory")
 }
 
 func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {

@@ -159,7 +159,6 @@ func TestBuild_DoesNotWaitForTheStaleTempCleanup(t *testing.T) {
 		WorkDir:         mkdir(t, root, "work"),
 		Tools:           toolsRoot{dir: filepath.Join(root, "tools")},
 		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
-		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
 	cfg.BrowseRoots = []filebrowse.Root{{Dir: cfg.WorkDir, Label: "KIRO_WORK_DIR"}}
 	app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})

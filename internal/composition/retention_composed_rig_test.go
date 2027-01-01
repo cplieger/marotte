@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
@@ -98,10 +99,10 @@ func newSeamEngine(t *testing.T) *seamEngine {
 	return e
 }
 
-func (e *seamEngine) CLIPath() string             { return e.script }
-func (*seamEngine) Installed() <-chan struct{}    { return nil }
-func (*seamEngine) Env() []string                 { return nil }
-func (*seamEngine) EnvAllow() map[string]struct{} { return nil }
+func (e *seamEngine) CLIPath() string              { return e.script }
+func (*seamEngine) Installed() <-chan struct{}     { return nil }
+func (*seamEngine) Env() []string                  { return nil }
+func (*seamEngine) EnvAllow() kirorelease.EnvAllow { return nil }
 
 func kasKey(method, wf string) string {
 	k := strings.ReplaceAll(method, "/", "_")
@@ -269,10 +270,10 @@ func (e *seamEngine) called(t *testing.T, method, wf string) bool {
 // installingEngine is a managed install that never becomes active: the engine never starts.
 type installingEngine struct{}
 
-func (installingEngine) CLIPath() string               { return "" }
-func (installingEngine) Installed() <-chan struct{}    { return make(chan struct{}) }
-func (installingEngine) Env() []string                 { return nil }
-func (installingEngine) EnvAllow() map[string]struct{} { return nil }
+func (installingEngine) CLIPath() string                { return "" }
+func (installingEngine) Installed() <-chan struct{}     { return make(chan struct{}) }
+func (installingEngine) Env() []string                  { return nil }
+func (installingEngine) EnvAllow() kirorelease.EnvAllow { return nil }
 
 // seamLogs captures every log record; tests that read it cannot run in parallel.
 type seamLogs struct {

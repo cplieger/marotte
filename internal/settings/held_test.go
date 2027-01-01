@@ -20,6 +20,7 @@ import (
 const loose = `{
 	"chat_retention_days": 3, "prune_step_logs": true, "nightly_backup": true,
 	"workspace_trust": "trusted", "additional_directories": ["/srv/a"], "security_profile": "unrestricted", "bot_auto_approve": true, "bots_by_agents_enabled": true, "supervised_default": false,
+	"browse_roots": ["/tmp"], "bridge_env": ["A_TOKEN"], "acp_args": "-v", "tool_catalog_url": "https://example.com/c.json",
 	"content_collection_enabled": true,
 	"workflows_enabled": true, "chat_local_sessions_enabled": true, "rate_limit_retry_enabled": true
 }`

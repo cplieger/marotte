@@ -19,7 +19,7 @@ func TestRunner_AProgramSSHStartsGetsNoCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := NewRunner(kirorelease.ParseEnvAllowlist("KEPT_TOKEN")).Run(t.Context(), &Cmd{Bin: binSSH, Args: []string{"-F", config, "-G", "host"}})
+	out, err := NewRunner(func(name string) bool { return name == "KEPT_TOKEN" }).Run(t.Context(), &Cmd{Bin: binSSH, Args: []string{"-F", config, "-G", "host"}})
 	if err != nil || out.Exit != 0 {
 		t.Fatalf("ssh -G = %+v, %v", out, err)
 	}

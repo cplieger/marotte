@@ -26,7 +26,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	payload := map[string]string{"marotte": version.Build}
+	payload := map[string]any{"marotte": version.Build}
 	// The client opens the editable config files under it, so a moved KIRO_CONFIG_DIR is honoured.
 	if s.configDir != "" {
 		payload["config_dir"] = s.configDir
@@ -36,6 +36,9 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 			// As `kiro-cli --version` prints it, the line the install manager took v from.
 			payload["kiro_cli"] = kirorelease.Name + " " + v
 		}
+	}
+	if len(s.moved) > 0 {
+		payload["moved_variables"] = s.moved
 	}
 	httpserver.WriteJSON(w, payload)
 }

@@ -320,6 +320,11 @@ func (s *Store) Patch(ctx context.Context, who string, patch map[string]json.Raw
 			return nil, RefusedError{err}
 		}
 	}
+	if raw, ok := patch[KeyBrowseRoots]; ok {
+		if err = checkNewRoots(s.Chosen().BrowseRoots, raw); err != nil {
+			return nil, RefusedError{err}
+		}
+	}
 	err = s.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx, next *state) error {
 		changed = nil
 		for i, sec := range sections {

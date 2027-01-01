@@ -30,6 +30,23 @@ func repeats(key string, entries []string) error {
 	return nil
 }
 
+// checkNewRoots refuses a folder that is not there; one that went since it was saved does not hold the list up.
+func checkNewRoots(stored []string, raw json.RawMessage) error {
+	if err := checkBrowseRoots(KeyBrowseRoots, raw); err != nil {
+		return err
+	}
+	dirs, _ := decode[[]string](raw)
+	for i, dir := range dirs {
+		if slices.Contains(stored, dir) {
+			continue
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return entryError(KeyBrowseRoots, i, "marotte finds no folder there; mount it into the container first")
+		}
+	}
+	return nil
+}
+
 // AgentIgnoreFloor is sent to KAS whatever the user's list holds, so a trusted engine always
 // enforces a root `.kiroignore`; an untrusted one enforces no ignore file.
 const AgentIgnoreFloor = ".kiroignore"
