@@ -140,6 +140,22 @@ func TestAdditionalDirectory_PathOutsideEveryRootIsRefused(t *testing.T) {
 	}
 }
 
+// The agent can only pass the refusal on, so it says who can open the folder, and where. The card of an ask says the same
+// ahead of the answer.
+func TestOutsideFolders_TheRefusalSaysWhereAPersonOpensOne(t *testing.T) {
+	t.Parallel()
+	h, br, f, _ := extraRootHub(t)
+	outside := filepath.Join(canonDir(t, t.TempDir()), "plan.md")
+	if err := rootWrite(t, h, br, outside, "x"); err == nil || !strings.Contains(err.Error(), "Settings, Permissions, Additional directories") || !strings.Contains(err.Error(), outside) {
+		t.Errorf("a write = %v, want the path and where a person opens its folder", err)
+	}
+	for path, want := range map[string]bool{outside: true, filepath.Join(f.extra, "a.txt"): false, "a.txt": false} {
+		if got := h.inbound.OutsideFolders(t.Context(), "c1", "", path, true); got != want {
+			t.Errorf("OutsideFolders(%s) = %v, want %v", path, got, want)
+		}
+	}
+}
+
 func TestAdditionalDirectory_SymlinkOutOfItIsRefused(t *testing.T) {
 	t.Parallel()
 	h, br, f, _ := extraRootHub(t)

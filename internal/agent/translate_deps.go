@@ -84,7 +84,8 @@ func (rt *Runtime) translateRoles() *translate.Roles {
 		AppViews:      rt.mcpApps,
 		LocalSessions: localChildAdopter{rt: rt},
 		// The coordinator: a running job keeps the chat's session open.
-		Jobs: rt.coord,
+		Jobs:    rt.coord,
+		Folders: rt.inbound,
 	})
 }
 

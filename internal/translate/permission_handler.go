@@ -93,6 +93,7 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 	evt := marotte.NewEvent(marotte.EventPermissionNeeded, chatID, marotte.PermissionNeededPayload{
 		MCPTool:       mcpTool,
 		Consent:       consent,
+		Outside:       t.outside(ctx, chatID, req.SessionID, req.Meta.Kiro.ToolID, consent),
 		Command:       permissionCommand(req.Meta.Kiro.Command),
 		CreateSession: createSessionAsk(req.Meta.Kiro.CreateSession),
 		ToolCallID:    req.ToolCall.ToolCallID,
@@ -125,6 +126,18 @@ func (t *Translator) HandlePermissionRequest(ctx context.Context, chatID marotte
 		step.NodeID, title, len(files))
 	n.Ask = notice.AskKey(marotte.DecisionRequestID(evt.Payload))
 	t.push.Notify(ctx, chatID, &n)
+}
+
+// fileTools are kiro-cli's tools that reach a file through marotte, and whether each writes. Its searches read the disk
+// themselves.
+var fileTools = map[string]bool{
+	"read_file": false, "read_files": false, "read_code": false, "list_directory": false,
+	"fs_write": true, "fs_append": true, "str_replace": true, "edit_code": true, "delete_file": true,
+}
+
+func (t *Translator) outside(ctx context.Context, chatID marotte.ChatID, sessionID, tool string, c *marotte.PermissionConsent) bool {
+	write, file := fileTools[tool]
+	return file && c != nil && t.folders != nil && t.folders.OutsideFolders(ctx, chatID, sessionID, c.Resource, write)
 }
 
 // rejectionNote names the note a card offers with reject_once. KAS reads a note only on a tool

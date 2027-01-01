@@ -2971,6 +2971,7 @@ const arbModel = fc.letrec<{
       run_id: fc.string({ unit: "binary" }),
       node_id: fc.string({ unit: "binary" }),
       consent: tie("PermissionConsent"),
+      outside: fc.boolean(),
       command: tie("PermissionCommand"),
       create_session: tie("CreateSessionAsk"),
       always_allow_blocked: arbAlwaysAllowBlock,
