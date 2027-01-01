@@ -74,7 +74,7 @@ async function begin(label: string, after: () => void): Promise<void> {
         : details.length === 0
           ? "Nothing has to be entered again."
           : "Then these have to be entered again. What is saved of them now opens only with the key file from before.") +
-      (k.browsers > 0 ? " marotte forgets the browsers at once." : "") +
+      (k.browsers > 0 && !older ? " marotte forgets the browsers at once." : "") +
       ` When you still have that file, put it back at ${k.path} instead.`,
     ...(details.length === 0 ? {} : { details }),
     confirmLabel: label,

@@ -105,6 +105,7 @@ it("names a file from before by the day of the one it needs, and says what of it
     expect(dialog()?.innerText).toMatch(/saved since .*Mar.* has to be entered again/);
   });
   expect(dialog()?.querySelector("dl")).toBeNull();
+  expect(dialog()?.innerText).not.toContain("forgets the browsers");
   press("cancel");
   await vi.waitFor(() => {
     expect(dialog()).toBeNull();
