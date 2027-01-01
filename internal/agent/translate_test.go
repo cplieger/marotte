@@ -728,7 +728,7 @@ func TestSessionUpdateDoors_ReportAnUnnamedKind(t *testing.T) {
 			h.handleSessionUpdate(t.Context(), "c1", msg)
 		}},
 		{name: "run host door", feed: func(msg *marotte.RPCResponse) { h.handleRunStepFrame(t.Context(), "wf_1", msg) }},
-		{name: "engine lane", feed: func(msg *marotte.RPCResponse) { h.engineSessionUpdate(t.Context(), msg) }},
+		{name: "engine lane", feed: func(msg *marotte.RPCResponse) { h.engineSessionUpdate(t.Context(), fakeSourceOf(t, h).current(), msg) }},
 		{name: "observer pass", feed: h.observerUpdate},
 		{name: "run mutation peek", feed: func(msg *marotte.RPCResponse) { frameWorkflow(msg, noSteps) }},
 	}

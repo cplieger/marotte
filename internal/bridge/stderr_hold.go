@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -13,9 +15,23 @@ import (
 )
 
 const (
-	earlyExitMsg   = "kiro-cli exited before initialize; check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
-	earlyStderrMsg = "kiro-cli wrote to stderr before initialize; the text is not logged, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS if the engine misbehaves"
+	earlyExitMsg    = "kiro-cli exited before initialize; check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
+	earlyStderrMsg  = "kiro-cli wrote to stderr before initialize; the text is not logged, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS if the engine misbehaves"
+	startNoticesMsg = "kiro-cli wrote only its own start notices (workspace trust, sandbox or running as root) to stderr before initialize; the text is not logged"
 )
+
+// startNotices begin the lines kiro-cli 3.14.0 writes at every start they apply to, whatever its flags and NODE_OPTIONS
+// are; the last two are one notice.
+var startNotices = []string{
+	"workspace-trust: ",
+	"[sandbox] ",
+	"Warning: Kiro CLI is running as root.",
+	"Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges ",
+}
+
+func isStartNotice(line string) bool {
+	return line == "" || slices.ContainsFunc(startNotices, func(p string) bool { return strings.HasPrefix(line, p) })
+}
 
 // fdConn is a pipe end whose unread length the hold asks the kernel for (FIONREAD, which Linux names TIOCINQ).
 type fdConn interface {
@@ -46,11 +62,13 @@ type earlyStderr struct {
 	mu         sync.Mutex
 	// read counts bytes off the pipe in the same step as the read syscall, so answer's mark covers a chunk read but
 	// not yet passed to took.
-	read       int64
-	taken      int64
-	proved     int64
-	bytes      int
-	newlines   int
+	read     int64
+	taken    int64
+	proved   int64
+	bytes    int
+	newlines int
+	// unexpected is set by a held line that is none of kiro-cli's own start notices.
+	unexpected bool
 	holding    bool
 	midLine    bool
 	answered   bool
@@ -70,9 +88,19 @@ func (h *earlyStderr) hold(pipe fdConn, generation uint64) {
 	}
 }
 
+// attach wires lines, whose flag then runs under mu.
 func (h *earlyStderr) attach(lines stderrLines) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	flag := lines.flag
+	lines.flag = func(line []byte, hidden bool) {
+		if hidden && !isStartNotice(string(line)) {
+			h.unexpected = true
+		}
+		if flag != nil {
+			flag(line, hidden)
+		}
+	}
 	h.lines = lines
 }
 
@@ -196,7 +224,11 @@ func (h *earlyStderr) summarizeLocked() {
 
 func (h *earlyStderr) logCountsLocked() {
 	if h.bytes > 0 {
-		slog.Info(earlyStderrMsg, "source", "kiro_cli_stderr", "generation", h.generation,
+		msg := earlyStderrMsg
+		if !h.unexpected && !h.midLine {
+			msg = startNoticesMsg
+		}
+		slog.Info(msg, "source", "kiro_cli_stderr", "generation", h.generation,
 			"stderr_lines", h.lineCount(), "stderr_bytes", h.bytes)
 	}
 }

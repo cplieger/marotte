@@ -3,6 +3,7 @@ package bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -532,6 +533,36 @@ func TestNewSessionHandle_WaitsForASessionThatHasJustClosed(t *testing.T) {
 		close(first.closeDone)
 		if err := <-again; err != nil {
 			t.Errorf("a door after it = %v, want it open", err)
+		}
+	})
+}
+
+// A frame kiro-cli sends for a session after marotte let go of it reaches the engine lane, and Closed tells it from a
+// frame for a session marotte never held: from the Release on, before kiro-cli confirms the close, and after a Close.
+func TestEngineClosed_KnowsTheSessionsMarotteLetGoOf(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		shortenRelease(t, 100*time.Millisecond, []time.Duration{300 * time.Millisecond}, time.Hour)
+		k := newFakeKAS(t)
+		s := k.openedSession(nil)
+		if s.engine.Closed(s.id) {
+			t.Error("Closed = true for an open session")
+		}
+		s.Release()
+		if !s.engine.Closed(s.id) {
+			t.Error("Closed = false right after Release")
+		}
+		k.reply(k.nextMethod(methodSessionClose).ID, map[string]any{})
+		awaitSettled(t, s)
+		if !s.engine.Closed(s.id) || s.engine.Closed("sess_other") || s.engine.Closed("") {
+			t.Error("Closed after the settled close: want the released session and no other")
+		}
+		for i := range closedKept {
+			s.engine.lanesMu.Lock()
+			s.engine.noteClosedLocked(marotte.SessionID(fmt.Sprintf("sess_%d", i)))
+			s.engine.lanesMu.Unlock()
+		}
+		if s.engine.Closed(s.id) {
+			t.Errorf("Closed = true after %d later closes, want the oldest forgotten", closedKept)
 		}
 	})
 }

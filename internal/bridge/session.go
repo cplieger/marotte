@@ -663,6 +663,7 @@ func (s *Session) closed() bool {
 	if e.sessions[s.id] == s {
 		delete(e.sessions, s.id)
 	}
+	e.noteClosedLocked(s.id)
 	e.lanesMu.Unlock()
 	s.lane.close()
 	close(s.closeDone)

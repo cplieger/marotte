@@ -134,6 +134,9 @@ type Engine struct {
 	// cpuTicks is the engine's CPU-progress probe (engineCPU); a field so a test can stub it.
 	cpuTicks func() (ticks uint64, ok bool)
 	sessions map[marotte.SessionID]*Session
+	// closedIDs is a ring of the sessions marotte let go of last, for Closed; lanesMu guards it and closedNext.
+	closedIDs  [closedKept]marotte.SessionID
+	closedNext int
 	// envAllow re-permits names the credential screen would drop (kirorelease.ScreenEnv).
 	envAllow map[string]struct{}
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
