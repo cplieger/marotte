@@ -73,20 +73,29 @@ func (k *Keys) look(ctx context.Context, anew bool) (*sealed.Sealer, error) {
 	}
 	there := k.held.Sealer().KeyIDs() != (sealed.KeyIDs{})
 	fits, err := k.check(ctx)
-	switch {
-	case err != nil && there && !fits.Foreign && !anew: // the key may serve, and the next caller asks again
-		return k.held.Sealer(), nil
-	case err != nil && (anew || !fits.Foreign):
-		return nil, k.unsure(there, fmt.Errorf("the store cannot say whether something in it needs the key file %s (%w)", k.path, err))
-	case there && !fits.Foreign:
-		k.settled()
+	if misfit := k.misfit(&fits, err, there, anew); misfit != nil {
+		return nil, misfit
+	}
+	if there && !fits.Foreign {
+		k.settled(err == nil) // else the next caller asks again
 		return k.fitting(anew)
-	case fits.Foreign && !anew:
-		return nil, k.refuse(marotte.KeyForeign, fmt.Errorf("the key file %s is that of another installation, and what is saved encrypted opens with no other than its own. Put the right file back", k.path))
-	case fits.Sealed > 0 && !anew:
-		return nil, k.refuse(marotte.KeyMissing, fmt.Errorf("the key file %s is missing, and what is saved encrypted opens with no other. Put it back", k.path))
 	}
 	return k.begin(ctx, there, anew)
+}
+
+// misfit is why there is no key: the store said fits of the file, or the error asked. The caller holds mu.
+func (k *Keys) misfit(fits *sqlitestore.Key, asked error, there, anew bool) error {
+	switch {
+	case asked != nil && (anew || !there && !fits.Foreign):
+		return k.unsure(there, fmt.Errorf("the store cannot say whether something in it needs the key file %s (%w)", k.path, asked))
+	case anew:
+		return nil
+	case fits.Foreign:
+		return k.refuse(marotte.KeyForeign, fmt.Errorf("the key file %s is that of another installation, and what is saved encrypted opens with no other than its own. Put the right file back", k.path))
+	case !there && fits.Sealed > 0:
+		return k.refuse(marotte.KeyMissing, fmt.Errorf("the key file %s is missing, and what is saved encrypted opens with no other. Put it back", k.path))
+	}
+	return nil // with asked still open, the key that is there may serve
 }
 
 // open reads the key file, unless held is it. The caller holds mu.
@@ -124,13 +133,13 @@ func (k *Keys) begin(ctx context.Context, there, anew bool) (*sealed.Sealer, err
 		slog.Warn("the store does not know the name of its new key yet", "error", err) // the next caller asks again
 		return k.held.Sealer(), nil
 	}
-	k.settled()
+	k.settled(true)
 	return k.held.Sealer(), nil
 }
 
-// settled takes note that held is the right key. The caller holds mu.
-func (k *Keys) settled() {
-	k.known = true
+// settled takes note that held is the key to use, known when the store has said so. The caller holds mu.
+func (k *Keys) settled(known bool) {
+	k.known = known
 	k.fault.Store(marotte.KeyFine)
 }
 

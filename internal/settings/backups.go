@@ -95,7 +95,7 @@ func (st *state) backups(mayGo bool) (hour, nightly, byHand int) {
 		}
 		return int(n)
 	}
-	b := st.Values.Backups
+	b := st.Backups
 	return int(b.Hour), kept(backupsNightly, b.Nightly), kept(backupsByHand, b.ByHand)
 }
 
