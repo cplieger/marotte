@@ -43,9 +43,6 @@ vi.mock("./settings-tabs.js", () => ({
   getSessions: vi.fn(() => []),
   tabStatusFor: vi.fn(() => ""),
 }));
-vi.mock("./lazy-view.js", () => ({
-  loadView: vi.fn((_view: string, load: () => Promise<unknown>) => void load()),
-}));
 vi.mock("./git.js", () => ({ loadGitRepos: vi.fn(), refreshGitView: vi.fn() }));
 vi.mock("./files.js", () => ({
   showFilesTab: vi.fn(),
@@ -60,7 +57,6 @@ vi.mock("./web-view.js", () => ({
   releaseWebTab: vi.fn(),
 }));
 
-import { loadView } from "./lazy-view.js";
 import { get } from "./store.js";
 import { runLabelOf } from "./run-store.js";
 import { showDocsTab, refreshDocsView } from "./docs.js";
@@ -123,7 +119,7 @@ function register(dot: TabDotStatus | "" = ""): void {
     subagentShow: vi.fn<TabOpeners["subagent"]["show"]>(),
     subagentRefresh: vi.fn<TabOpeners["subagent"]["refresh"]>(),
     specShow: vi.fn<TabOpeners["spec"]["show"]>(),
-    specRefresh: vi.fn<TabOpeners["spec"]["refresh"]>(),
+    specRefresh: vi.fn<TabOpeners["spec"]["refresh"]>(() => Promise.resolve()),
     chatSelect: vi.fn<TabOpeners["chat"]["select"]>(),
     chatLoadFailed: vi.fn<TabOpeners["chat"]["loadFailed"]>(),
   };
@@ -154,26 +150,6 @@ beforeEach(() => {
   _resetTabOpenersForTest();
   vi.mocked(get).mockReturnValue(undefined);
   vi.mocked(runLabelOf).mockReturnValue("");
-});
-
-// --- A view's own module ---
-
-describe("the views whose module loads on demand", () => {
-  it.each(["settings", "git", "files", "web", "docs"] as const)(
-    "%s names its own view to every load, where a failure is shown",
-    (kind) => {
-      register();
-      vi.mocked(loadView).mockClear();
-      const spec = materializeTab(
-        subject({ kind, ref: kind === "files" || kind === "web" ? "/w/a" : "" }),
-      );
-      spec.onShow?.();
-      void spec.refresh?.(signal);
-      const views = vi.mocked(loadView).mock.calls.map(([view]) => view);
-      expect(views.length).toBeGreaterThan(0);
-      expect(new Set(views)).toEqual(new Set([spec.view]));
-    },
-  );
 });
 
 // --- Totality ---
@@ -407,11 +383,11 @@ describe("the injected behaviours receive the subject's ref", () => {
     expect(spies.chatShow).not.toHaveBeenCalled();
   });
 
-  // Only a chat can be left blank by a failed load; every other kind's loader paints its own
-  // placeholder and error row, so its refresh has nothing to wait on.
+  // These kinds' loaders are in the page already and paint their own placeholder and error row, so their refresh has
+  // nothing to wait on.
   it("a kind with its own placeholder resolves its refresh at once", async () => {
     register();
-    for (const kind of ["editor", "run", "spec", "subagent"] as const) {
+    for (const kind of ["editor", "run", "subagent"] as const) {
       const ref = kind === "subagent" ? "c-3/task-8" : "x";
       await expect(materializeTab(subject({ kind, ref })).refresh(signal)).resolves.toBeUndefined();
     }

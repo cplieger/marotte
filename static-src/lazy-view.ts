@@ -1,52 +1,37 @@
-// A view whose module loads on demand. A load that fails leaves the view empty, so the view then says so and offers a
-// Retry, which works: a browser asks for a module that failed to load anew.
+// A view whose module loads on demand, and what the view shows when its load failed with no tab to go back to.
 
 import { el } from "@cplieger/reactive";
 
+import { ActionError } from "./actions/index.js";
 import { queryEl } from "./dom.js";
 
-type Load = () => Promise<unknown>;
-
-const failed = new Map<string, Set<Load>>();
-
-/** Run `load` for the view `view` selects. While it fails, the view shows that in place of its content; Retry runs
- *  every load of this view that failed, in their order. */
-export function loadView(view: string, load: Load): void {
-  void load().then(
-    () => {
-      failed.delete(view);
-      show(view, null);
-    },
-    () => {
-      const loads = failed.get(view) ?? new Set();
-      failed.set(view, loads.add(load));
-      show(view, loadError(view));
-    },
-  );
-}
-
-function loadError(view: string): HTMLElement {
-  const button = el("button", { type: "button", className: "btn-small" }, "Retry");
-  button.addEventListener("click", () => {
-    const loads = failed.get(view) ?? [];
-    failed.delete(view);
-    for (const load of loads) {
-      loadView(view, load);
-    }
+/** `run` with the module, rejected as the network failure it is when the module did not arrive: a browser asks for it
+ *  anew at the next import, so the switch's own retries and its Retry can bring it. */
+export function withModule<M>(module: Promise<M>, run: (m: M) => void): Promise<void> {
+  return module.then(run, () => {
+    throw new ActionError("module did not load", { status: 0, code: "network" });
   });
-  return el(
-    "div",
-    { className: "list-empty view-load-error", role: "alert" },
-    el("span", {}, "This page could not be loaded. Check your connection and try again."),
-    button,
+}
+
+/** Show in place of the view `view` selects that it could not be loaded, with a Retry. */
+export function showViewLoadError(view: string, retry: () => void): void {
+  clearViewLoadError(view);
+  const button = el("button", { type: "button", className: "btn-small" }, "Retry");
+  button.addEventListener("click", retry);
+  const host = queryEl(view);
+  host?.classList.add("view-unloaded");
+  host?.append(
+    el(
+      "div",
+      { className: "list-empty view-load-error", role: "alert" },
+      el("span", {}, "This page could not be loaded. Check your connection and try again."),
+      button,
+    ),
   );
 }
 
-function show(view: string, error: HTMLElement | null): void {
+export function clearViewLoadError(view: string): void {
   const host = queryEl(view);
+  host?.classList.remove("view-unloaded");
   host?.querySelector(":scope > .view-load-error")?.remove();
-  host?.classList.toggle("view-unloaded", error !== null);
-  if (error !== null) {
-    host?.append(error);
-  }
 }

@@ -89,7 +89,7 @@ export interface TabViewSpec {
    *  error row); rejects with an `ActionError` only when the view would stay blank, painting
    *  nothing, and should stop loading when `signal` aborts. */
   readonly refresh: (signal: AbortSignal) => Promise<void>;
-  /** Paint the in-view failure for a refresh that rejected with no switch to revert. */
+  /** Paint the in-view failure for a refresh that rejected with no switch to revert, in place of lazy-view.ts's. */
   readonly onLoadFailed?: (() => void) | undefined;
   /** CLIENT-LOCAL teardown on close, identical on every device; the server's close does the rest.
    *  Deferred to the pending-op confirmation for this device's own close; immediate for a remote one. */
