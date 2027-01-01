@@ -348,6 +348,28 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	}
 }
 
+// While the person has not allowed it, an agent is told where they can, and nothing of how.
+func TestChatDocs_BotsFollowTheSwitch(t *testing.T) {
+	dir := t.TempDir()
+	g := New(Config{WorkDir: "/ws", ConfigDir: dir, ServerAddr: "127.0.0.1:9847"})
+	const where, how = "**Agents may set up Bots**", "bot_save"
+	if text := g.ChatDocs(t.Context())[0].Content; !strings.Contains(text, where) || strings.Contains(text, how) {
+		t.Errorf("with the switch off it says where it is %v and how to save %v, want the first alone", strings.Contains(text, where), strings.Contains(text, how))
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"bots_by_agents_enabled":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := g.ChatDocs(t.Context())[0].Content
+	for _, want := range []string{how, "base_version", "$KIRO_SESSION_ID", "/rules/test", "ask them first", `"start":true`, "127.0.0.1:9847/api/command"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("with it on the steering lacks %q", want)
+		}
+	}
+	if strings.Contains(text, where) {
+		t.Error("with it on it still sends the person to the switch")
+	}
+}
+
 // TestChatDocs_WritesNothing pins that the chat doc never touches the Kiro home:
 // a file there is read by every session on this HOME, which is the audience the
 // split exists to exclude.

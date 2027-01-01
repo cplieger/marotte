@@ -313,7 +313,7 @@ const chatSteeringName = "marotte"
 
 // ChatDocs renders the chat-only steering a chat session sends on its door, writing
 // nothing to disk (a file would reach every session on this HOME).
-func (g *Generator) ChatDocs(context.Context) []marotte.ClientSteeringDoc {
+func (g *Generator) ChatDocs(ctx context.Context) []marotte.ClientSteeringDoc {
 	g.mu.Lock()
 	forgeFn := g.forgeSnapshot
 	g.mu.Unlock()
@@ -324,11 +324,11 @@ func (g *Generator) ChatDocs(context.Context) []marotte.ClientSteeringDoc {
 	return []marotte.ClientSteeringDoc{{
 		Name:      chatSteeringName,
 		Inclusion: inclusionAlways,
-		Content:   g.renderChat(forges),
+		Content:   g.renderChat(forges, settings.BotsByAgents(ctx, g.configDir)),
 	}}
 }
 
-func (g *Generator) renderChat(forges ForgeSnapshot) string {
+func (g *Generator) renderChat(forges ForgeSnapshot, botsByAgents bool) string {
 	var b strings.Builder
 	b.WriteString("# Marotte chat\n\n")
 	b.WriteString("This session is a chat in marotte, the browser app the user is looking at. ")
@@ -338,6 +338,7 @@ func (g *Generator) renderChat(forges ForgeSnapshot) string {
 	writeUIGuide(&b, g.workDir, g.configDir)
 	writeAttachments(&b, marotte.DefaultUploadDir, g.workDir, g.configDir)
 	writeChatCapabilities(&b, g.serverAddr)
+	writeBots(&b, g.serverAddr, botsByAgents)
 	writeToolsEngine(&b, g.configDir, g.toolsDir, g.serverAddr)
 	return b.String()
 }
