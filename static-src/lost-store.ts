@@ -44,9 +44,9 @@ export function lostWays(): HTMLElement {
       el("strong", {}, "From a backup: "),
       "stop marotte, look at the list with ",
       command("store backups"),
-      ", bring one back with ",
-      command("store restore NAME"),
-      ", and start marotte.",
+      ", bring the newest of each of the two databases back with ",
+      command("store restore NAME NAME"),
+      ", and start marotte. One that you leave out starts empty.",
     ),
     fresh,
   );

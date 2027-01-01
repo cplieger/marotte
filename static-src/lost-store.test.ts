@@ -26,7 +26,7 @@ afterEach(() => {
 
 it("names the commands that bring a backup back", () => {
   expect(ways.textContent).toContain("marotte store backups");
-  expect(ways.textContent).toContain("marotte store restore NAME");
+  expect(ways.textContent).toContain("marotte store restore NAME NAME");
 });
 
 it("begins with nothing only after a yes that says what is gone", async () => {

@@ -34,8 +34,6 @@ const (
 	setupFile = "marotte"
 	// madeFile, in the config folder, says when a store was made (MadeAt). Without its files it is a sign that they are gone.
 	madeFile = "chats-made"
-	// beforeFile has the settings of a version from before the store, whose key is then no sign of a loss.
-	beforeFile = "config.json"
 )
 
 var (
@@ -46,6 +44,8 @@ var (
 	ErrNoSetup = errors.New("store: what was set up cannot be opened")
 	// ErrNotLost means that there is nothing to choose: the store is not one in the place of a lost one.
 	ErrNotLost = errors.New("marotte has its data")
+	// ErrBack means that other files lie in the place of the empty ones marotte began with, so the data can be back.
+	ErrBack = errors.New("the data may be back in its place")
 	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
 	ErrNoChat = errors.New("store: there is no such chat")
 )
@@ -119,9 +119,6 @@ func (d *DB) open(ctx context.Context) error {
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
 		set, err = sqlitestore.CreateAnew(ctx, d.cfg)
 		d.created = err == nil
-		if err == nil && set.Lost() && !isThere(d.madePath()) && isThere(filepath.Join(filepath.Dir(d.cfg.Dir), beforeFile)) {
-			err = set.StartFresh(ctx)
-		}
 	}
 	d.set = set
 	if err == nil && set.Lost() {
@@ -178,12 +175,26 @@ func (d *DB) LostText(ctx context.Context) (text string, left []string) {
 }
 
 // StartFresh is a person's word to begin with nothing. The files open at the next start. What Kiro kept until now can
-// belong to the chats that are gone, so the store counts as made now.
+// belong to the chats that are gone, so the store counts as made now. That is saved first: after a crash between the two
+// marotte would delete Kiro's sessions of those chats.
 func (d *DB) StartFresh(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.set == nil || !d.set.Lost() {
 		return ErrNotLost
+	}
+	for _, f := range d.cfg.Files {
+		db, err := d.set.DB(f.Name)
+		if err != nil {
+			return err
+		}
+		state, err := db.State(ctx)
+		if err != nil {
+			return err
+		}
+		if state.Gone {
+			return ErrBack
+		}
 	}
 	if err := writeMade(ctx, d.madePath(), time.Now()); err != nil {
 		return err

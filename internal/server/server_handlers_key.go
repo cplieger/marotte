@@ -55,6 +55,8 @@ func (s *Server) handleStartFresh(w http.ResponseWriter, r *http.Request) {
 	switch err := s.startFresh(r.Context()); {
 	case errors.Is(err, store.ErrNotLost):
 		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON("marotte has its data, so there is nothing to choose"))
+	case errors.Is(err, store.ErrBack):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON("the data may be back in its place, so nothing was changed; restart marotte to go on with it"))
 	case err != nil:
 		httpreply.ServerError(w, "marotte could not begin afresh; the server log says why", err)
 	default:

@@ -108,6 +108,21 @@ func TestLostStore_SaysSoUntilAPersonHasChosen(t *testing.T) {
 			}
 		})
 	})
+	t.Run("from the backup of one alone", func(t *testing.T) {
+		t.Parallel()
+		p, _ := lost(t)
+		for line := range strings.Lines(p.store(t, "backups")) {
+			if name, _, _ := strings.Cut(line, " "); strings.HasPrefix(name, "marotte-chats-") {
+				p.store(t, "restore", name)
+				break
+			}
+		}
+		p.serve(t, func(url string) {
+			if days, why := getDays(t, url), unhealthy(t, url); days != 7 || strings.Contains(why, "store_lost") {
+				t.Errorf("%d days, /healthz %s; want settings that start empty and no loss", days, why)
+			}
+		})
+	})
 	t.Run("from the backup", func(t *testing.T) {
 		t.Parallel()
 		p, before := lost(t)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -641,17 +642,45 @@ func TestOpen_ChatsThatAreGoneAreNotNew(t *testing.T) {
 }
 
 func TestOpen_WhatIsNoLoss(t *testing.T) {
-	for name, files := range map[string][]string{"nothing there": nil, "a version from before the store": {keyPath, beforeFile}} {
-		dir := t.TempDir()
-		for _, f := range files {
-			if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700), os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		d := open(t, dir)
-		if err := d.Err(); err != nil || d.Lost() || !d.Created() {
-			t.Errorf("%s: Err = %v, lost %v, created %v; want a new store", name, err, d.Lost(), d.Created())
-		}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600); err != nil { // of a version before the store
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	if err := d.Err(); err != nil || d.Lost() || !d.Created() {
+		t.Errorf("Err = %v, lost %v, created %v; want a new store", err, d.Lost(), d.Created())
+	}
+}
+
+// The disk was not mounted when marotte began, and is when a person presses "Start fresh" on the page from before.
+func TestStartFresh_LeavesDataThatIsBack(t *testing.T) {
+	dir := t.TempDir()
+	d := open(t, dir)
+	if err := errors.Join(d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)), d.Close(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	live, away := filepath.Join(dir, DirName), filepath.Join(dir, "away")
+	if err := os.Rename(live, away); err != nil {
+		t.Fatal(err)
+	}
+	d = open(t, dir)
+	made, err := os.ReadFile(filepath.Join(dir, madeFile))
+	if err != nil || !d.Lost() {
+		t.Fatalf("lost %v, %v; want a loss", d.Lost(), err)
+	}
+	if err := errors.Join(os.Rename(live, filepath.Join(dir, "empty")), os.Rename(away, live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.StartFresh(t.Context()); !errors.Is(err, ErrBack) {
+		t.Errorf("StartFresh = %v, want ErrBack", err)
+	}
+	if now, err := os.ReadFile(filepath.Join(dir, madeFile)); err != nil || !bytes.Equal(now, made) {
+		t.Errorf("%s = %q, %v; want %q as before", madeFile, now, err, made)
+	}
+	_ = d.Close(t.Context())
+	d = open(t, dir)
+	if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 1 || d.Lost() {
+		t.Errorf("after a restart: %d chats, %v, lost %v; want the one from before", len(heads), err, d.Lost())
 	}
 }
 
