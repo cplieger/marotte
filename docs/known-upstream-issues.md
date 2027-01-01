@@ -172,6 +172,8 @@ From kiro-cli 3.6.0, the result is kept for the next reply in two cases. kiro-cl
 
 Reported as [kirodotdev/Kiro#11857](https://github.com/kirodotdev/Kiro/issues/11857), closed as completed when kiro-cli 3.10.2 was the current release. The drops that remain are reported as [kirodotdev/Kiro#12839](https://github.com/kirodotdev/Kiro/issues/12839), open, and [kirodotdev/Kiro#12718](https://github.com/kirodotdev/Kiro/issues/12718), open. marotte labels the lost result "Workflow result not delivered" in the chat. While a workflow result waits beside your unread messages, marotte deletes them only all together, and that drops the result too. Ask the agent to check the run when it keeps waiting.
 
+The notice that a background job ended is lost in the same way. When a reply ends with an error while the notice waits, marotte tells the agent with your next message how the job ended and what it printed. When you delete or edit a message waiting beside the notice, it is lost: ask the agent to look at the job.
+
 ### Two finished runs with one name show no link to their run
 
 When a run the chat started finishes while the agent is replying, kiro-cli gives the agent a note about it. The chat shows the note with the run's name as a button that opens the run. kiro-cli names the run in the note only by its label, or by its workflow's name when it has no label. When two runs with the same name finish before the agent reads either note, both notes show without that button. The agent cannot tell from the notes which run finished. Its tools look a run up only by its ID, so after a compaction the agent may be unable to find the run a note names.
