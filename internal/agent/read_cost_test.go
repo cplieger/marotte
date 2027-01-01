@@ -70,6 +70,10 @@ func heldRev(h *Runtime) uint64 {
 	return c.revision.rev
 }
 
+// stepReads is how many reads of a step's transcript one measurement takes. The -race build's pools drop a quarter of
+// what they are given, so one read costs 29 to 82 KB: the cost of 201 moved by 6 % from run to run, over CostSlack.
+const stepReads = 2001
+
 // A step's transcript is read from that step's turns, so it costs the same on a longer run. Three times is enough to
 // show it: this run's log is really written and scanned, which takes a minute for ten times under -race.
 func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
@@ -85,7 +89,7 @@ func TestReadCost_StepTranscriptCostsTheStepNotTheRun(t *testing.T) {
 			cfg := testsupport.FixedLengthDir(t)
 			writeRunLog(t, cfg, "wf_1", run)
 			r := newRunLog(testsupport.ChatDB(t, cfg))
-			costs[scale] = testsupport.MeasureCost(201, func() {
+			costs[scale] = testsupport.MeasureCost(stepReads, func() {
 				if _, _, _, found, err := r.stepTurns(t.Context(), "wf_1", run.steps[0]); err != nil || !found {
 					t.Fatalf("stepTurns(%s) = found %v, err %v; want the step's turns", run.steps[0], found, err)
 				}
