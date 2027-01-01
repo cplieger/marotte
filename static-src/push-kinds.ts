@@ -13,6 +13,7 @@ export const KEYED_PUSH_KINDS: Readonly<
     | "notify_run_outcome"
     | "notify_sign_in"
     | "notify_bot_rule"
+    | "notify_bot_setup"
   >
 > = {
   agent_finished: "notify_agent_finished",
@@ -20,6 +21,7 @@ export const KEYED_PUSH_KINDS: Readonly<
   run_outcome: "notify_run_outcome",
   sign_in: "notify_sign_in",
   bot_rule: "notify_bot_rule",
+  bot_setup: "notify_bot_setup",
 };
 
 /** Each keyed kind's default (`pr_status` and `bot_rule` are OFF). A mirror the payload cannot
@@ -31,4 +33,5 @@ export const KEYED_PUSH_DEFAULTS: Readonly<Record<keyof typeof KEYED_PUSH_KINDS,
   run_outcome: true,
   sign_in: true,
   bot_rule: false,
+  bot_setup: true,
 };

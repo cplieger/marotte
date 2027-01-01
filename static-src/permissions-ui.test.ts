@@ -141,6 +141,26 @@ describe("the Unattended Bot turns switch", () => {
   });
 });
 
+describe("the switch for Bots set up by agents", () => {
+  it("seeds from bots_by_agents_enabled, PATCHes it and follows another device's write", async () => {
+    document.body.appendChild(checkbox("bots-by-agents-checkbox"));
+    initPermissionsUI(settingsPayload({ bots_by_agents_enabled: false }));
+    const box = byId<HTMLInputElement>("bots-by-agents-checkbox");
+    expect(box.checked).toBe(false);
+
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    await flush();
+    expect(mocks.patchSettings).toHaveBeenCalledWith(
+      { bots_by_agents_enabled: true },
+      { el: box, key: "bots_by_agents_enabled", on: true },
+    );
+
+    applyPermissionsPanel(settingsPayload({ bots_by_agents_enabled: false }));
+    expect(box.checked).toBe(false);
+  });
+});
+
 // Another device's settings reach the panel through applyPermissionsPanel.
 
 describe("the panel follows the settings as shown", () => {

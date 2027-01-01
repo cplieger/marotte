@@ -391,6 +391,7 @@ func TestSend_SetsTTLPerKind(t *testing.T) {
 		{marotte.PushKindRunOutcome, "3600"},
 		{marotte.PushKindSignIn, "3600"},
 		{marotte.PushKindBotRule, "3600"},
+		{marotte.PushKindBotSetup, "86400"},
 	}
 	covered := make(map[marotte.PushKind]bool, len(cases))
 	for _, tc := range cases {

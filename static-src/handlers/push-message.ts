@@ -19,6 +19,7 @@ const PUSH_KINDS: Readonly<Record<PushKind, true>> = {
   run_outcome: true,
   sign_in: true,
   bot_rule: true,
+  bot_setup: true,
 };
 
 function isPushKind(kind: string): kind is PushKind {

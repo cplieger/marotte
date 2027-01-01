@@ -316,6 +316,18 @@ func (d *DB) Children(ctx context.Context, chat string) (children []Child, err e
 	return children, err
 }
 
+// ChildOwner answers the chat of a sub-agent's session, found false when there is none.
+func (d *DB) ChildOwner(ctx context.Context, session string) (chat string, found bool, err error) {
+	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		chat, found, err = sqlitestore.One(ctx, tx, func(r *sql.Rows) (chat string, err error) {
+			err = r.Scan(&chat)
+			return chat, err
+		}, `select owner from logs where kind = 'child' and session = ? and gone = 0 and record is not null limit 1`, session)
+		return err
+	})
+	return chat, found, err
+}
+
 // ChildSessions answers the session of every sub-agent of any chat.
 func (d *DB) ChildSessions(ctx context.Context) (sessions []string, err error) {
 	err = d.read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {

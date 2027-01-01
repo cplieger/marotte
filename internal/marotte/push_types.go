@@ -48,6 +48,8 @@ const (
 	// PushKindBotRule fires when a Bot's automatic turn (a rule's prompt, or the wake after a run one launched) ends
 	// clean; a broken one is PushKindAgentFinished's.
 	PushKindBotRule PushKind = "bot_rule"
+	// PushKindBotSetup fires when an agent starts a Bot, or changes one that runs.
+	PushKindBotSetup PushKind = "bot_setup"
 )
 
 // pushKinds is the authoritative set of push notification kinds, from which PushKind.Valid()
@@ -60,6 +62,7 @@ var pushKinds = map[PushKind]struct{}{
 	PushKindRunOutcome:    {},
 	PushKindSignIn:        {},
 	PushKindBotRule:       {},
+	PushKindBotSetup:      {},
 }
 
 // Valid reports whether k is a known push notification kind.

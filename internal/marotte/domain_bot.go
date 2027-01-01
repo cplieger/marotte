@@ -57,6 +57,10 @@ type Bot struct {
 	Steering string `json:"steering,omitempty"`
 	// Rules are the Bot's rules in the user's order, each its spec beside the engine's status.
 	Rules []rule.Rule `json:"rules,omitempty"`
+	// MadeBy is the agent that set the Bot up before its start, and ChangedBy the one that changed it last since; a
+	// person's save takes ChangedBy away.
+	MadeBy    *BotAgent `json:"made_by,omitempty"`
+	ChangedBy *BotAgent `json:"changed_by,omitempty"`
 	// StartedAt is the unix ms of the first start; 0 is a draft.
 	StartedAt int64 `json:"started_at,omitempty"`
 	// ClosedAt is the unix ms the Bot's tab was closed; 0 while it is open.
@@ -68,6 +72,13 @@ type Bot struct {
 	RulesVersion int  `json:"rules_version,omitempty"`
 	Memory       bool `json:"memory"`
 	Paused       bool `json:"paused,omitempty"`
+}
+
+// BotAgent is the agent behind a save: its chat, the chat's name then, and when in unix ms.
+type BotAgent struct {
+	ChatID ChatID `json:"chat_id"`
+	Name   string `json:"name"`
+	At     int64  `json:"at"`
 }
 
 // BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it

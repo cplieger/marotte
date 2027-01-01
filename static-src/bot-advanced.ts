@@ -47,6 +47,7 @@ import { forgeRows } from "./forge-store.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_LEFT } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
+import { formatDateClock } from "./locale-time.js";
 import {
   catalogNotice,
   getCachedModels,
@@ -68,6 +69,7 @@ import { loadDefaultModel, savedDefaultModel } from "./settings.js";
 import { watchPaintedId, watchSession } from "./store.js";
 import { newOpID } from "./transport.js";
 import { holdUnsaved } from "./unsaved.js";
+import type { BotAgent } from "./wire/types.gen.js";
 
 const UNATTENDED =
   "Settings → Permissions → Unattended Bot turns decides what an automatic turn may approve.";
@@ -323,6 +325,8 @@ interface Refs {
   readonly notice: HTMLElement;
   readonly errors: HTMLElement;
   readonly changed: HTMLElement;
+  readonly madeBy: HTMLElement;
+  readonly changedBy: HTMLElement;
   readonly goal: HTMLTextAreaElement;
   readonly rules: RulesBlock;
   readonly memory: HTMLInputElement;
@@ -577,6 +581,8 @@ function paint(): void {
   r.notice.textContent = notice;
   r.notice.hidden = notice === "";
   drawImport(r, e, v.draft);
+  drawAgent(r.madeBy, "Made", e.setup?.bot?.made_by);
+  drawAgent(r.changedBy, "Changed", e.setup?.bot?.changed_by);
   if (v.draft) {
     r.fileRow.remove();
   } else if (r.thisBot.lastElementChild !== r.fileRow) {
@@ -653,6 +659,13 @@ function drawImport(r: Refs, e: Editor, draft: boolean): void {
     r.notes[f].textContent = text;
     r.notes[f].hidden = text === "";
   }
+}
+
+/** Say which agent `did` something to this Bot, in which chat and when. */
+function drawAgent(p: HTMLElement, did: string, by: BotAgent | undefined): void {
+  p.hidden = by === undefined;
+  p.textContent =
+    by === undefined ? "" : `${did} by an agent in “${by.name}”, ${formatDateClock(by.at)}`;
 }
 
 /** The store's press line with its buttons, keyed by what it shows. */
@@ -874,6 +887,8 @@ function build(root: HTMLElement): Refs {
       }),
     },
     thisBot: el("section", { className: "bot-adv-this", "aria-labelledby": "bot-adv-this-h" }),
+    madeBy: el("p", { className: "section-hint", hidden: true }),
+    changedBy: el("p", { className: "section-hint", hidden: true }),
     fileRow: el("div", { className: "bot-adv-field bot-adv-file" }),
     fileUnsaved: el("p", { id: "bot-adv-file-unsaved", className: "section-hint", hidden: true }),
     fileExport: el(
@@ -908,6 +923,8 @@ function build(root: HTMLElement): Refs {
   r.effort.setAttribute("aria-describedby", r.notes.effort.id);
   r.thisBot.append(
     el("h2", { className: "bot-adv-h", id: "bot-adv-this-h" }, "This Bot"),
+    r.madeBy,
+    r.changedBy,
     switchRow(
       r.memory,
       "Keep a memory file",

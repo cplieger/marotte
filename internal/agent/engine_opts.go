@@ -99,6 +99,8 @@ type sessionDocument struct {
 	profile string
 	// compactInstruction, autoCompactPct and autoCompactEnabled are the compaction policy every chat door sends.
 	compactInstruction string
+	// botsByAgents words what a chat's steering says of Bots.
+	botsByAgents       bool
 	dirEntries         []string
 	features           marotte.SessionFeatures // before any administrator lock
 	autoCompactPct     int
@@ -190,6 +192,7 @@ type sessionSettings struct {
 	Features               marotte.SessionFeatures `json:"features"`
 	AutoCompactPct         int                     `json:"auto_compact_pct"`
 	AutoCompaction         bool                    `json:"auto_compaction"`
+	BotsByAgents           bool                    `json:"bots_by_agents"`
 }
 
 // readSessionSettings is every session door's inputs, from the configDoc owner with the administrator locks applied
@@ -210,6 +213,7 @@ func (rt *Runtime) readSessionSettings(ctx context.Context) sessionSettings {
 		AutoCompactPct:         s.autoCompactPct,
 		AutoCompaction:         s.autoCompactEnabled,
 		CompactionInstructions: s.compactInstruction,
+		BotsByAgents:           s.botsByAgents,
 	}
 }
 

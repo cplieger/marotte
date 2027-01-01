@@ -107,6 +107,24 @@ func RuleTurnFinished(t Target, from *marotte.Caller, focus string) marotte.Noti
 	return build(marotte.PushKindBotRule, t, phraseResponseComplete, strings.Join(parts, separator))
 }
 
+// BotStarted is a Bot that the agent of the chat named chat started.
+func BotStarted(t Target, chat string) marotte.NotificationPayload {
+	return build(marotte.PushKindBotSetup, t, byAgent(chat)+" started this Bot", "")
+}
+
+// BotChanged is a running Bot whose setup that agent changed; fields are the parts it changed, in words.
+func BotChanged(t Target, chat string, fields []string) marotte.NotificationPayload {
+	what := strings.Join(fields, ", ")
+	if last := len(fields) - 1; last > 0 {
+		what = strings.Join(fields[:last], ", ") + " and " + fields[last]
+	}
+	return build(marotte.PushKindBotSetup, t, byAgent(chat)+" changed its "+what, "")
+}
+
+func byAgent(chat string) string {
+	return "An agent in \u201c" + clip(chat, titleRunes) + "\u201d"
+}
+
 // RuleNotDelivered is a Bot's rule whose prompt could not be handed to its chat after every try, with the last
 // refusal. It notifies under agent_finished: nobody watches an automatic prompt.
 func RuleNotDelivered(t Target, ruleName string, cause error) marotte.NotificationPayload {

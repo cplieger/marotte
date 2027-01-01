@@ -130,6 +130,16 @@ class PermissionsUIController {
         );
       });
     }
+    const agentCheckbox = maybeEl<HTMLInputElement>("bots-by-agents-checkbox");
+    if (agentCheckbox !== null) {
+      agentCheckbox.checked = initial.bots_by_agents_enabled;
+      agentCheckbox.addEventListener("change", () => {
+        void patchSettings(
+          { bots_by_agents_enabled: agentCheckbox.checked },
+          { el: agentCheckbox, key: "bots_by_agents_enabled", on: true },
+        );
+      });
+    }
     this.initAgentIgnoreUI(initial);
   }
 
@@ -141,6 +151,10 @@ class PermissionsUIController {
     const botCheckbox = maybeEl<HTMLInputElement>("bot-auto-approve-checkbox");
     if (botCheckbox !== null) {
       botCheckbox.checked = shown.bot_auto_approve;
+    }
+    const agentCheckbox = maybeEl<HTMLInputElement>("bots-by-agents-checkbox");
+    if (agentCheckbox !== null) {
+      agentCheckbox.checked = shown.bots_by_agents_enabled;
     }
     this.adoptIgnoreFiles(shown.agent_ignore_files);
   }

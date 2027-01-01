@@ -79,6 +79,12 @@ func (s *Store) child(ctx context.Context, chatID marotte.ChatID, session string
 	return decodeChild(session, record)
 }
 
+// SubagentOwner answers the chat of a sub-agent's session, found false when no chat has one of that id.
+func (s *Store) SubagentOwner(ctx context.Context, session string) (chatID marotte.ChatID, found bool, err error) {
+	id, found, err := s.db.ChildOwner(ctx, session)
+	return marotte.ChatID(id), found, err
+}
+
 // RecordSubagent saves chatID's record of child, merged over the one held: an empty field keeps its held value. It
 // answers the record as it is now. A chat with no record is refused (ErrChatNotFound, ErrTombstoned).
 func (s *Store) RecordSubagent(ctx context.Context, chatID marotte.ChatID, child *SubagentChild) (SubagentChild, error) {

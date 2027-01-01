@@ -332,6 +332,9 @@ type BotSaveCommand struct {
 	// Model and Effort go through the model pill's switch when they differ from BotSetup's; empty keeps it.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	// Session is the kiro-cli session of the agent that saves ($KIRO_SESSION_ID), which a program has to name; the page
+	// sends none.
+	Session string `json:"session,omitempty"`
 	// Rules is the Bot's whole rule list in the user's order; absent keeps the stored rules, empty deletes them.
 	Rules []BotRuleSave `json:"rules,omitempty"`
 	// BaseVersion is the Bot.SpecVersion the page loaded; another answers 409 bot_changed and saves nothing.

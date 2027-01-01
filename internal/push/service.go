@@ -259,6 +259,7 @@ var kindRegistry = []KindPref{
 	{marotte.PushKindRunOutcome, settings.KeyNotifyRunOutcome, settings.DefaultNotifyRunOutcome},
 	{marotte.PushKindSignIn, settings.KeyNotifySignIn, settings.DefaultNotifySignIn},
 	{marotte.PushKindBotRule, settings.KeyNotifyBotRule, settings.DefaultNotifyBotRule},
+	{marotte.PushKindBotSetup, settings.KeyNotifyBotSetup, settings.DefaultNotifyBotSetup},
 	{marotte.PushKindPermission, "", true},
 }
 

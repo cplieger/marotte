@@ -27,6 +27,7 @@ var _ translate.SubagentAppender = (*subagentLogs)(nil)
 
 // subagentStore is the chat store's child records and logs.
 type subagentStore interface {
+	SubagentOwner(ctx context.Context, session string) (chatID marotte.ChatID, found bool, err error)
 	RecordSubagent(ctx context.Context, chatID marotte.ChatID, child *chat.SubagentChild) (chat.SubagentChild, error)
 	OpenSubagentTurn(ctx context.Context, chatID marotte.ChatID, session string, spec *chat.TurnSpec) (*marotte.Entry, error)
 	AppendSubagentLate(ctx context.Context, chatID marotte.ChatID, session string, late *chat.LateResult) ([]*marotte.Entry, error)

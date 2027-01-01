@@ -322,6 +322,21 @@ describe("the page", () => {
     expect(buttons(page(), "Clear memory")).toHaveLength(1);
   });
 
+  it("says which agent made the Bot and which changed it last, and nothing of a person", async () => {
+    const at = new Date(2027, 0, 1, 14, 5).getTime();
+    const by = (name: string): { chat_id: string; name: string; at: number } => ({
+      chat_id: "c-1",
+      name,
+      at,
+    });
+    const bot = setupOf("active", [rule("R1", checkIn())]).bot!;
+    await openBotPage([rule("R1", checkIn())], {
+      bot: { ...bot, made_by: by("Plan <b>"), changed_by: by("Review") },
+    });
+    expect(page().innerText).toMatch(/Made by an agent in “Plan <b>”, .*(14:05|2:05)/);
+    expect(page().innerText).toMatch(/Changed by an agent in “Review”, .*(14:05|2:05)/);
+  });
+
   it("offers no View or Clear memory before the file exists", async () => {
     await openBotPage([rule("R1", checkIn())]);
     expect(field("Keep a memory file").checked).toBe(true);

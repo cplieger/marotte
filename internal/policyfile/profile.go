@@ -117,6 +117,25 @@ func Profiles() []Profile {
 	return out
 }
 
+// Narrower answers the one of two profiles under which a session does less without asking. Custom sends no presets, so it
+// lies below the whole ladder; an id that names no profile counts as Guarded.
+func Narrower(a, b string) string {
+	rank := func(id string) int {
+		if id == ProfileCustom {
+			return -1
+		}
+		return max(0, slices.IndexFunc(profiles, func(p Profile) bool { return p.ID == id }))
+	}
+	id := a
+	if rank(b) < rank(a) {
+		id = b
+	}
+	if _, known := ProfileFor(id); !known {
+		return ProfileGuarded
+	}
+	return id
+}
+
 // ProfileFor returns the profile with the given id, and whether it exists.
 //
 // Absence is reported in band rather than through a default, so each caller picks

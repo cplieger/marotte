@@ -35,6 +35,14 @@ func TestBuilders_titleIsTheTabAndBodyIsPhraseThenDetail(t *testing.T) {
 			PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindBotRule,
 			Title: "Fix the login bug", Body: "Response complete · Rule: Weekly questions · Asked the review queue",
 		}},
+		{"an agent started a Bot", BotStarted(chat, "Plan\nthe week"), marotte.NotificationPayload{
+			PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindBotSetup,
+			Title: "Fix the login bug", Body: "An agent in \u201cPlan the week\u201d started this Bot",
+		}},
+		{"an agent changed one thing", BotChanged(chat, "Plan", []string{"goal"}), marotte.NotificationPayload{
+			PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindBotSetup,
+			Title: "Fix the login bug", Body: "An agent in \u201cPlan\u201d changed its goal",
+		}},
 		{"a rule's turn finished without focus", RuleTurnFinished(chat, ruleCaller, " "), marotte.NotificationPayload{
 			PushSubject: marotte.ChatSubject("c1"), Kind: marotte.PushKindBotRule,
 			Title: "Fix the login bug", Body: "Response complete · Rule: Weekly questions",

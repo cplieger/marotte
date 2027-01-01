@@ -300,7 +300,7 @@ func commandCaller(r *http.Request, label string) *marotte.Caller {
 }
 
 // ownerCommands are the commands only marotte's page may send: each records a person's approval the agent cannot
-// proceed past, or changes a chat's or a Bot's guardrails (bot_save carries the Bot's supervised switch).
+// proceed past, or changes a chat's guardrails. bot_save asks for itself who may send it (agentOf).
 // user_input_response stays open because it gates nothing: kiro-cli advances on any answer, dismiss included.
 var ownerCommands = map[marotte.CommandType]struct{}{
 	marotte.CmdPermissionResponse:  {},
@@ -308,7 +308,6 @@ var ownerCommands = map[marotte.CommandType]struct{}{
 	marotte.CmdApproveSpecPhase:    {},
 	marotte.CmdSetSecurityProfile:  {},
 	marotte.CmdSetSupervisedMode:   {},
-	marotte.CmdBotSave:             {},
 }
 
 func isOwnerCommand(t marotte.CommandType) bool {

@@ -132,6 +132,7 @@ func botRecord(marker string) *marotte.Chat {
 		Bot: &marotte.Bot{
 			Goal: f.Goal, Steering: f.Steering, Memory: f.Memory, Rules: rules,
 			StartedAt: 11, ClosedAt: 12, SpecVersion: 13, RulesVersion: 14, Paused: true,
+			MadeBy: &marotte.BotAgent{ChatID: "c-1", Name: marker, At: 15}, ChangedBy: &marotte.BotAgent{ChatID: "c-2", Name: marker, At: 16},
 		},
 	}
 }
