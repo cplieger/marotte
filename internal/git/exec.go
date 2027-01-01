@@ -249,6 +249,8 @@ func gitExec(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		// messages, PR descriptions, branch names). Quoting stays reachable (quotes, newlines,
 		// controls), so no parser may drop its quote handling.
 		"-c", "core.quotePath=false",
+		// Each signature a log would check prints lines of its own among the commits.
+		"-c", "log.showSignature=false",
 	}, args...)
 	// argv[0] is an absolute systembin path, not the bare name: PATH can hold the toolbelt engine's
 	// link directory on the persistent volume, so a planted `git` would run as the server outside

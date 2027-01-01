@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -93,5 +96,44 @@ func TestHandleBranchCommits_PrefersOriginsBase(t *testing.T) {
 	want := []string{"add f"}
 	if code != http.StatusOK || !slices.Equal(got, want) {
 		t.Errorf("main..feature behind origin = %d %q, want 200 %q (local main lacks origin's \"second commit\")", code, got, want)
+	}
+}
+
+// A repository that shows signatures (log.showSignature) lists the same commits as any other, in both reads of the
+// history.
+func TestHistory_ShownSignaturesAreNoCommits(t *testing.T) {
+	keygen, err := exec.LookPath("ssh-keygen")
+	if err != nil {
+		t.Skip("ssh-keygen not available")
+	}
+	key := filepath.Join(t.TempDir(), "key")
+	if out, err := exec.CommandContext(t.Context(), keygen, "-q", "-t", "ed25519", "-N", "", "-f", key).CombinedOutput(); err != nil {
+		t.Fatalf("Setup: ssh-keygen: %v\n%s", err, out)
+	}
+	work := t.TempDir()
+	initFixtureRepo(t, work)
+	runGit(t, work, "config", "gpg.format", "ssh")
+	runGit(t, work, "config", "user.signingKey", key)
+	runGit(t, work, "config", "commit.gpgSign", "true")
+	runGit(t, work, "config", "log.showSignature", "true")
+	runGit(t, work, "switch", "-q", "-c", "feature")
+	writeCommit(t, work, "a.txt", "a\n", "add a")
+	if shown := strings.TrimSpace(runGitOut(t, work, "log", "-1", "--format=%s")); shown == "add a" {
+		t.Fatal("Setup: git shows no line about the signature, so this test would prove nothing")
+	}
+
+	if _, got := branchCommits(t, work, url.Values{"base": {"main"}}); !slices.Equal(got, []string{"add a"}) {
+		t.Errorf("branch commits = %q, want only add a", got)
+	}
+	rec := httptest.NewRecorder()
+	newTestHandler(t, work).handleLog(rec, httptest.NewRequest(http.MethodGet, "/api/git/log", nil))
+	var log struct {
+		Entries []string `json:"entries"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &log); err != nil {
+		t.Fatalf("unmarshal %q: %v", rec.Body.String(), err)
+	}
+	if len(log.Entries) != 2 {
+		t.Errorf("log entries = %q, want the two commits", log.Entries)
 	}
 }
