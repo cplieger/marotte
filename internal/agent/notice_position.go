@@ -41,9 +41,10 @@ func newReadBound(
 	}
 }
 
-// noticePosition is the read bound of the tab n names, read at raise; 0 for an ask notice and a subject naming no tab.
+// noticePosition is the read bound of the tab n names, read at raise; 0 for an ask notice, a subject naming no tab, and
+// a Bot an agent set up, which its transcript does not show, so having read that tells nothing.
 func (bc *bridgeCoordinator) noticePosition(ctx context.Context, n *marotte.NotificationPayload) uint64 {
-	if n.Ask != "" || bc.readBound == nil {
+	if n.Ask != "" || n.Kind == marotte.PushKindBotSetup || bc.readBound == nil {
 		return 0
 	}
 	kind, ref, ok := n.Tab()

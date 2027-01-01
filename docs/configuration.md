@@ -150,6 +150,12 @@ While the setting is on, each chat has its own **Messages between chats** switch
 
 **Chats can start chats**, the switch after **Search other chats**, lets the agent start a new chat in the same workspace with a task. It is off by default, as in kiro-cli. With it on, the agent asks first: the approval card shows the task and any agent, model or effort the agent asked for, and nothing starts until you allow it. The new chat opens in its own tab, named from its task, and its first message is the task, from the chat that started it, which a click opens. It starts with the permission profile, supervised mode and **Messages between chats** choice of the chat that started it. The two chats can message each other even with **Messages between chats** off, and the starting chat's tool card has an **Open chat** link. Closing the chat that started it leaves the new chat open and running. With every tab slot taken, the new chat still runs without a tab, the starting chat says so, and **History** lists it. The agent cannot start a chat in Plan, Autonomous or spec modes or from a workflow step, and kiro-cli limits each chat to 100 chats started over its life and a chain to two levels. A Bot never gets the tool. A change reaches a chat at its next message or when you open it.
 
+## Agents may set up Bots
+
+Whether an agent can set up a Bot is a setting, not a variable: **Agents may set up Bots** under **Permissions** in **Settings**, off by default. With it on, the agent in a chat can create, change and start Bots by itself. marotte tells it how, and to ask you first when you did not ask for a Bot. [Bots](features.md#bots) says what such a Bot may do and how you hear of it. A change counts at once in every chat.
+
+A program on the same machine can do this too: `GET /api/bots/guide?chat=<id>`, with the ID of the chat it works for, answers the whole way as text with examples, or where you can allow it. The Bot is recorded as made by that chat, and limited by that chat's security profile and **Supervised**. While the setting is off, `bot_save` is refused with `403` and the reason `owner_only`. [Security](hardening.md#who-can-reach-it) says what this does not protect against.
+
 ## Knowledge index settings
 
 Five rows under **Knowledge base search** on the **General** tab in **Settings** shape how kiro-cli indexes the folders you add under **Knowledge bases**, whether or not the search is on. Each starts at kiro-cli's own default, and a change applies after the agent engine restarts.

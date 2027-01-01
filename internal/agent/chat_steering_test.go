@@ -24,7 +24,12 @@ func TestChatSteeringReachesBothChatVerbsAndNotAnObserver(t *testing.T) {
 			h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs)
 			cs.wire(h)
 			t.Cleanup(func() { shutdownHub(t, h) })
-			h.SetChatSteering(func(context.Context) []marotte.ClientSteeringDoc { return sentinel })
+			h.SetChatSteering(func(id marotte.ChatID, isBot bool) []marotte.ClientSteeringDoc {
+				if id != "c1" || isBot {
+					t.Errorf("rendered for %q, a Bot %v; want the chat", id, isBot)
+				}
+				return sentinel
+			})
 			_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Name = "A"
 				c.ACPSessionID = tc.session
@@ -60,7 +65,7 @@ func TestChatSteeringReachesBothChatVerbsAndNotAnObserver(t *testing.T) {
 		h := newRuntimeOn(context.Background(), "/tmp/work", src, cs)
 		cs.wire(h)
 		t.Cleanup(func() { shutdownHub(t, h) })
-		h.SetChatSteering(func(context.Context) []marotte.ClientSteeringDoc { return sentinel })
+		h.SetChatSteering(func(marotte.ChatID, bool) []marotte.ClientSteeringDoc { return sentinel })
 
 		if err := h.engine.observe(t.Context(), nil, nil, func(context.Context, engineSession) error { return nil }); err != nil {
 			t.Fatalf("observer pass: %v", err)

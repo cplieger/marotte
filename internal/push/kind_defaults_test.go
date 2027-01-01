@@ -22,6 +22,7 @@ func TestKindRegistry_DefaultsMatchEffectiveDefaults(t *testing.T) {
 		settings.KeyNotifyRunOutcome:    eff.NotifyRunOutcome,
 		settings.KeyNotifySignIn:        eff.NotifySignIn,
 		settings.KeyNotifyBotRule:       eff.NotifyBotRule,
+		settings.KeyNotifyBotSetup:      eff.NotifyBotSetup,
 	}
 
 	var keyed int

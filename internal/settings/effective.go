@@ -68,6 +68,7 @@ const (
 	DefaultNotifyRunOutcome    = true
 	DefaultNotifySignIn        = true
 	DefaultNotifyBotRule       = false
+	DefaultNotifyBotSetup      = true
 )
 
 // defaultHighThroughput is ON because the flags carry 3 to 4 times the prompt load on one engine.
@@ -144,6 +145,7 @@ func EffectiveDefaults() marotte.EffectiveSettings {
 		NotifyRunOutcome:    DefaultNotifyRunOutcome,
 		NotifySignIn:        DefaultNotifySignIn,
 		NotifyBotRule:       DefaultNotifyBotRule,
+		NotifyBotSetup:      DefaultNotifyBotSetup,
 		// Everything else is its zero value deliberately (an automatic Bot turn's auto-approve fails closed).
 	}
 }
@@ -174,6 +176,13 @@ func MCPWaitForReady(ctx context.Context, configDir string) (on, readable bool) 
 // value that is not a boolean, answers the default, on.
 func NightlyBackup(ctx context.Context, configDir string) bool {
 	on, _ := fieldOr(ctx, configDir, KeyNightlyBackup, defaultNightlyBackup)
+	return on
+}
+
+// BotsByAgents reports whether an agent may set up Bots; a config.json that cannot be read, or a value that is not a
+// boolean, answers the default, no.
+func BotsByAgents(ctx context.Context, configDir string) bool {
+	on, _ := fieldOr(ctx, configDir, KeyBotsByAgents, false)
 	return on
 }
 
@@ -248,6 +257,8 @@ func effectiveSetters(out *marotte.EffectiveSettings) map[string]func(json.RawMe
 		KeyNotifyBotRule:        func(r json.RawMessage) error { return decodeInto(&out.NotifyBotRule, r) },
 		KeySupervisedDefault:    func(r json.RawMessage) error { return decodeInto(&out.SupervisedDefault, r) },
 		KeyBotAutoApprove:       func(r json.RawMessage) error { return decodeInto(&out.BotAutoApprove, r) },
+		KeyBotsByAgents:         func(r json.RawMessage) error { return decodeInto(&out.BotsByAgents, r) },
+		KeyNotifyBotSetup:       func(r json.RawMessage) error { return decodeInto(&out.NotifyBotSetup, r) },
 		KeyDebugLogs:            func(r json.RawMessage) error { return decodeInto(&out.DebugLogs, r) },
 		KeySpecPlanning: func(r json.RawMessage) error {
 			return decodeChecked(&out.SpecPlanning, r, KeySpecPlanning, ValidSpecPlanning)

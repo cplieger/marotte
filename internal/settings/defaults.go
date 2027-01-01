@@ -44,6 +44,7 @@ const (
 	KeyNotifyRunOutcome    = "notify_run_outcome"
 	KeyNotifySignIn        = "notify_sign_in"
 	KeyNotifyBotRule       = "notify_bot_rule"
+	KeyNotifyBotSetup      = "notify_bot_setup"
 	KeySupervisedDefault   = "supervised_default"
 
 	// KeySecurityProfile is the stored policyfile profile id new chats and observer passes open with while it names a
@@ -54,6 +55,10 @@ const (
 	// unattended budget; a rule's prompt can carry text other people wrote. Off by default, its own switch: unattended consent must be
 	// chosen, not inherited.
 	KeyBotAutoApprove = "bot_auto_approve"
+
+	// KeyBotsByAgents lets an agent in a chat create, change and start Bots. Off by default: a Bot goes on by itself
+	// after the chat is closed.
+	KeyBotsByAgents = "bots_by_agents_enabled"
 
 	// KeyKnowledgeEnabled reaches the agent per spawn under _meta.kiro.settings; it defaults TRUE.
 	KeyKnowledgeEnabled  = "knowledge_enabled"
@@ -245,8 +250,10 @@ var KnownKeys = map[string]struct{}{
 	KeyNotifyRunOutcome:         {},
 	KeyNotifySignIn:             {},
 	KeyNotifyBotRule:            {},
+	KeyNotifyBotSetup:           {},
 	KeySupervisedDefault:        {},
 	KeyBotAutoApprove:           {},
+	KeyBotsByAgents:             {},
 	KeySecurityProfile:          {},
 	KeySettingsEpoch:            {},
 	KeySettingsRevision:         {},
@@ -260,6 +267,8 @@ var ownerKeys = map[string]struct{}{
 	KeySecurityProfile: {},
 	// Unattended approval of an automatic Bot turn's tool requests.
 	KeyBotAutoApprove: {},
+	// Whether an agent may set up and start Bots.
+	KeyBotsByAgents: {},
 	// Whether a new chat starts with its review gate on.
 	KeySupervisedDefault: {},
 	// The directories beyond the workspace an agent may read and write.

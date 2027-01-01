@@ -86,7 +86,7 @@ export type PreviewHintSource = "meta" | "viewport";
 
 export type PreviewPreset = "phone" | "tablet" | "desktop";
 
-export type PushKind = "agent_finished" | "permission" | "pr_status" | "run_outcome" | "sign_in" | "bot_rule";
+export type PushKind = "agent_finished" | "permission" | "pr_status" | "run_outcome" | "sign_in" | "bot_rule" | "bot_setup";
 
 export type ReadOnlyReason = "tool_output" | "global_steering";
 
@@ -260,7 +260,7 @@ export const ENUM_VALUES = {
   PressOutcome: ["fired", "queued", "skipped", "failed"],
   PreviewHintSource: ["meta", "viewport"],
   PreviewPreset: ["phone", "tablet", "desktop"],
-  PushKind: ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule"],
+  PushKind: ["agent_finished", "permission", "pr_status", "run_outcome", "sign_in", "bot_rule", "bot_setup"],
   ReadOnlyReason: ["tool_output", "global_steering"],
   ReadState: ["ready", "unavailable"],
   RefusalCode: ["changed", "too_large", "binary", "invalid_file_id"],
@@ -596,6 +596,13 @@ export interface Bot {
   steering?: string;
   /** Rules are the Bot's rules in the user's order, each its spec beside the engine's status. */
   rules?: Rule[];
+  /**
+   * MadeBy is the agent that set the Bot up before its start. ChangedBy is the one that saved it last, with the same At
+   * when that was the save that made it; while it is there no request is approved unattended, and a person's save
+   * takes it away.
+   */
+  made_by?: BotAgent;
+  changed_by?: BotAgent;
   /** StartedAt is the unix ms of the first start; 0 is a draft. */
   started_at?: number;
   /** ClosedAt is the unix ms the Bot's tab was closed; 0 while it is open. */
@@ -609,6 +616,13 @@ export interface Bot {
   rules_version?: number;
   memory: boolean;
   paused?: boolean;
+}
+
+/** BotAgent is the agent behind a save: its chat, the chat's name then, and when in unix ms. */
+export interface BotAgent {
+  chat_id: string;
+  name: string;
+  at: number;
 }
 
 /** BotEngine is the rule engine's in-memory facts on one Bot, times in unix ms. */
@@ -1605,6 +1619,7 @@ export interface EffectiveSettings {
   notify_run_outcome: boolean;
   notify_sign_in: boolean;
   notify_bot_rule: boolean;
+  notify_bot_setup: boolean;
   /**
    * SupervisedDefault seeds newly created chats; BotAutoApprove decides an automatic Bot turn's permission ask at
    * its deadline, fail-closed by decision. DebugLogs raises the log level; all three default off. SpecPlanningAskFirst,
@@ -1625,6 +1640,8 @@ export interface EffectiveSettings {
   chat_local_sessions_enabled: boolean;
   supervised_default: boolean;
   bot_auto_approve: boolean;
+  /** BotsByAgents lets an agent create, change and start Bots, default off. */
+  bots_by_agents_enabled: boolean;
   debug_logs: boolean;
   /** HighThroughput starts the agent engine with the high throughput Node.js flags, default on. */
   high_throughput_optimizations: boolean;

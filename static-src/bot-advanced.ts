@@ -47,6 +47,7 @@ import { forgeRows } from "./forge-store.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_CHEVRON_LEFT } from "./icons.js";
 import { announce } from "./legacy-ui/announce.js";
+import { formatDateClock } from "./locale-time.js";
 import {
   catalogNotice,
   getCachedModels,
@@ -68,7 +69,10 @@ import { loadDefaultModel, savedDefaultModel } from "./settings.js";
 import { watchPaintedId, watchSession } from "./store.js";
 import { newOpID } from "./transport.js";
 import { holdUnsaved } from "./unsaved.js";
+import type { BotAgent } from "./wire/types.gen.js";
 
+/** Beside the line of an agent's save, while Unattended Bot turns is on. */
+const AGENT_SAVED = "Save it yourself to let it use Unattended Bot turns.";
 const UNATTENDED =
   "Settings → Permissions → Unattended Bot turns decides what an automatic turn may approve.";
 const WORKFLOWS_OFF = "Workflows are off in Settings, so this Bot can't hand work to a workflow.";
@@ -323,6 +327,9 @@ interface Refs {
   readonly notice: HTMLElement;
   readonly errors: HTMLElement;
   readonly changed: HTMLElement;
+  readonly madeBy: HTMLElement;
+  readonly changedBy: HTMLElement;
+  readonly agentSaved: HTMLElement;
   readonly goal: HTMLTextAreaElement;
   readonly rules: RulesBlock;
   readonly memory: HTMLInputElement;
@@ -511,9 +518,13 @@ function paint(): void {
   const busy = e.save.kind === "sending" || e.save.kind === "unknown";
   const held = e.conflicts.size > 0 || e.invalid.size > 0;
   const n = v.draft ? 0 : unsavedCount(e);
+  const approvable =
+    !v.draft &&
+    e.setup?.bot?.changed_by !== undefined &&
+    shownSettingsSignal.value?.bot_auto_approve === true;
   r.back.href = buildPath({ kind: "chat", id: v.id });
   r.save.hidden = v.draft;
-  r.save.disabled = waiting || busy || held || n === 0;
+  r.save.disabled = waiting || busy || held || (n === 0 && !approvable);
   r.unsaved.textContent = n === 0 ? "" : `${String(n)} unsaved ${n === 1 ? "change" : "changes"}`;
   r.create.hidden = !v.draft;
   const typed = f.goal.trim() !== "";
@@ -577,6 +588,11 @@ function paint(): void {
   r.notice.textContent = notice;
   r.notice.hidden = notice === "";
   drawImport(r, e, v.draft);
+  const made = e.setup?.bot?.made_by;
+  const last = e.setup?.bot?.changed_by;
+  drawAgent(r.madeBy, "Made", made);
+  drawAgent(r.changedBy, "Changed", last?.at === made?.at ? undefined : last);
+  r.agentSaved.hidden = !approvable;
   if (v.draft) {
     r.fileRow.remove();
   } else if (r.thisBot.lastElementChild !== r.fileRow) {
@@ -653,6 +669,13 @@ function drawImport(r: Refs, e: Editor, draft: boolean): void {
     r.notes[f].textContent = text;
     r.notes[f].hidden = text === "";
   }
+}
+
+/** Say which agent `did` something to this Bot, in which chat and when. */
+function drawAgent(p: HTMLElement, did: string, by: BotAgent | undefined): void {
+  p.hidden = by === undefined;
+  p.textContent =
+    by === undefined ? "" : `${did} by an agent in “${by.name}”, ${formatDateClock(by.at)}`;
 }
 
 /** The store's press line with its buttons, keyed by what it shows. */
@@ -874,6 +897,9 @@ function build(root: HTMLElement): Refs {
       }),
     },
     thisBot: el("section", { className: "bot-adv-this", "aria-labelledby": "bot-adv-this-h" }),
+    madeBy: el("p", { className: "section-hint", hidden: true }),
+    changedBy: el("p", { className: "section-hint", hidden: true }),
+    agentSaved: el("p", { className: "section-hint", hidden: true }, AGENT_SAVED),
     fileRow: el("div", { className: "bot-adv-field bot-adv-file" }),
     fileUnsaved: el("p", { id: "bot-adv-file-unsaved", className: "section-hint", hidden: true }),
     fileExport: el(
@@ -908,6 +934,9 @@ function build(root: HTMLElement): Refs {
   r.effort.setAttribute("aria-describedby", r.notes.effort.id);
   r.thisBot.append(
     el("h2", { className: "bot-adv-h", id: "bot-adv-this-h" }, "This Bot"),
+    r.madeBy,
+    r.changedBy,
+    r.agentSaved,
     switchRow(
       r.memory,
       "Keep a memory file",

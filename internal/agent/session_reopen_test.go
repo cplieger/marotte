@@ -314,6 +314,8 @@ var configWrites = []struct {
 	{key: settings.KeySupervisedDefault, value: true, reach: reachNewChat},
 	// The Bot floor reads it at each answer it gives.
 	{key: settings.KeyBotAutoApprove, value: true, reach: reachNoChat},
+	// The Bot guide and an agent's save read it each time.
+	{key: settings.KeyBotsByAgents, value: true, reach: reachNoChat},
 	// The trigger launcher reads both at each launch.
 	{key: settings.KeyGuardPayloadLinks, value: false, reach: reachNoChat},
 	// Read by each send that names no mode of its own, never at a session door.
@@ -324,6 +326,7 @@ var configWrites = []struct {
 	{key: settings.KeyNotifyRunOutcome, value: false, reach: reachNoChat},
 	{key: settings.KeyNotifySignIn, value: false, reach: reachNoChat},
 	{key: settings.KeyNotifyBotRule, value: true, reach: reachNoChat},
+	{key: settings.KeyNotifyBotSetup, value: false, reach: reachNoChat},
 	{key: settings.KeyDebugLogs, value: true, reach: reachEngine},
 	{key: settings.KeyChatRetentionDays, value: 30, reach: reachNoChat},
 	// The step-log prune's loop reads it at each evaluation.

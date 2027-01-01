@@ -290,6 +290,7 @@ func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testin
 				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
 				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: true,
 				marotte.PushKindSignIn: true, marotte.PushKindBotRule: false,
+				marotte.PushKindBotSetup: true,
 			},
 		},
 		{
@@ -299,6 +300,7 @@ func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testin
 				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
 				marotte.PushKindPRStatus: true, marotte.PushKindRunOutcome: false,
 				marotte.PushKindSignIn: false, marotte.PushKindBotRule: true,
+				marotte.PushKindBotSetup: true,
 			},
 		},
 		{
@@ -308,6 +310,7 @@ func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testin
 				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
 				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: true,
 				marotte.PushKindSignIn: true, marotte.PushKindBotRule: false,
+				marotte.PushKindBotSetup: true,
 			},
 		},
 		{
@@ -317,6 +320,7 @@ func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testin
 				marotte.PushKindAgentFinished: false, marotte.PushKindPermission: false,
 				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: false,
 				marotte.PushKindSignIn: false, marotte.PushKindBotRule: false,
+				marotte.PushKindBotSetup: false,
 			},
 		},
 	} {
@@ -345,7 +349,7 @@ func TestPreferences_ReportsTheTogglesInForceAsACopy(t *testing.T) {
 	want := map[marotte.PushKind]bool{
 		marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
 		marotte.PushKindPRStatus: true, marotte.PushKindRunOutcome: false, marotte.PushKindSignIn: true,
-		marotte.PushKindBotRule: false,
+		marotte.PushKindBotRule: false, marotte.PushKindBotSetup: true,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("Preferences() over notify_pr_status true then run_outcome set off = %v, want %v", got, want)

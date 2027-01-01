@@ -50,7 +50,8 @@ func (rt *Runtime) permissionWithBotFloor(inner askHandler) askHandler {
 func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acpID int64, turnID string, params json.RawMessage) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
-	approve, delegated := readBotAutoApprove(ctx, rt.lifecycle.configDir), rt.botSessionDelegated(chatID)
+	approve := readBotAutoApprove(ctx, rt.lifecycle.configDir) && rt.savedByPerson(ctx, chatID)
+	delegated := rt.botSessionDelegated(chatID)
 	// After the reads: a person's steer accepted during them keeps the ask. The claim decides the race with a person
 	// on the page, as the run floor's does.
 	if !rt.coord.turns.stillUnattended(chatID, turnID) {
@@ -79,6 +80,13 @@ func (rt *Runtime) answerBotTurn(chatID marotte.ChatID, origin acpResponder, acp
 		answer = obs.BotAnswerApproved
 	}
 	obs.BotUnattendedAnswer(answer)
+}
+
+// savedByPerson reports whether a person saved the Bot chatID last: an agent's Bot gets no approval that the agent's
+// own chat would have to ask for.
+func (rt *Runtime) savedByPerson(ctx context.Context, chatID marotte.ChatID) bool {
+	c, found, err := rt.chatStore.Lookup(ctx, chatID)
+	return err == nil && found && (c.Bot == nil || c.Bot.ChangedBy == nil)
 }
 
 // botSessionDelegated reports whether chatID's session hands unsettled requests to Kiro's safety check.

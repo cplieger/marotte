@@ -60,13 +60,14 @@ describe("keyed push kinds", () => {
 
   // The declared table, read as values: the keyed kinds' polarities are NOT uniform, and a client
   // default that disagrees with the server's is the drift class this repo has already paid for once.
-  it("declares pr_status and bot_rule OFF while agent_finished, run_outcome and sign_in are ON", () => {
+  it("declares pr_status and bot_rule OFF while the others are ON", () => {
     expect(KEYED_PUSH_DEFAULTS).toEqual({
       agent_finished: true,
       pr_status: false,
       run_outcome: true,
       sign_in: true,
       bot_rule: false,
+      bot_setup: true,
     });
   });
 
@@ -119,6 +120,7 @@ const polarities = [
   { kind: "run_outcome", goConst: "DefaultNotifyRunOutcome" },
   { kind: "sign_in", goConst: "DefaultNotifySignIn" },
   { kind: "bot_rule", goConst: "DefaultNotifyBotRule" },
+  { kind: "bot_setup", goConst: "DefaultNotifyBotSetup" },
 ] as const;
 
 // The client half of the polarity contract.
