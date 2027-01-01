@@ -20,7 +20,7 @@ const appName = "marotte"
 // BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
 func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.Config {
 	return backup.Config{
-		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(-1, -1),
+		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir),
 	}
 }
 

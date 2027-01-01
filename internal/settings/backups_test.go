@@ -54,9 +54,6 @@ func TestBackups_TheHourAndTheNumbersTakeAPerson(t *testing.T) {
 	}
 	f.run(t, "delete from settingsapi_shorter")
 	want("a day later", 4, 1, 3)
-	if n, err := BackupsByHand(t.Context(), f); n != 3 || err != nil {
-		t.Errorf("for the command = %d (%v), want 3", n, err)
-	}
 
 	mustPatch(t, s, `{"nightly_backup": false}`)
 	want("switched off", 4, 0, 3)
@@ -70,8 +67,5 @@ func TestBackups_NoneGoesBeforeTheConfirmation(t *testing.T) {
 	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
 	if h, nightly, byHand := s.Backups(t.Context()); h != 2 || nightly != 0 || byHand != AllBackups {
 		t.Errorf("= %d, %d, %d; want none at night and none to go", h, nightly, byHand)
-	}
-	if n, err := BackupsByHand(t.Context(), f); n != AllBackups || err != nil {
-		t.Errorf("for the command = %d (%v), want that none goes", n, err)
 	}
 }

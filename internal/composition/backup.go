@@ -43,9 +43,8 @@ const StoreCommand = "store"
 func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	slog.SetLogLoggerLevel(slog.LevelWarn) // a person reads this
 	configDir := resolveBootPaths(envx.Source{}).configDir
-	byHand := settings.AllBackups
 	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
-		byHand = beforeStoreCommand(ctx, configDir)
+		beforeStoreCommand(ctx, configDir)
 	}
 	if len(args) > 0 && slices.Contains([]string{"restore", "back", "reset"}, args[0]) {
 		if err := store.Remade(ctx, configDir); err != nil {
@@ -53,26 +52,21 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 			return 1
 		}
 	}
-	c := store.BackupConfig(configDir, version.Build, setupParts...)
-	if byHand == 0 { // whoever types the command wants a backup, and it takes no other away
-		byHand = settings.AllBackups
-	}
-	c.Keep = store.BackupsKept(settings.AllBackups, byHand)
-	return storecmd.Run(ctx, c, args, out, errs)
+	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, setupParts...), args, out, errs)
 }
 
 // beforeStoreCommand puts what the Bots remember into the database before the command copies it or sets it aside, so
-// the backup, or going back, brings that too, and answers how many backups made with the command stay. One this version would update first is left alone, or the version from
+// the backup, or going back, brings that too. One this version would update first is left alone, or the version from
 // before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
 // and a restore keeps those beside its own.
-func beforeStoreCommand(ctx context.Context, configDir string) (byHand int) {
+func beforeStoreCommand(ctx context.Context, configDir string) {
 	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, setupParts...).Store)
 	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
-		return settings.AllBackups // the command says what is wrong
+		return // the command says what is wrong
 	}
 	db, err := store.Open(ctx, configDir, version.Build, setupParts...)
 	if err != nil {
-		return settings.AllBackups
+		return
 	}
 	defer func() { _ = db.Close(ctx) }()
 	if err = db.Err(); err == nil {
@@ -84,11 +78,6 @@ func beforeStoreCommand(ctx context.Context, configDir string) (byHand int) {
 	if err != nil {
 		slog.Warn("the Bots' memories of today are not in the database; their files stay", "error", err)
 	}
-	byHand, err = settings.BackupsByHand(ctx, db.Setup())
-	if err != nil {
-		slog.Warn("how many backups stay is not known, so none goes", "error", err)
-	}
-	return byHand
 }
 
 func chatsDir(configDir string) string { return filepath.Join(configDir, "chats") }

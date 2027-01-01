@@ -98,13 +98,3 @@ func (st *state) backups(mayGo bool) (hour, nightly, byHand int) {
 	b := st.Backups
 	return int(b.Hour), kept(backupsNightly, b.Nightly), kept(backupsByHand, b.ByHand)
 }
-
-// BackupsByHand is how many backups made with the command stay, read from f of a marotte that is stopped.
-func BackupsByHand(ctx context.Context, f file) (n int, err error) {
-	st := newState()
-	if err := f.Read(ctx, st.load); err != nil {
-		return AllBackups, err
-	}
-	_, _, n = st.backups(!st.waits[settingsapi.Deletes] && !st.spares)
-	return n, nil
-}
