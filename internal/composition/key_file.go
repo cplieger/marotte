@@ -61,9 +61,12 @@ func (k *keyFile) State(ctx context.Context) (marotte.KeyFile, error) {
 
 // BeginAnew is a person's word that the key from before is lost.
 func (k *keyFile) BeginAnew(ctx context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
 	err := beginNewKey(ctx, k.db)
-	if err == nil {
-		k.look(ctx)
+	if err == nil || errors.Is(err, store.ErrKeyFits) {
+		k.usable = true
+		k.changed(ctx)
 	}
 	return err
 }
