@@ -1,7 +1,8 @@
 // Package kasnode runs kiro-cli's agent server on its own bundled Node.js with the high throughput flags. kiro-cli
 // starts that node from KIRO_KAS_NODE_PATH when it is set, so marotte points the variable at its own binary, which
 // re-executes the node kiro-cli unpacked, with Flags ahead of kiro-cli's arguments when it passes verifyNode (Exec).
-// The same argv turns on Node's compile cache for that node alone (compileCachePreload).
+// The same argv turns on Node's compile cache for that node alone (compileCachePreload), and keeps the API key that
+// signs in from everything the node starts (apiKeyPreload).
 package kasnode
 
 import (
@@ -23,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/pathless"
 )
 
@@ -31,8 +33,10 @@ const (
 	// the node it runs the agent server on.
 	NodePathVar = "KIRO_KAS_NODE_PATH"
 	// LaunchVar carries the sha256 kiro-cli stores for the node it bundles (EmbeddedNodeHash) to the re-executed
-	// marotte binary; its presence selects Exec.
+	// marotte binary, or Stock; its presence selects Exec.
 	LaunchVar = "MAROTTE_KAS_NODE"
+	// Stock is LaunchVar's value for a node that runs unchecked, without Flags and the compile cache.
+	Stock = "stock"
 	// HeapLimitVar carries the JavaScript heap limit in MiB to the launcher, which puts it on node's argv.
 	HeapLimitVar = "MAROTTE_KAS_NODE_HEAP_MIB"
 	// CacheVar carries the compile cache folder PrepareCompileCache made to the launcher; unset turns the cache off.
@@ -141,11 +145,19 @@ func launch(environ, args []string, verify func(node, want string) (Fallback, st
 		return launchCall{}, errors.New("kiro-cli named no agent server inside its runtime entry, so its node cannot be located")
 	}
 	l := launchCall{node: node, argv: []string{node}}
-	if f, detail := verify(node, want); f != "" {
-		l.fallback = fallbackLine(f, detail)
+	stock := want == Stock
+	if !stock {
+		if f, detail := verify(node, want); f != "" {
+			stock, l.fallback = true, fallbackLine(f, detail)
+		}
+	}
+	if stock {
 		l.argv = append(l.argv, heapArg...)
 	} else {
 		l.argv = slices.Concat(l.argv, Flags, heapArg, []string{"--import", compileCachePreload(cache)})
+	}
+	if slices.ContainsFunc(environ, func(kv string) bool { return strings.HasPrefix(kv, kirorelease.KiroAPIKeyVar+"=") }) {
+		l.argv = append(l.argv, "--import", apiKeyPreload)
 	}
 	l.argv = append(l.argv, args[1:]...)
 	l.env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
@@ -214,6 +226,35 @@ func nodeVersion(node string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// apiKeyPreload is the `--import` module that takes the API key out of the agent server's environment before any of its
+// code runs, so nothing it starts or expands from that environment has it: commands, hooks, tool servers, git. It gives
+// the key to the first read by name, which is the server's own at its start (internal/kascap's
+// TestBundleReadsTheAPIKeyOnce), and to none after it. process.env takes no getter, so a Proxy stands for it until then.
+var apiKeyPreload = dataModule(fmt.Sprintf(`const env = process.env, name = %q;
+let key = env[name];
+if (key !== undefined) {
+	delete env[name];
+	process.env = new Proxy(env, {
+		get(target, prop) {
+			if (prop !== name || key === undefined) return target[prop];
+			const once = key;
+			key = undefined;
+			process.env = env;
+			return once;
+		},
+		set(target, prop, value) {
+			target[prop] = value;
+			return true;
+		},
+	});
+}
+`, kirorelease.KiroAPIKeyVar))
+
+// dataModule is src as an address --import takes.
+func dataModule(src string) string {
+	return "data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(src))
+}
+
 // compileCacheRecordSymbol is the global KAS's startup reads to log kas.server.compile_cache (only kind and reason).
 // internal/kascap's TestBundleReadsTheLauncherCompileCacheRecord fails a kiro-cli bump that stops reading it.
 const compileCacheRecordSymbol = "kiro.agent.standaloneLauncher.compileCache"
@@ -275,7 +316,7 @@ if (typeof m.enableCompileCache === "function") {
 Reflect.set(globalThis, Symbol.for(%s), rec);
 `, encodedDir, quotedSymbol)
 	}
-	return "data:text/javascript;base64," + base64.StdEncoding.EncodeToString([]byte(src))
+	return dataModule(src)
 }
 
 // errNoNodeHash means the binary does not contain the variable name with a hash before it.

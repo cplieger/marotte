@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/pathless"
@@ -31,19 +33,22 @@ var cliNodeHashes = struct {
 // withKASNodeLauncher names the high throughput launcher in env when the setting is on and the checks that need no
 // runtime entry pass, and returns the node flags the launch adds (nil without the launcher). kiro-cli extracts its
 // runtime entry after this, at its own start, so the launcher checks the node it extracted and reports a failed check
-// on stderr (noteLauncherFallback). A failed check here starts kiro-cli's stock engine.
-func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
+// on stderr (noteLauncherFallback). A failed check here starts kiro-cli's stock engine. An engine that signs in with an
+// API key runs on the launcher in every case, which keeps the key from what the engine starts (withKeyLauncher).
+func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string, err error) {
 	env = slices.DeleteFunc(env, func(kv string) bool {
 		return strings.HasPrefix(kv, kasnode.LaunchVar+"=") || strings.HasPrefix(kv, kasnode.HeapLimitVar+"=") ||
 			strings.HasPrefix(kv, kasnode.CacheVar+"=")
 	})
 	if !e.highThroughput {
-		return env, nil
+		out, err = withKeyLauncher(env)
+		return out, nil, err
 	}
 	launcher, want, code, reason := e.kasNodeLaunch(env)
 	if code != "" {
 		e.throughputOff(code, reason)
-		return env, nil
+		out, err = withKeyLauncher(env)
+		return out, nil, err
 	}
 	env = append(env, kasnode.NodePathVar+"="+launcher, kasnode.LaunchVar+"="+want)
 	if e.stateDir != "" {
@@ -53,7 +58,28 @@ func (e *Engine) withKASNodeLauncher(env []string) (out, nodeArgs []string) {
 			env = append(env, kasnode.CacheVar+"="+dir)
 		}
 	}
-	return env, slices.Clone(kasnode.Flags)
+	return env, slices.Clone(kasnode.Flags), nil
+}
+
+// errKeyUnguarded refuses a start whose node is not ours to choose: every command of the agent would get the key.
+var errKeyUnguarded = errors.New("marotte does not start the agent engine with the API key while " + kasnode.NodePathVar + " or " +
+	serverPathVar + " is set in its environment, because every command of the agent would get the key; remove the variable, or log out and sign in with an account")
+
+// withKeyLauncher names the launcher in env for the key alone, when env has one.
+func withKeyLauncher(env []string) ([]string, error) {
+	if _, keyed := envValue(env, kirorelease.KiroAPIKeyVar); !keyed {
+		return env, nil
+	}
+	for _, name := range []string{kasnode.NodePathVar, serverPathVar} {
+		if _, set := envValue(env, name); set {
+			return nil, errKeyUnguarded
+		}
+	}
+	launcher, err := selfExecutable()
+	if err != nil {
+		return nil, fmt.Errorf("cannot locate marotte's own binary, which keeps the API key from the agent's commands: %w", err)
+	}
+	return append(env, kasnode.NodePathVar+"="+launcher, kasnode.LaunchVar+"="+kasnode.Stock), nil
 }
 
 // kasNodeLaunch returns the launcher and the hash of the node kiro-cli bundles, which the launcher checks the node

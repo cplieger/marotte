@@ -509,9 +509,11 @@ func (e *Engine) processEnv() ([]string, error) {
 	env = append(env, shellEnv(e.agentShell, e.agentMemoryMiB)...)
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = withProxySchemes(kirorelease.SpawnEnv(append(env, localeEnv()...)))
-	env, e.nodeArgs = e.withKASNodeLauncher(env)
-	var err error
-	env, e.nodeArgs, err = heapLimitEnv(env, e.nodeArgs, e.heapMiB)
+	env, nodeArgs, err := e.withKASNodeLauncher(env)
+	if err != nil {
+		return nil, err
+	}
+	env, e.nodeArgs, err = heapLimitEnv(env, nodeArgs, e.heapMiB)
 	if err != nil {
 		return nil, err
 	}

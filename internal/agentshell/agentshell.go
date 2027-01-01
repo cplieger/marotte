@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/systembin"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"golang.org/x/sys/unix"
 )
 
@@ -75,7 +77,8 @@ var Shell = sync.OnceValue(func() string {
 	return "/bin/sh"
 })
 
-// Exec lowers the process and runs Shell with args[1:] and the environment less DataLimitVar. Without a data limit to
+// Exec lowers the process and runs Shell with args[1:] and the environment less DataLimitVar and the API key that signs
+// Kiro in. Without a data limit to
 // lower it replaces itself with the shell, so the pid, session and process group stay the ones the caller started
 // and signals. With one it waits for the shell as its child in the same process group, forwards the signals it
 // receives, reports a process that ran near the limit on stderr (limitNotice) and exits as the shell did. It returns
@@ -85,6 +88,7 @@ func Exec(args []string) error {
 	runtime.LockOSThread()
 	lower(Nice, OOMScoreAdj)
 	limit, env := takeDataLimit(os.Environ())
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, kirorelease.KiroAPIKeyVar+"=") })
 	sh := Shell()
 	argv := shellArgv(sh, args)
 	if limit == 0 || !lowerDataLimit(limit) {

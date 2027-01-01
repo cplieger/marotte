@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/kirorelease"
 )
 
 // entry is a runtime entry folder; nothing need exist there for launch, which verify stands in for.
@@ -479,4 +481,84 @@ func TestFileSHA256(t *testing.T) {
 	if got, err := FileSHA256(path); err != nil || got != hex.EncodeToString(sum[:]) {
 		t.Errorf("FileSHA256 = %q, %v; want %x", got, err, sum)
 	}
+}
+
+// The key reaches the server's own read at its start and nothing else: no program the engine starts, by whatever way it
+// passes its environment on, and no later look at a variable of that name, as for ${KIRO_API_KEY} in an mcp.json.
+func TestLaunch_TheAPIKeyReachesTheServerAlone(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node on PATH")
+	}
+	const key = "made-up-key-0123456789abcdef"
+	for name, want := range map[string]string{"with the flags": testHash, "stock": Stock} {
+		t.Run(name, func(t *testing.T) {
+			l, err := launch([]string{LaunchVar + "=" + want, kirorelease.KiroAPIKeyVar + "=" + key}, kiroCLIArgs(), passes)
+			if err != nil {
+				t.Fatalf("launch: %v", err)
+			}
+			at := slices.Index(l.argv, "--experimental-wasm-modules")
+			if name == "stock" && (at != 3 || l.fallback != "" || strings.Contains(strings.Join(l.argv, " "), Flags[0])) {
+				t.Errorf("argv = %q, fallback %q; want the key's module alone ahead of kiro-cli's arguments", l.argv, l.fallback)
+			}
+			const script = `const early = {...process.env}, held = process.env;
+held.SET_EARLY = "1";
+const key = process.env.KIRO_API_KEY?.trim();
+const {execFileSync, execSync, fork} = require("node:child_process");
+const {Worker} = require("node:worker_threads");
+const env = {
+	early: JSON.stringify(early),
+	command: execSync("env").toString(),
+	spread: execFileSync("env", [], {env: {...process.env}}).toString(),
+	tool: execFileSync("sh", ["-c", "env"], {env: Object.assign({}, held)}).toString(),
+	git: execFileSync("git", ["-c", "alias.show-env=!env", "show-env"]).toString(),
+	node: execFileSync(process.execPath, ["-p", "JSON.stringify(process.env)"]).toString(),
+	again: String(process.env["KIRO_API_KEY"]) + String(held.KIRO_API_KEY) + String("KIRO_API_KEY" in process.env),
+};
+new Worker("require('node:worker_threads').parentPort.postMessage(JSON.stringify(process.env))", {eval: true})
+	.on("message", (m) => { env.worker = m; console.log(JSON.stringify({key, set: process.env.SET_EARLY, env})); });`
+			cmd := exec.CommandContext(t.Context(), node, append(importsOf(l.argv), "-e", script)...)
+			cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "NODE_OPTIONS=") }),
+				kirorelease.KiroAPIKeyVar+"="+key)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("node with the preload: %v\n%s", err, stderr.String())
+			}
+			var got struct {
+				Env map[string]string `json:"env"`
+				Key string            `json:"key"`
+				Set string            `json:"set"`
+			}
+			if err := json.Unmarshal(out, &got); err != nil {
+				t.Fatalf("decode %q: %v", out, err)
+			}
+			if got.Key != key || got.Set != "1" {
+				t.Errorf("the server reads %q, and its own variable %q; want the key and 1", got.Key, got.Set)
+			}
+			if len(got.Env) != 8 {
+				t.Errorf("Setup: %d environments, want 8", len(got.Env))
+			}
+			for who, text := range got.Env {
+				if strings.Contains(text, key) {
+					t.Errorf("%s has the key", who)
+				}
+			}
+		})
+	}
+	l, err := launch([]string{LaunchVar + "=" + Stock}, kiroCLIArgs(), passes)
+	if err != nil || len(importsOf(l.argv)) != 0 {
+		t.Errorf("without a key argv = %q, %v; want nothing of marotte's", l.argv, err)
+	}
+}
+
+// importsOf are the --import pairs of argv.
+func importsOf(argv []string) (out []string) {
+	for i, a := range argv {
+		if a == "--import" {
+			out = append(out, a, argv[i+1])
+		}
+	}
+	return out
 }
