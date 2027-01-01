@@ -372,7 +372,7 @@ func writeIntegrationsGuide(b *strings.Builder, workDir string) {
 	b.WriteString("a clone lands under ")
 	b.WriteString("`" + workDir + "/<name>`. The section's \"Refresh accounts and repositories\" button re-reads ")
 	b.WriteString("every account's repo list from its forge\n")
-	b.WriteString("- Settings → Integrations → \"SSH hosts\": \"Generate key\" (ed25519, no passphrase) or \"Import a key\" → ")
+	b.WriteString("- Settings → Integrations → \"SSH hosts\": \"Generate key\" (ECDSA P-384, no passphrase) or \"Import a key\" → ")
 	b.WriteString("\"Import key\" (an unencrypted private key, never shown again) put a key pair in `$HOME/.ssh`; each key row ")
 	b.WriteString("shows its fingerprint, \"Copy public key\" and \"Delete\", refused while a host uses the key. \"Add host\" ")
 	b.WriteString("(Alias, Host, User, Port, Key, Jump host, Note) writes the alias into `$HOME/.ssh/config.d/marotte.conf`; each ")

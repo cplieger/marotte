@@ -12,14 +12,12 @@ import (
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
-// couldBeAlternationEcho reports whether prose, a say's text so far, is the placeholder or could still
-// grow into one.
+// couldBeAlternationEcho reports whether prose, a say's text so far, is placeholders and nothing else, the
+// last of them finished or not.
 func couldBeAlternationEcho(prose string) bool {
+	prose = prose[turnlog.AlternationEchoLen(prose):]
 	if len(prose) > turnlog.MaxAlternationEcho {
 		return false
-	}
-	if turnlog.IsAlternationEcho(prose) {
-		return true
 	}
 	s := strings.TrimLeft(prose, echoSpace)
 	opener := turnlog.AlternationEchoOpener
@@ -57,7 +55,7 @@ func holdHeadEcho(texts []string, held string) (out []string, stillHeld string) 
 	return texts, held
 }
 
-// cutAlternationEcho is s without the placeholder it opens with and the whitespace after it.
+// cutAlternationEcho is s without the placeholders it opens with and the whitespace after them.
 func cutAlternationEcho(s string) string {
 	n := turnlog.AlternationEchoLen(s)
 	if n == 0 {

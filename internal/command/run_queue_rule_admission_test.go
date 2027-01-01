@@ -17,8 +17,8 @@ type releaseCountingHost struct {
 
 func (h *releaseCountingHost) ReleaseTurnReservation(Reservation) { h.released.Add(1) }
 
-// A queued row a rule's event sent opens its turn only while that event is still due: its Bot is not paused (a
-// Run now press excepted) and the event is still in its rule's queue. A refused row opens nothing and gives its
+// A queued row a rule's event sent opens its turn only while that event is still due: its Bot is not paused and its
+// rule is on (a Run now press excepted) and the event is still in its rule's queue. A refused row opens nothing and gives its
 // reservation back.
 func TestLaunchQueuedRow_AnAutomaticRowOpensOnlyWhileItsEventIsDue(t *testing.T) {
 	timed := rule.QueuedEvent{EventID: "every:t1:300000", Trigger: "t1", Stage: rule.StageFired, Queued: true, MessageID: "m-1"}
@@ -31,11 +31,14 @@ func TestLaunchQueuedRow_AnAutomaticRowOpensOnlyWhileItsEventIsDue(t *testing.T)
 		name   string
 		queue  []rule.QueuedEvent
 		paused bool
+		off    bool
 		opens  bool
 		noBot  bool
 	}{
 		{name: "a row whose chat is no longer a Bot", noBot: true, caller: ruleCaller(timed.EventID)},
 		{name: "a paused Bot's automatic row", paused: true, queue: []rule.QueuedEvent{timed}, caller: ruleCaller(timed.EventID)},
+		{name: "a switched-off rule's automatic row", off: true, queue: []rule.QueuedEvent{timed}, caller: ruleCaller(timed.EventID)},
+		{name: "a switched-off rule's Run now press", off: true, queue: []rule.QueuedEvent{press}, caller: ruleCaller(press.EventID), opens: true},
 		{name: "a row whose event left its rule's queue", caller: ruleCaller(timed.EventID)},
 		{name: "a row whose rule is gone", queue: []rule.QueuedEvent{timed}, caller: &marotte.Caller{
 			Kind: marotte.CallerKindRule, Label: "Gone", Rule: "r9", Event: timed.EventID, Depth: 1,
@@ -49,7 +52,7 @@ func TestLaunchQueuedRow_AnAutomaticRowOpensOnlyWhileItsEventIsDue(t *testing.T)
 			h := &releaseCountingHost{resendHost: newResendHost(t, newSteerBridge(), AdmissionAcquired, 0, false)}
 			r := rule.Rule{
 				ID:     "r1",
-				Spec:   rule.Spec{Name: "Tidy", Prompt: "Check.", Enabled: true, Triggers: []rule.Trigger{{ID: "t1", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 5}}}},
+				Spec:   rule.Spec{Name: "Tidy", Prompt: "Check.", Enabled: !c.off, Triggers: []rule.Trigger{{ID: "t1", Kind: rule.KindEvery, Every: &rule.EveryTrigger{Minutes: 5}}}},
 				Status: rule.Status{Queue: c.queue},
 			}
 			b := &marotte.Bot{Goal: "Watch.", StartedAt: 1, Paused: c.paused, Rules: []rule.Rule{r}}

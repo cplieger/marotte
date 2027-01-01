@@ -12,7 +12,7 @@ fail() {
   exit 1
 }
 cleanup() {
-  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" "$NAME-store" "$NAME-bare" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-ssh1000" "$NAME-ssh4242" "$NAME-sshmoved" "$NAME-sshroot" "$NAME-store" "$NAME-bare" "$NAME-version" >/dev/null 2>&1 || true
   docker volume rm -f "$NAME-config" >/dev/null 2>&1 || true
 }
 trap 'exit 143' TERM HUP
@@ -22,6 +22,15 @@ command -v docker >/dev/null 2>&1 || fail "docker is required"
 docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "image $IMAGE not found"
 image_path=$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$IMAGE" | sed -n 's/^PATH=//p')
 [ -n "$image_path" ] || fail "image $IMAGE sets no PATH"
+
+got=$(timeout 30 docker run --rm --name "$NAME-version" --network none -e BUILD_VERSION=v9.8.7-made-up "$IMAGE" version) || fail "the version command failed or did not end"
+[ "$got" = v9.8.7-made-up ] || fail "the version command of an image with BUILD_VERSION printed '$got'"
+got=$(timeout 30 docker run --rm --name "$NAME-version" --network none "$IMAGE" version) || fail "the version command failed or did not end"
+case "$got" in
+  dev | v[0-9]*) ;;
+  *) fail "the version command printed '$got'" ;;
+esac
+printf 'ok   the version command names the build and ends\n'
 
 # No network, so the first boot's kiro-cli download fails at once rather than fetching it. The
 # moved tools folder makes the boot's PATH differ from the image's.

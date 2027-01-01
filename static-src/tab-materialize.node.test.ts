@@ -119,7 +119,7 @@ function register(dot: TabDotStatus | "" = ""): void {
     subagentShow: vi.fn<TabOpeners["subagent"]["show"]>(),
     subagentRefresh: vi.fn<TabOpeners["subagent"]["refresh"]>(),
     specShow: vi.fn<TabOpeners["spec"]["show"]>(),
-    specRefresh: vi.fn<TabOpeners["spec"]["refresh"]>(),
+    specRefresh: vi.fn<TabOpeners["spec"]["refresh"]>(() => Promise.resolve()),
     chatSelect: vi.fn<TabOpeners["chat"]["select"]>(),
     chatLoadFailed: vi.fn<TabOpeners["chat"]["loadFailed"]>(),
   };
@@ -383,11 +383,11 @@ describe("the injected behaviours receive the subject's ref", () => {
     expect(spies.chatShow).not.toHaveBeenCalled();
   });
 
-  // Only a chat can be left blank by a failed load; every other kind's loader paints its own
-  // placeholder and error row, so its refresh has nothing to wait on.
+  // These kinds' loaders are in the page already and paint their own placeholder and error row, so their refresh has
+  // nothing to wait on.
   it("a kind with its own placeholder resolves its refresh at once", async () => {
     register();
-    for (const kind of ["editor", "run", "spec", "subagent"] as const) {
+    for (const kind of ["editor", "run", "subagent"] as const) {
       const ref = kind === "subagent" ? "c-3/task-8" : "x";
       await expect(materializeTab(subject({ kind, ref })).refresh(signal)).resolves.toBeUndefined();
     }
@@ -409,7 +409,7 @@ describe("the injected behaviours receive the subject's ref", () => {
     spec.onShow?.();
     kept.push(spec.refresh(signal));
     expect(spies.specShow).toHaveBeenCalledWith(".kiro/specs/x");
-    expect(spies.specRefresh).toHaveBeenCalledWith(".kiro/specs/x");
+    expect(spies.specRefresh).toHaveBeenCalledWith(".kiro/specs/x", signal);
     await Promise.all(kept);
   });
 

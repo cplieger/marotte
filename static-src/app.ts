@@ -67,6 +67,7 @@ import { showRun, refreshRun } from "./run-view.js";
 import { showSubagent, refreshSubagent } from "./subagent-view.js";
 import { openFileOrPage } from "./navigate.js";
 import { initAttachmentPillCallbacks } from "./attachment-pill.js";
+import { moduleNotLoaded } from "./lazy-view.js";
 import { initLinkifyCallbacks } from "./linkify.js";
 import { setPreviewOpener } from "./preview-card.js";
 import { openWebPreview } from "./web-open.js";
@@ -229,11 +230,12 @@ function init(): void {
           m.showSpec(dir);
         });
       },
-      refresh: (dir) => {
-        void import("./spec-view.js").then((m) => {
-          m.refreshSpec(dir);
-        });
-      },
+      refresh: (dir, signal) =>
+        import("./spec-view.js").then((m) => {
+          if (!signal.aborted) {
+            m.refreshSpec(dir);
+          }
+        }, moduleNotLoaded),
     },
   });
 

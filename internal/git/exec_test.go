@@ -118,6 +118,7 @@ func TestGitExec_Args(t *testing.T) {
 		"-c", "protocol.ext.allow=never",
 		"-c", "core.fsmonitor=",
 		"-c", "core.quotePath=false",
+		"-c", "log.showSignature=false",
 		"status",
 	}
 	if len(cmd.Args) != len(wantArgs) {

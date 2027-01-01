@@ -195,11 +195,10 @@
   }
 }
 
-/* The MCP App a suggested draft came from, above the text until the reader edits it. */
+/* Whose words the draft holds when they are not the reader's own, above the text and on its edge. */
 .composer-source {
   margin: 0;
-  padding: var(--pill-inset);
-  padding-block-end: 0;
+  padding: var(--pill-inset) var(--sp-4) 0;
   color: var(--c-text-secondary);
   font-size: var(--fs-sm);
 }

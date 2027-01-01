@@ -41,17 +41,21 @@ const MaxAlternationEcho = 400
 
 var alternationEchoRe = regexp.MustCompile(`^\s*` + regexp.QuoteMeta(AlternationEchoOpener) + `[^()]*\)`)
 
-// AlternationEchoLen is the length of the placeholder (with the whitespace before it) text opens
-// with, 0 when it opens with none or the placeholder ends past MaxAlternationEcho bytes.
+// AlternationEchoLen is the length of the placeholders (each with the whitespace before it) text opens
+// with, 0 when it opens with none. One that ends past MaxAlternationEcho bytes is none.
 func AlternationEchoLen(text string) int {
-	m := alternationEchoRe.FindStringIndex(text[:min(len(text), MaxAlternationEcho)])
-	if m == nil {
-		return 0
+	n := 0
+	for {
+		rest := text[n:]
+		m := alternationEchoRe.FindStringIndex(rest[:min(len(rest), MaxAlternationEcho)])
+		if m == nil {
+			return n
+		}
+		n += m[1]
 	}
-	return m[1]
 }
 
-// IsAlternationEcho reports whether text is a placeholder and only whitespace after it.
+// IsAlternationEcho reports whether text is placeholders and only whitespace after them.
 func IsAlternationEcho(text string) bool {
 	n := AlternationEchoLen(text)
 	return n > 0 && strings.TrimLeft(text[n:], "\t\n\f\r ") == ""

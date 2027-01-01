@@ -127,8 +127,8 @@ func TestGenerateKey(t *testing.T) {
 	if want := keygenFingerprint(t, pub); k.Fingerprint != want {
 		t.Errorf("fingerprint = %q, want ssh-keygen's %q", k.Fingerprint, want)
 	}
-	if k.Name != "web1_ed25519" || k.Type != "ssh-ed25519" || len(k.UsedBy) != 0 || k.UsedBy == nil {
-		t.Errorf("key = %+v, want name web1_ed25519, type ssh-ed25519, used_by []", k)
+	if k.Name != "web1_ed25519" || k.Type != "ecdsa-sha2-nistp384" || len(k.UsedBy) != 0 || k.UsedBy == nil {
+		t.Errorf("key = %+v, want name web1_ed25519, type ecdsa-sha2-nistp384, used_by []", k)
 	}
 	if want := strings.TrimSpace(readFile(t, pub)); k.PublicKey != want {
 		t.Errorf("public_key = %q, want the .pub line %q", k.PublicKey, want)
@@ -147,8 +147,8 @@ func TestGenerateKey(t *testing.T) {
 		t.Errorf("OnChange calls = %d, want 1", notified)
 	}
 	calls := fake.callsOf(binKeygen)
-	if len(calls) != 2 || !containsSeq(calls[0], "-t", "ed25519") || !containsSeq(calls[0], "-N", "") || !containsSeq(calls[1], "-y", "-P", "") {
-		t.Errorf("ssh-keygen calls = %q, want a -t ed25519 -N '' call then the -y -P '' derivation", calls)
+	if len(calls) != 2 || !containsSeq(calls[0], "-t", "ecdsa", "-b", "384") || !containsSeq(calls[0], "-N", "") || !containsSeq(calls[1], "-y", "-P", "") {
+		t.Errorf("ssh-keygen calls = %q, want a -t ecdsa -b 384 -N '' call then the -y -P '' derivation", calls)
 	}
 }
 

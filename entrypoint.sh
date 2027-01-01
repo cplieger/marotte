@@ -32,10 +32,10 @@ restore_tmp_mode() {
 
 restore_tmp_mode /tmp
 
-# The commands for the server (internal/composition/backup.go, key_file.go) need nothing of what follows: store works on
-# the database while marotte is stopped, and admin asks the marotte that runs.
+# These commands need nothing of what follows: `store` works on the database while marotte is stopped, `admin` asks the
+# marotte that runs (internal/composition/backup.go, key_file.go), and `version` prints one line.
 case "${1:-}" in
-  store | admin) exec /app/marotte "$@" ;;
+  store | admin | version) exec /app/marotte "$@" ;;
 esac
 
 # Sets CONFIG_DIR, TOOLS, KIRO_HOME, PATH, GOPATH and GOBIN from `$1 paths`, the server's own

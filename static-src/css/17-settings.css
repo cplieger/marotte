@@ -1970,14 +1970,24 @@ select.native-rule-effect:focus-visible {
   block-size: 0.85rem;
 }
 
-/* --- History: the load-failure state --- */
+/* --- A load that failed: History's lists, and a view whose module did not arrive --- */
 
 /* Message + Retry, so it's never a dead end. */
-.history-error {
+.history-error,
+.view-load-error {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--sp-2);
+}
+
+.view-load-error {
+  align-items: center;
+  margin: var(--sp-4);
+}
+
+.view-unloaded > :not(.view-load-error) {
+  display: none;
 }
 
 /* --- Agent engine: the restart hint on an engine-wide row --- */

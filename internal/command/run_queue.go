@@ -262,7 +262,7 @@ func launchQueuedRow(ctx context.Context, roles *promptRoles, l *EntryLaunch) (s
 }
 
 // ruleEventDue answers ErrRuleEventWithdrawn for a row a rule's event sent unless that event is still in its rule's
-// queue and its Bot is not paused, a Run now press excepted.
+// queue, its rule is on and its Bot is not paused, a Run now press excepted from the last two.
 func ruleEventDue(ctx context.Context, chats chatStore, chatID marotte.ChatID, from *marotte.Caller) error {
 	if from == nil || from.Kind != marotte.CallerKindRule || from.Event == "" {
 		return nil
@@ -280,7 +280,7 @@ func ruleEventDue(ctx context.Context, chats chatStore, chatID marotte.ChatID, f
 	}
 	q := c.Bot.Rules[i].Status.Queue
 	j := slices.IndexFunc(q, func(ev rule.QueuedEvent) bool { return ev.EventID == from.Event })
-	if j < 0 || (c.Bot.Paused && q[j].Trigger != "") {
+	if j < 0 || ((c.Bot.Paused || !c.Bot.Rules[i].Spec.Enabled) && q[j].Trigger != "") {
 		return ErrRuleEventWithdrawn
 	}
 	return nil
