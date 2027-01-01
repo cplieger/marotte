@@ -41,6 +41,30 @@ describe("buildUserInputCard", () => {
     expect(cards[1]?.querySelector(".user-input-recommended")).toBeNull();
   });
 
+  it("says under the badge why an option is recommended, and nothing for one that is not", () => {
+    const card = mount(
+      payload({
+        options: [
+          {
+            title: "Fast",
+            description: "Quick pass",
+            recommended: true,
+            recommendation_reason: "It fits the deadline.",
+          },
+          { title: "Thorough", recommendation_reason: "stray" },
+        ],
+      }),
+      () => undefined,
+    );
+    const [fast, thorough] = card.querySelectorAll(".user-input-option");
+    expect([...(fast?.children ?? [])].map((c) => c.textContent)).toEqual([
+      "FastRecommended",
+      "It fits the deadline.",
+      "Quick pass",
+    ]);
+    expect(thorough?.textContent).toBe("Thorough");
+  });
+
   it("a plain option answers with its title on click", () => {
     const onSubmit = vi.fn();
     const card = mount(payload({ options: [{ title: "Fast" }] }), onSubmit);

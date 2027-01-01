@@ -4855,6 +4855,7 @@ const arbModel = fc.letrec<{
       description: fc.string({ unit: "binary" }),
       sub_options_label: fc.string({ unit: "binary" }),
       sub_options: fc.array(tie("UserInputSubOption"), { maxLength: 2, size: "small", depthIdentifier: "wiregen" }),
+      recommendation_reason: fc.string({ unit: "binary" }),
       recommended: fc.boolean(),
     },
     { requiredKeys: ["title"] },

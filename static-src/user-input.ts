@@ -64,7 +64,7 @@ function renderOptionsStage(
   actions.replaceChildren(send, dismissButton(submit));
 }
 
-/** One selectable answer card: title + optional description + badge. */
+/** One selectable answer card: title + badge, the line why it is recommended, and the description. */
 function optionCard(opt: UserInputOption, onPick: () => void): HTMLElement {
   const title = el("span", { className: "user-input-option-title" }, opt.title);
   const head = el("span", { className: "user-input-option-head" }, title);
@@ -76,6 +76,12 @@ function optionCard(opt: UserInputOption, onPick: () => void): HTMLElement {
     { type: "button", className: "user-input-option" },
     head,
   ) as HTMLButtonElement;
+  const reason = opt.recommended === true ? (opt.recommendation_reason ?? "") : "";
+  if (reason !== "") {
+    card.appendChild(
+      el("span", { className: "user-input-option-desc user-input-option-reason" }, reason),
+    );
+  }
   if (opt.description !== undefined && opt.description !== "") {
     card.appendChild(el("span", { className: "user-input-option-desc" }, opt.description));
   }

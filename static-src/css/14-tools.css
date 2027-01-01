@@ -2079,6 +2079,10 @@ a.subagent-header {
   color: var(--c-text-secondary);
 }
 
+.user-input-option-reason {
+  font-style: italic;
+}
+
 .user-input-option-more {
   font-size: var(--fs-xs);
   color: var(--c-text-tertiary);

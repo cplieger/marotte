@@ -7110,6 +7110,8 @@ export interface UserInputOption {
   description?: string;
   sub_options_label?: string;
   sub_options?: UserInputSubOption[];
+  /** RecommendationReason is the agent's one line on why it recommends the option. */
+  recommendation_reason?: string;
   recommended?: boolean;
 }
 
