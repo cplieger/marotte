@@ -39,8 +39,7 @@ type Keys struct {
 	fault atomic.Pointer[keyFault]
 	// file is nil until the store has said that it fits what is saved.
 	file *sealed.KeyFile
-	// at is the file that was found at path with that key, and gone since when none lies there any more.
-	at   os.FileInfo
+	// gone is since when that key does not lie at path any more.
 	gone time.Time
 	mu   sync.Mutex
 }

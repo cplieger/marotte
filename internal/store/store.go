@@ -283,7 +283,7 @@ func (d *DB) closeFiles(ctx context.Context) error {
 	if err == nil {
 		d.set = nil
 		for _, f := range d.files() {
-			f.db, f.why = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed)
+			f.db, f.why, f.since = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed), time.Now()
 		}
 	}
 	return err

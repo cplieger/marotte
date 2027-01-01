@@ -1,13 +1,13 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"time"
 
+	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/storewire/settingsapi"
@@ -91,32 +91,21 @@ func (k *Keys) Conditions(ctx context.Context) (wrong []health.Condition, unaske
 	return []health.Condition{c}, nil, nil
 }
 
-// goneSince is since when the file of a key that marotte has is not in its place, zero while it is.
+// goneSince is since when the file of a key that marotte has is not in its place, zero while it is. What cannot be read
+// just now says nothing of the file, so the last answer stays. It looks without mu, as DB.Conditions does.
 func (k *Keys) goneSince(ctx context.Context) time.Time {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.file == nil || k.inPlace(ctx) {
-		k.gone = time.Time{}
-	} else if k.gone.IsZero() {
-		k.gone = time.Now()
-	}
-	return k.gone
-}
-
-// inPlace reports whether the key that marotte has lies at the path. It reads only a file it has not read before. The
-// caller holds mu.
-func (k *Keys) inPlace(ctx context.Context) bool {
-	at, err := os.Lstat(k.path)
-	if err != nil {
-		return !errors.Is(err, fs.ErrNotExist)
-	}
-	if k.at != nil && os.SameFile(k.at, at) && k.at.Size() == at.Size() && k.at.ModTime().Equal(at.ModTime()) {
-		return true
+	id := k.ID()
+	if id == "" {
+		return time.Time{}
 	}
 	there, err := readKey(ctx, k.path)
-	if err != nil || there.KeyIDs() != k.file.Sealer().KeyIDs() {
-		return false
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	switch {
+	case err == nil && there.KeyIDs().Current == id:
+		k.gone = time.Time{}
+	case err == nil, errors.Is(err, sealed.ErrNoKey), errors.Is(err, sealed.ErrKeyFileFormat), errors.Is(err, sealed.ErrUnsafeKeyFile):
+		k.gone = cmp.Or(k.gone, time.Now())
 	}
-	k.at = at
-	return true
+	return k.gone
 }

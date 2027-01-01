@@ -182,7 +182,7 @@ func TestTestHooks_CensusReportsPresenceAndSuppression(t *testing.T) {
 	presence := push.NewPresence()
 	presence.Observe(&sse.PresenceEvent{Kind: sse.PresenceConnected, Tag: "amxAEqwvwjG23476CxNmK6"})
 	db := testsupport.SetupDB(t, push.Part)
-	svc := push.New(context.Background(), t.TempDir(), db.Setup(), db.Keys(), push.WithPresence(presence))
+	svc := push.New(t.Context(), testsupport.Settings(t, `{}`), db.Setup(), db.Keys(), push.WithPresence(presence))
 	t.Cleanup(svc.Close)
 	mux := http.NewServeMux()
 	(&Server{agent: &probeEngine{}, push: svc}).registerTestHooks(mux)

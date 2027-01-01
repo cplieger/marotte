@@ -275,6 +275,12 @@ func TestConditions(t *testing.T) {
 		}
 		replaceKey(t, dir, right) // a copy of it
 		want(t, d)
+		replaceKey(t, dir, []byte("rubbish"))
+		ended, end := context.WithCancel(t.Context())
+		end()
+		if wrong, _, err := d.Keys().Conditions(ended); len(wrong) > 0 || err != nil {
+			t.Errorf("a look that could not read: %v (%v), want what the look before it found", wrong, err)
+		}
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
