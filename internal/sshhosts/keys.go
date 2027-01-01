@@ -52,7 +52,7 @@ func keyFields(name string, private []byte, importing bool) []httpreply.FieldErr
 	return fields
 }
 
-// GenerateKey creates an unencrypted ed25519 pair as marotte-keys/<name>/, the private half 0600 and the public
+// GenerateKey creates an unencrypted P-384 pair as marotte-keys/<name>/, the private half 0600 and the public
 // 0644. It answers *invalidError, a *keyPublishError or errSSHUnavailable, and never overwrites a file.
 func (s *Service) GenerateKey(ctx context.Context, name string) (Key, error) {
 	s.mu.Lock()
