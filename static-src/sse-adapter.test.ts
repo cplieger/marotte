@@ -1133,6 +1133,25 @@ describe("attached to a worker host", () => {
     document.dispatchEvent(new Event("visibilitychange"));
   }
 
+  it("attaches where the browser has no crypto.randomUUID, as on a page opened over plain HTTP", async () => {
+    const own = crypto as { randomUUID?: unknown };
+    Object.defineProperty(crypto, "randomUUID", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await connectHosted();
+      const ids = [crypto.randomUUID(), crypto.randomUUID()];
+      for (const id of ids) {
+        expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      }
+      expect(ids[0]).not.toBe(ids[1]);
+    } finally {
+      delete own.randomUUID;
+    }
+  });
+
   it("a stamp this tab records reaches the host's map, whose ONE digest names it, and the verdict comes back to this tab's loader", async () => {
     setSessions([makeSession("c1", { residency: "loaded" })]);
     scripted.respond("/api/sync", digestAnswer([{ kind: "chat", ref: "c1", version: "5" }]));
