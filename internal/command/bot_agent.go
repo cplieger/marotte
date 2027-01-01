@@ -28,9 +28,11 @@ type agentBots interface {
 var (
 	errAgentBotsOff = errors.New("an agent cannot set up or change a Bot yet. The person can allow it on marotte's page: " +
 		"Settings, Permissions, Agents may set up Bots")
-	errNoAgentSession = errors.New("say who saves: send your own session as \"session\", the value of $KIRO_SESSION_ID")
-	errAgentUnknown   = errors.New("no chat holds the session you sent, so nothing was saved. Send the value of $KIRO_SESSION_ID")
-	errBotMakesBot    = errors.New("a Bot cannot set up or change Bots, itself included")
+	errNoAgentSession  = errors.New("say who saves: send your own session as \"session\", the value of $KIRO_SESSION_ID")
+	errAgentUnknown    = errors.New("no chat holds the session you sent, so nothing was saved. Send the value of $KIRO_SESSION_ID")
+	errBotMakesBot     = errors.New("a Bot cannot set up or change Bots, itself included")
+	errBotUnsupervised = errors.New("you cannot change this Bot, since your chat is supervised and the Bot is not. " +
+		"The person can change the Bot on its page, or turn Supervised off in your chat")
 	errKeepSupervised = errors.New("an agent cannot turn Supervised off. Leave the field out, and tell the person where it is")
 )
 
@@ -77,17 +79,25 @@ func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, s
 }
 
 // limitAgent holds an agent's save to the rights it may give. A Bot not yet started gets the narrowest security profile
-// of a new chat, the agent's own chat and its own, and is supervised when one of them is; a started one keeps both, and
-// Supervised is never turned off.
+// of a new chat, the agent's own chat and its own, and is supervised when one of them is; a started one that may do more
+// than the agent's chat is the person's to change; Supervised is never turned off.
 func limitAgent(ctx context.Context, roles *botRoles, cur *marotte.Chat, s *botSave) error {
 	if s.maker == nil {
 		return nil
 	}
+	profile := roles.agents.NewChatProfile(ctx)
+	own, bot := cmp.Or(s.maker.profile, profile), cmp.Or(cur.SecurityProfile, profile)
 	supervised := cur.SupervisedMode
-	if cur.Bot.StartedAt == 0 {
-		profile := roles.agents.NewChatProfile(ctx)
+	switch {
+	case cur.Bot.StartedAt == 0:
 		supervised = supervised || s.maker.supervised || supervisedDefaultSetting(ctx, roles.configDir)
-		s.profile = policyfile.Narrower(policyfile.Narrower(profile, cmp.Or(s.maker.profile, profile)), cmp.Or(cur.SecurityProfile, profile))
+		s.profile = policyfile.Narrower(policyfile.Narrower(profile, own), bot)
+	case policyfile.Narrower(bot, own) != bot:
+		return StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,
+			fmt.Errorf("you cannot change this Bot, since it may do more than your chat: its security profile is %s, your chat's is %s. "+
+				"The person can change the Bot on its page, or give your chat a wider profile", policyfile.Name(bot), policyfile.Name(own)))
+	case s.maker.supervised && !supervised:
+		return StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly, errBotUnsupervised)
 	}
 	if s.supervised != nil && !*s.supervised && supervised {
 		return statusErrorFields(http.StatusForbidden, apicaller.ReasonOwnerOnly,

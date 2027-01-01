@@ -190,6 +190,7 @@ func TestCmdBotSave_AnAgentNeverTurnsSupervisedOff(t *testing.T) {
 	roles, _, _ := agentWorld(t, allowed)
 	seedBot(t, roles.chats, "c-bot", "Watcher", &marotte.Bot{StartedAt: 5, Goal: "old"})
 	setChat(t, roles, "c-bot", func(c *marotte.Chat) { c.SupervisedMode, c.SecurityProfile = true, policyfile.ProfileUnrestricted })
+	setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SecurityProfile = policyfile.ProfileUnrestricted })
 	p := agentSave(0)
 	p.Supervised = &off
 	if err := byAgent(t, roles, p); statusOf(err) != http.StatusForbidden || !slices.Equal(fieldsOf(err), []string{"supervised"}) {
@@ -201,6 +202,50 @@ func TestCmdBotSave_AnAgentNeverTurnsSupervisedOff(t *testing.T) {
 	}
 	if c := botOf(t, roles.chats, "c-bot"); !c.SupervisedMode || c.SecurityProfile != policyfile.ProfileUnrestricted || c.Bot.Goal != "Keep CI green." {
 		t.Errorf("after an agent's change: supervised %v, profile %q, goal %q; want both rights as they were", c.SupervisedMode, c.SecurityProfile, c.Bot.Goal)
+	}
+}
+
+func TestCmdBotSave_AnAgentChangesNoBotThatMayDoMoreThanItsChat(t *testing.T) {
+	const (
+		guarded, trusted       = policyfile.ProfileGuarded, policyfile.ProfileTrusted
+		delegated, all, custom = policyfile.ProfileDelegated, policyfile.ProfileUnrestricted, policyfile.ProfileCustom
+	)
+	for _, tc := range []struct {
+		newChats, own, bot     string
+		ownChecked, botChecked bool
+		says                   []string
+	}{
+		{trusted, trusted, trusted, false, false, nil},
+		{trusted, all, guarded, true, true, nil},
+		{trusted, guarded, custom, false, true, nil},
+		{trusted, delegated, all, false, true, []string{"is Unrestricted,", "is Approve for me.", "on its page", "wider profile"}},
+		{all, guarded, "", false, false, []string{"is Unrestricted,", "is Guarded."}},
+		{guarded, "", trusted, false, false, []string{"is Trusted,", "is Guarded."}},
+		{trusted, custom, guarded, false, false, []string{"is Guarded,", "is Custom."}},
+		{trusted, trusted, guarded, true, false, []string{"your chat is supervised and the Bot is not", "on its page"}},
+	} {
+		roles, _, agents := agentWorld(t, allowed)
+		agents.profile = tc.newChats
+		seedBot(t, roles.chats, "c-bot", "Watcher", &marotte.Bot{StartedAt: 5, Goal: "old"})
+		setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SecurityProfile, c.SupervisedMode = tc.own, tc.ownChecked })
+		setChat(t, roles, "c-bot", func(c *marotte.Chat) { c.SecurityProfile, c.SupervisedMode = tc.bot, tc.botChecked })
+		err := byAgent(t, roles, agentSave(0))
+		goal := botOf(t, roles.chats, "c-bot").Bot.Goal
+		if tc.says == nil {
+			if err != nil || goal != "Keep CI green." {
+				t.Errorf("%+v: %v, goal %q; want it changed", tc, err, goal)
+			}
+			continue
+		}
+		if statusOf(err) != http.StatusForbidden || goal != "old" || len(agents.told) != 0 {
+			t.Errorf("%+v: %v, goal %q, told %q; want it refused and the Bot as it was", tc, err, goal, agents.told)
+			continue
+		}
+		for _, words := range tc.says {
+			if !strings.Contains(err.Error(), words) {
+				t.Errorf("%+v: %q lacks %q", tc, err, words)
+			}
+		}
 	}
 }
 

@@ -527,6 +527,6 @@ func writeBots(b *strings.Builder, serverAddr string, allowed bool) {
 	b.WriteString("- Save and start: `POST " + serverAddr + "/api/command` with `{\"type\":\"bot_save\",\"chat_id\":\"<id>\",")
 	b.WriteString("\"payload\":{\"session\":\"<the value of $KIRO_SESSION_ID>\",\"base_version\":0,\"name\":\"...\",\"goal\":\"...\",\"memory\":true,")
 	b.WriteString("\"rules\":[{\"rule_id\":\"r1\",\"spec\":{...}}],\"start\":true}}`; `steering`, `model` and `effort` may stand in it too. ")
-	b.WriteString("A refusal names each field. The Bot gets no more rights than this chat and a new one have, and you cannot ")
+	b.WriteString("A refusal names each field. The Bot gets no more rights than this chat and a new one have. You cannot change a Bot that may do more than this chat, nor ")
 	b.WriteString("turn its Supervised off. Then tell the user its name, what it does and when\n")
 }
