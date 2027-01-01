@@ -842,7 +842,7 @@ func (rt *Runtime) SetMCPOnChange(fn func()) { rt.mcpRegistry.setOnChange(fn) }
 func (rt *Runtime) SetPreSessionOpen(fn func(context.Context) error) { rt.coord.preSessionOpen = fn }
 
 // SetChatSteering installs the chat-only steering renderer, on the coordinator for SetPreSessionOpen's reason.
-func (rt *Runtime) SetChatSteering(fn func(context.Context) []marotte.ClientSteeringDoc) {
+func (rt *Runtime) SetChatSteering(fn func(chatID marotte.ChatID, isBot bool) []marotte.ClientSteeringDoc) {
 	rt.coord.chatSteering = fn
 }
 

@@ -260,10 +260,12 @@ func TestResolvePreferences(t *testing.T) {
 	defaults := map[marotte.PushKind]bool{
 		marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true, marotte.PushKindRunOutcome: true,
 		marotte.PushKindSignIn: true, marotte.PushKindPRStatus: false, marotte.PushKindBotRule: false,
+		marotte.PushKindBotSetup: true,
 	}
 	for key, kind := range map[string]marotte.PushKind{
 		"": "", "notify_agent_finished": marotte.PushKindAgentFinished, "notify_run_outcome": marotte.PushKindRunOutcome,
 		"notify_sign_in": marotte.PushKindSignIn, "notify_pr_status": marotte.PushKindPRStatus, "notify_bot_rule": marotte.PushKindBotRule,
+		"notify_bot_setup": marotte.PushKindBotSetup,
 	} {
 		want, body := maps.Clone(defaults), `{"notifications_enabled": true}`
 		if key != "" {
@@ -305,7 +307,7 @@ func TestPreferences_ReportsTheTogglesInForceAsACopy(t *testing.T) {
 	want := map[marotte.PushKind]bool{
 		marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
 		marotte.PushKindPRStatus: true, marotte.PushKindRunOutcome: false, marotte.PushKindSignIn: true,
-		marotte.PushKindBotRule: false,
+		marotte.PushKindBotRule: false, marotte.PushKindBotSetup: true,
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("Preferences() over notify_pr_status true then run_outcome set off = %v, want %v", got, want)

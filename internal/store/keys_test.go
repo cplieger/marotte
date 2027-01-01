@@ -348,6 +348,23 @@ func TestKeys_BeginAnew(t *testing.T) {
 	}
 }
 
+// Found again at the very next start, the first key file still counts as one from before, though no start has seen both.
+func TestKeys_TheFirstFileIsFoundAgainRightAfterTheNewKey(t *testing.T) {
+	dir := sealedStore(t)
+	first := moved(t, dir)
+	d := openSetup(t, dir)
+	if err := d.Keys().BeginAnew(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	put(t, d, `insert into twos(c) values('sealed with the new one')`)
+	shut(t, d)
+	replaceKey(t, dir, first)
+	d = openSetup(t, dir)
+	if _, err := d.Keys().Sealer(t.Context()); err == nil || d.Keys().Fault() != marotte.KeyOlder {
+		t.Errorf("Sealer = %v, fault %q; want the later key missed", err, d.Keys().Fault())
+	}
+}
+
 // A file that is there and no good is a fault of its own, with what to do about it.
 func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
 	for name, tc := range map[string]struct {

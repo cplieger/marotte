@@ -130,7 +130,7 @@ func (PreviewPreset) Values() []string {
 }
 
 func (PushKind) Values() []string {
-	return strings.Split("agent_finished,permission,pr_status,run_outcome,sign_in,bot_rule", ",")
+	return strings.Split("agent_finished,permission,pr_status,run_outcome,sign_in,bot_rule,bot_setup", ",")
 }
 
 func (ReadState) Values() []string {

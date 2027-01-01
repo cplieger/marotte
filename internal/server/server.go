@@ -390,6 +390,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle(pprofPath, pprofHandler())
 	s.auth.RegisterRoutes(mux)
 	mux.HandleFunc("/api/steering", s.handleSteering)
+	mux.HandleFunc("GET /api/bots/guide", s.handleBotGuide)
 	// The exact app-owned pattern wins over toolbelt's subtree for EVERY method, keeping
 	// "status" out of its {name} handlers.
 	if s.tools != nil {

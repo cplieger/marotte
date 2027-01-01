@@ -161,6 +161,7 @@ func TestSettingsWrite_Refuses(t *testing.T) {
 		"the epoch":                    {body: `{"settings_epoch":1}`, want: "settings_epoch is counted by the server and cannot be written", code: 400},
 		"two bodies":                   {body: `{"theme":"light"} {"debug_logs":true}`, want: "invalid json", code: 400},
 		"a program's security profile": {program: true, body: `{"theme":"light","security_profile":"unrestricted"}`, want: "security_profile can be changed only from marotte's page; a program cannot change them", code: 403},
+		"a program's Bots by agents":   {program: true, body: `{"bots_by_agents_enabled":true}`, want: "bots_by_agents_enabled can be changed only", code: 403},
 		"a program's bot approval":     {program: true, body: `{"bot_auto_approve":true}`, want: "bot_auto_approve can be changed only", code: 403},
 		"a program's review gate":      {program: true, body: `{"supervised_default":false}`, want: "supervised_default can be changed only", code: 403},
 		"a program's folders":          {program: true, body: `{"additional_directories":[]}`, want: "additional_directories can be changed only", code: 403},

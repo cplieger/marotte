@@ -151,7 +151,12 @@ func (k *Keys) take(ctx context.Context, is sealed.KeyIDs, begin bool) (err erro
 		}
 	}
 	if begin {
-		if err := k.ask(func(set *sqlitestore.Set) error { return set.NewKey(ctx, file.Sealer()) }); err != nil {
+		// Only announced by NewKey, it counts as the last key once CheckKey has seen it.
+		if err := k.ask(func(set *sqlitestore.Set) error {
+			announced := set.NewKey(ctx, file.Sealer())
+			_, seen := set.CheckKey(ctx, file.Sealer())
+			return errors.Join(announced, seen)
+		}); err != nil {
 			return k.unknown(err)
 		}
 	}

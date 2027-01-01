@@ -233,6 +233,7 @@ var kindRegistry = []KindPref{
 	{marotte.PushKindRunOutcome, func(n *marotte.NotificationSettings) bool { return n.NotifyRunOutcome }},
 	{marotte.PushKindSignIn, func(n *marotte.NotificationSettings) bool { return n.NotifySignIn }},
 	{marotte.PushKindBotRule, func(n *marotte.NotificationSettings) bool { return n.NotifyBotRule }},
+	{marotte.PushKindBotSetup, func(n *marotte.NotificationSettings) bool { return n.NotifyBotSetup }},
 	{marotte.PushKindPermission, nil},
 }
 

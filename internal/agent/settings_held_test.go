@@ -10,7 +10,7 @@ import (
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-const looseSettings = `{"security_profile": "unrestricted", "supervised_default": false, "bot_auto_approve": true, "content_collection_enabled": true, "workflows_enabled": true, "chat_local_sessions_enabled": true, "rate_limit_retry_enabled": true}`
+const looseSettings = `{"security_profile": "unrestricted", "supervised_default": false, "bot_auto_approve": true, "bots_by_agents_enabled": true, "content_collection_enabled": true, "workflows_enabled": true, "chat_local_sessions_enabled": true, "rate_limit_retry_enabled": true}`
 
 // Settings beside data that somebody has yet to see them with act only after a person's yes.
 func TestSettings_ActOnlyAfterTheYes(t *testing.T) {
@@ -24,7 +24,7 @@ func TestSettings_ActOnlyAfterTheYes(t *testing.T) {
 	if got := h.settingsProfile(); got != policyfile.ProfileGuarded || s.Features.Workflows || s.Features.LocalSessions {
 		t.Errorf("before the yes a new chat gets the profile %q, workflows %v, chats of its own %v; want guarded and neither", got, s.Features.Workflows, s.Features.LocalSessions)
 	}
-	if v := set.Now(); v.RateLimitRetry || v.BotAutoApprove || !v.SupervisedDefault || h.contentCollection(t.Context()) != (marotte.ContentCollection{}) {
+	if v := set.Now(); v.RateLimitRetry || v.BotAutoApprove || (botAgentRole{rt: h}).Allowed() || !v.SupervisedDefault || h.contentCollection(t.Context()) != (marotte.ContentCollection{}) {
 		t.Errorf("before the yes: retries %v, approves for Bots %v, supervised %v, shares %+v", v.RateLimitRetry, v.BotAutoApprove, v.SupervisedDefault, h.contentCollection(t.Context()))
 	}
 

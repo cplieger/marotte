@@ -368,6 +368,46 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	}
 }
 
+// The command removes no backup, so the night after takes those of it that are beyond the number.
+func TestNightlyBackup_ThinsThoseMadeWithTheCommand(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		storeCommand(t, configDir, "backup")
+		time.Sleep(time.Second) // a backup is named by its second
+	}
+	db, chats = openChatsOf(t, configDir)
+	b := backupsOf(t, db, chats, true)
+	count := func() (n int) {
+		t.Helper()
+		list, err := b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list.Backups {
+			if x.File == store.ChatsFile && x.Why == backup.ByHand {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(); n != 4 {
+		t.Fatalf("%d backups after four commands", n)
+	}
+	b.kept = func(context.Context) (int, int, int) { return 2, 2, 3 }
+	b.hour(t.Context())
+	if _, err := b.Run(t.Context(), backup.Nightly, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Errorf("%d made with the command stay after the night, want 3", n)
+	}
+}
+
 func TestChatBackups_TheHourIsTheOneChosen(t *testing.T) {
 	db, chats := openChatsOf(t, mkdir(t, t.TempDir(), "config"))
 	b := backupsOf(t, db, chats, true)

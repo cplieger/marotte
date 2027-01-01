@@ -517,7 +517,7 @@ func TestRender_EveryServerLineNamesTheServerAddress(t *testing.T) {
 	})
 	tools := append(engineRows(maxCommands+1, "tool"), InstalledTool{Apt: true})
 	env := string(g.render(t.Context(), MCPSnapshot{}, false, ForgeSnapshot{}, false, ToolsSnapshot{Tools: tools}, true, false, false, SSHSnapshot{}))
-	chat := g.ChatDocs(t.Context())[0].Content
+	chat := g.ChatDocs("c-1", false)[0].Content
 	for _, c := range []struct{ doc, out, want string }{
 		{"environment.md", env, "`curl -s '127.0.0.2:9000/api/tools/search?q=<name>'`"},
 		{"environment.md", env, "Versions: `curl -s 127.0.0.2:9000/api/tools` lists every installed tool"},

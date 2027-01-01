@@ -48,6 +48,8 @@ const (
 	// PushKindBotRule fires when a Bot's automatic turn (a rule's prompt, or the wake after a run one launched) ends
 	// clean; a broken one is PushKindAgentFinished's.
 	PushKindBotRule PushKind = "bot_rule"
+	// PushKindBotSetup fires when an agent starts a Bot, or changes one that runs.
+	PushKindBotSetup PushKind = "bot_setup"
 )
 
 // pushKinds is the authoritative set of push notification kinds, from which PushKind.Valid()
@@ -60,6 +62,7 @@ var pushKinds = map[PushKind]struct{}{
 	PushKindRunOutcome:    {},
 	PushKindSignIn:        {},
 	PushKindBotRule:       {},
+	PushKindBotSetup:      {},
 }
 
 // Valid reports whether k is a known push notification kind.
@@ -110,6 +113,8 @@ func (s PushSubject) Tab() (kind TabKind, ref string, ok bool) {
 	switch {
 	case s.ChatID != "":
 		return TabKindChat, string(s.ChatID), true
+	case strings.HasPrefix(s.Key, botSetupSubjectPrefix):
+		return TabKindChat, strings.TrimPrefix(s.Key, botSetupSubjectPrefix), true
 	case strings.HasPrefix(s.Key, runSubjectPrefix):
 		return TabKindRun, strings.TrimPrefix(s.Key, runSubjectPrefix), true
 	case strings.HasPrefix(s.Key, runAskSubjectPrefix):
@@ -133,7 +138,7 @@ const (
 // client's twin is pushTargetTag(parsePushTarget(...)) in push-subject.ts; internal/push/testdata/subject_golden.json
 // holds both to the same answer.
 func (s PushSubject) Tag() string {
-	for _, prefix := range []string{PRSubjectPrefix, runSubjectPrefix} {
+	for _, prefix := range []string{PRSubjectPrefix, runSubjectPrefix, botSetupSubjectPrefix} {
 		if strings.HasPrefix(s.Key, prefix) {
 			if s.Key == prefix {
 				return subjectTagGlobal
@@ -211,6 +216,16 @@ const runSubjectPrefix = "run:"
 // their own tray slots.
 func RunSubject(workflowID string) PushSubject {
 	return PushSubject{Key: runSubjectPrefix + workflowID}
+}
+
+// botSetupSubjectPrefix marks a subject key naming what an agent did to a Bot's setup. Declared here for
+// PRSubjectPrefix's reason.
+const botSetupSubjectPrefix = "bot_setup:"
+
+// BotSetupSubject is the subject of a notification that an agent started or changed the Bot id: its own tray slot, so
+// the Bot's first answer does not replace it.
+func BotSetupSubject(id ChatID) PushSubject {
+	return PushSubject{Key: botSetupSubjectPrefix + string(id)}
 }
 
 // runAskSubjectPrefix marks a subject key naming one step's wait in a run. Declared here for

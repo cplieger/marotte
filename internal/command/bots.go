@@ -119,6 +119,8 @@ type botRoles struct {
 	asks pendingAskReader
 	// runs pauses and resumes the runs a Bot launched; nil pauses none.
 	runs botRunHold
+	// agents is what a save by an agent asks; nil refuses each.
+	agents agentBots
 	// stopTurn stops the Bot's live turn as the reader's Stop does (stopReaderTurn); nil stops nothing.
 	stopTurn func(ctx context.Context, chatID marotte.ChatID) (bool, error)
 	// pauses serialises one Bot's pauses and resumes, so a resume never runs before the pause it continues ends.
@@ -129,6 +131,9 @@ type botRoles struct {
 // botSave is a validated bot_save payload.
 type botSave struct {
 	supervised *bool
+	// maker is the agent that saves, nil for a person, and profile the one it may give a Bot that has not started.
+	maker   *botMaker
+	profile string
 	// rules is nil when the save sends none, which keeps the stored rules; plan is them checked against the record.
 	rules    *rulesSave
 	name     string
@@ -158,7 +163,12 @@ func cmdBotSave(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand
 	if err := json.Unmarshal(cmd.Payload, &p); err != nil {
 		return nil, StatusError(http.StatusBadRequest, ErrInvalidPayload)
 	}
+	maker, err := agentOf(ctx, roles, cmd, p.Chat)
+	if err != nil {
+		return nil, err
+	}
 	s, bad := validBotSave(&p)
+	s.maker = maker
 	if len(bad) > 0 {
 		return nil, statusErrorFields(http.StatusBadRequest, reasonBotInvalid, bad, errBotInvalid)
 	}
@@ -168,10 +178,11 @@ func cmdBotSave(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand
 	}
 	out := map[string]any{"chat": w.header, "spec_version": w.version, "setup": w.rec.BotSetup()}
 	if w.changes.has(fieldStarted) {
-		if msg := startBot(ctx, roles, cmd.ChatID, w.rec); msg != "" {
+		if msg := startBot(ctx, roles, cmd.ChatID, &w, maker); msg != "" {
 			out["kickoff_error"] = msg
 		}
 	}
+	tellOfAgent(ctx, roles, cmd.ChatID, &s, &w)
 	return responseWith(out), nil
 }
 
@@ -192,6 +203,9 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	}
 	if cur.Bot.SpecVersion != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
+	}
+	if err := limitAgent(ctx, roles, cur, s); err != nil {
+		return botWrite{}, err
 	}
 	if err := planBotRules(s); err != nil {
 		return botWrite{}, err
@@ -392,7 +406,12 @@ func writeBotSave(
 	var w botWrite
 	var refused error
 	write := marotte.BotWriter(func(c *marotte.Chat, _ bool) bool {
-		return s != nil && putBotSave(c, s, &w)
+		if s == nil {
+			return false
+		}
+		wrote := putBotSave(c, s, &w)
+		now := c.BotView()
+		return s.sign(c, read.Started, diffBotViews(read, &now)) || wrote
 	})
 	if _, err := chats.Mutate(ctx, chatID, func(c *marotte.Chat, exists bool) bool {
 		if !exists || c.Bot == nil {
@@ -421,6 +440,10 @@ func putBotSave(c *marotte.Chat, s *botSave, w *botWrite) bool {
 	b := was
 	named := c.SetUserName(s.name)
 	b.Goal, b.Memory, b.Steering = s.goal, s.memory, s.steering
+	narrowed := s.profile != "" && c.SecurityProfile != s.profile
+	if narrowed {
+		c.SecurityProfile = s.profile
+	}
 	now := time.Now()
 	if s.start && b.StartedAt == 0 {
 		b.StartedAt = now.UnixMilli()
@@ -433,22 +456,27 @@ func putBotSave(c *marotte.Chat, s *botSave, w *botWrite) bool {
 		w.rulesWritten = armBot(&b, now)
 	}
 	c.Bot = &b
-	return named || w.rulesWritten || b.Goal != was.Goal || b.Memory != was.Memory || b.Steering != was.Steering ||
+	return named || narrowed || w.rulesWritten || b.Goal != was.Goal || b.Memory != was.Memory || b.Steering != was.Steering ||
 		b.StartedAt != was.StartedAt
 }
 
 // startBot makes a just-started Bot's memory file and sends its kickoff, answering the kickoff's refusal as text (a
 // close that took the Bot's tab first refuses it, Membership.BeginMessage), or "" once sent. The Bot stays started
-// either way.
-func startBot(ctx context.Context, roles *botRoles, chatID marotte.ChatID, rec *marotte.Chat) string {
+// either way. maker is the agent that started it, nil for a person.
+func startBot(ctx context.Context, roles *botRoles, chatID marotte.ChatID, w *botWrite, maker *botMaker) string {
+	rec := w.rec
 	if rec.Bot.Memory {
 		if err := bot.EnsureMemory(rec, roles.paths); err != nil {
 			slog.Warn("bots: a started Bot's memory file could not be made; its first open tries again",
 				"chat_id", chatID, keyError, err)
 		}
 	}
+	var from *marotte.Caller
+	if maker != nil {
+		from = &marotte.Caller{Label: truncateRunes("an agent in "+maker.Name, maxCallerLabelRunes)}
+	}
 	err := roles.kickoff(ctx, chatID, &marotte.PromptCommand{
-		Text: botKickoffText, MessageID: "m-" + ids.NewMessageID(), DisplayText: "Started " + rec.Name,
+		Text: botKickoffText, MessageID: "m-" + ids.NewMessageID(), DisplayText: "Started " + rec.Name, Caller: from,
 	})
 	if err != nil {
 		slog.Warn("bots: a started Bot's first message was not sent", "chat_id", chatID, keyError, err)

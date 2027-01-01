@@ -177,6 +177,7 @@ var sections = []section{
 		NotifyAgentFinished: true,
 		NotifyRunOutcome:    true,
 		NotifySignIn:        true,
+		NotifyBotSetup:      true,
 	}),
 	securityGroup(),
 	newBackupGroup(),
@@ -200,7 +201,7 @@ func securityGroup() section {
 		WorkspaceTrust:        workspaceTrustTrusted,
 		AdditionalDirectories: []string{},
 	}, settingsapi.SectionEffect{Effect: settingsapi.Trusts, Fields: []string{
-		KeyWorkspaceTrust, KeyAdditionalDirectories, KeySecurityProfile, KeyBotAutoApprove, KeySupervisedDefault,
+		KeyWorkspaceTrust, KeyAdditionalDirectories, KeySecurityProfile, KeyBotAutoApprove, KeyBotsByAgents, KeySupervisedDefault,
 	}})
 	g.calls.SaveRight = rightPerson
 	return g

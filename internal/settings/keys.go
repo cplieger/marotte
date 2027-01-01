@@ -52,6 +52,7 @@ const (
 	KeyAdditionalDirectories = "additional_directories"
 	KeySecurityProfile       = "security_profile"
 	KeyBotAutoApprove        = "bot_auto_approve"
+	KeyBotsByAgents          = "bots_by_agents_enabled"
 	KeySupervisedDefault     = "supervised_default"
 )
 

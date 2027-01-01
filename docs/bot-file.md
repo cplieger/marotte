@@ -94,7 +94,7 @@ Rule and trigger ids are 1 to 32 letters, digits, `-` or `_`, each used once in 
 
 ### What a Bot file never holds
 
-- What the Bot did: no session, timestamps, rule status, waiting events, next run or pause, and no transcript.
+- What the Bot did: no session, timestamps, rule status, waiting events, next run or pause, no transcript, and not which agent made or changed it.
 - Settings that belong to this marotte, such as **Unattended Bot turns**, notifications or the Permission profile.
 - The Bot's memory notes. A file with a `memory_notes` member, or any member not listed here, is refused.
 - A secret. A trigger whose kind holds one has its secret left out and `"secret": "not_exported"` in its place, so you can see a secret existed. The Bot an import creates gets a new one. A file with any other `secret` value is refused.

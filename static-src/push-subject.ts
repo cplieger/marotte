@@ -10,6 +10,9 @@ const PR_SUBJECT_PREFIX = "pr:";
 /** marotte.runSubjectPrefix. The ONLY TypeScript copy. */
 const RUN_SUBJECT_PREFIX = "run:";
 
+/** marotte.botSetupSubjectPrefix. The ONLY TypeScript copy. */
+const BOT_SETUP_SUBJECT_PREFIX = "bot_setup:";
+
 /** marotte.runAskSubjectPrefix. The ONLY TypeScript copy. */
 const RUN_ASK_SUBJECT_PREFIX = "runask:";
 
@@ -47,6 +50,8 @@ export interface PushPageMessage {
 /** What a notification is ABOUT, after parsing. */
 export type PushTarget =
   | { readonly kind: "chat"; readonly chatID: string }
+  /** What an agent did to a Bot's setup. */
+  | { readonly kind: "bot_setup"; readonly chatID: string }
   | { readonly kind: "pr"; readonly identity: string }
   | { readonly kind: "run"; readonly workflowID: string }
   /** One step's wait in a run: `position` is the ask's id without its turn marker
@@ -58,6 +63,10 @@ export function parsePushTarget(wire: PushWire): PushTarget {
   if (wire.subject.startsWith(PR_SUBJECT_PREFIX)) {
     const identity = wire.subject.slice(PR_SUBJECT_PREFIX.length);
     return identity === "" ? { kind: "workspace" } : { kind: "pr", identity };
+  }
+  if (wire.subject.startsWith(BOT_SETUP_SUBJECT_PREFIX)) {
+    const chatID = wire.subject.slice(BOT_SETUP_SUBJECT_PREFIX.length);
+    return chatID === "" ? { kind: "workspace" } : { kind: "bot_setup", chatID };
   }
   if (wire.subject.startsWith(RUN_SUBJECT_PREFIX)) {
     return runTarget(wire.subject.slice(RUN_SUBJECT_PREFIX.length));
@@ -73,6 +82,7 @@ export function parsePushTarget(wire: PushWire): PushTarget {
 export function pushTargetRoute(target: PushTarget): Route {
   switch (target.kind) {
     case "chat":
+    case "bot_setup":
       return { kind: "chat", id: target.chatID };
     case "pr":
       return { kind: "git", tab: "prs", pr: target.identity };
@@ -93,6 +103,8 @@ export function pushTargetTag(target: PushTarget): string {
   switch (target.kind) {
     case "chat":
       return `${TAG_PREFIX}${target.chatID}`;
+    case "bot_setup":
+      return `${TAG_PREFIX}${BOT_SETUP_SUBJECT_PREFIX}${target.chatID}`;
     case "pr":
       return `${TAG_PREFIX}${PR_SUBJECT_PREFIX}${target.identity}`;
     case "run":

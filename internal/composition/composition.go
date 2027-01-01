@@ -191,7 +191,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	steer := newSteering(cfg, kiro.cliPath, func() []string {
 		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
 		return granted
-	})
+	}, func() bool { return set.Now().BotsByAgents })
 	regenerateSteering(ctx, steer.Generate)
 	versions := &subject.Versions{}
 	chatStore, err := chat.NewStore(db, chatsDir(cfg.ConfigDir), chat.WithVersions(versions))
@@ -966,11 +966,11 @@ func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader
 	return toolsEngine, nil
 }
 
-func newSteering(cfg *Config, kiroCLI func() string, additionalDirs func() []string) *steering.Generator {
+func newSteering(cfg *Config, kiroCLI func() string, additionalDirs func() []string, botsByAgents func() bool) *steering.Generator {
 	toolsDir, _ := cfg.Tools.use()
 	return steering.New(steering.Config{
 		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr, KiroCLI: kiroCLI,
-		AdditionalDirs: additionalDirs,
+		AdditionalDirs: additionalDirs, BotsByAgents: botsByAgents,
 	})
 }
 

@@ -170,11 +170,13 @@ var ruleCases = map[string]struct {
 	"notify_run_outcome":    {good: []string{`false`}, bad: []string{`"no"`}, sentence: noSuchValue},
 	"notify_sign_in":        {good: []string{`false`}, bad: []string{`"no"`}, sentence: noSuchValue},
 	"notify_bot_rule":       {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
+	"notify_bot_setup":      {good: []string{`false`}, bad: []string{`"no"`}, sentence: noSuchValue},
 
 	"workspace_trust":        {good: []string{`"untrusted"`, `"trusted"`}, bad: []string{`"maybe"`, `""`, `true`}, sentence: noSuchValue},
 	"additional_directories": {good: []string{`[]`}, bad: []string{`"/data"`}, sentence: " must be a list of directory paths"},
 	"supervised_default":     {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
 	"bot_auto_approve":       {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
+	"bots_by_agents_enabled": {good: []string{`true`}, bad: []string{`"yes"`}, sentence: noSuchValue},
 	"security_profile":       {good: []string{`"custom"`}, bad: []string{`1`}, sentence: noSuchValue},
 }
 
@@ -466,11 +468,11 @@ func TestInvalid_EndsWhenThePersonChoosesAgain(t *testing.T) {
 }
 
 func TestKeys_WhoMayWriteWhat(t *testing.T) {
-	keys := []string{"additional_directories", "bot_auto_approve", "debug_logs", "held_kiro_settings", "last_merge_method", "model_fallback_seeded", "nope", "security_profile", "settings_epoch", "supervised_default", "theme", "workspace_trust"}
+	keys := []string{"additional_directories", "bot_auto_approve", "bots_by_agents_enabled", "debug_logs", "held_kiro_settings", "last_merge_method", "model_fallback_seeded", "nope", "security_profile", "settings_epoch", "supervised_default", "theme", "workspace_trust"}
 	if got, want := UnknownKeys(keys), []string{"held_kiro_settings", "model_fallback_seeded", "nope", "settings_epoch"}; !slices.Equal(got, want) {
 		t.Errorf("UnknownKeys = %v, want %v", got, want)
 	}
-	if got, want := OwnerKeys(keys), []string{"additional_directories", "bot_auto_approve", "security_profile", "supervised_default", "workspace_trust"}; !slices.Equal(got, want) {
+	if got, want := OwnerKeys(keys), []string{"additional_directories", "bot_auto_approve", "bots_by_agents_enabled", "security_profile", "supervised_default", "workspace_trust"}; !slices.Equal(got, want) {
 		t.Errorf("OwnerKeys = %v, want %v", got, want)
 	}
 	for _, text := range []string{`{"theme": 1}`, `{"theme": null}`, `{"last_merge_method": true}`} {

@@ -21,6 +21,7 @@ var held = map[string]any{
 	KeyAdditionalDirectories: []string{},
 	KeySecurityProfile:       "guarded", // policyfile.ProfileGuarded; a chat keeps the one it begins with
 	KeyBotAutoApprove:        false,
+	KeyBotsByAgents:          false,
 	KeySupervisedDefault:     true, // as does this
 
 	KeyContentCollection: false,

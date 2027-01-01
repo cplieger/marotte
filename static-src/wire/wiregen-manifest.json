@@ -3605,6 +3605,36 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotAgent"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbBotAgent"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotAgent"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeBotAgent"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "BotAgent"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "BotAgent"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "BotEngine"
       },
       "ts": {
@@ -10406,6 +10436,16 @@
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "PushKindBotRule"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "PushKind"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "PushKindBotSetup"
       },
       "ts": {
         "file": "types.gen.ts",

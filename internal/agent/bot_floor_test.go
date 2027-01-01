@@ -570,6 +570,33 @@ func TestBotFloor_TheSwitchApprovesOnlyAnAskReadInFull(t *testing.T) {
 	}
 }
 
+// A Bot an agent saved last gets what its chat would not, so it is refused until the person saves it.
+func TestBotFloor_TheSwitchIsNotForABotAnAgentSavedLast(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		by   *marotte.BotAgent
+		want string
+	}{
+		{"the person", nil, "once"},
+		{"an agent", &marotte.BotAgent{ChatID: "c-own", Name: "Plan", At: 1}, "reject"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
+			if _, err := h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
+				c.Bot = &marotte.Bot{StartedAt: 1, MadeBy: &marotte.BotAgent{ChatID: "c-own", Name: "Plan", At: 1}, ChangedBy: tc.by}
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sendRuleTurnAsk(t, h, floorPolicyAsk)
+			if got := floorAnswer(t, br).Outcome.OptionID; got != tc.want {
+				t.Errorf("optionId = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // sendRuleTurnAsk sends params into a turn a rule's prompt opened, with nobody watching.
 func sendRuleTurnAsk(t *testing.T, h *Runtime, params string) {
 	t.Helper()

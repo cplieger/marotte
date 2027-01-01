@@ -19,6 +19,7 @@ func (rt *Runtime) registerCommandHandlers() {
 		Runs:         rt.runs,
 		RunCutter:    rt.runs,
 		BotRuns:      rt.runs,
+		BotAgents:    botAgentRole{rt: rt},
 		PendingAsks:  rt.bus,
 		Effort:       rt.coord,
 		Modes:        rt.coord,

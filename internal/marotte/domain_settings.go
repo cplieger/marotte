@@ -211,6 +211,7 @@ type NotificationSettings struct {
 	NotifyRunOutcome     bool `json:"notify_run_outcome"`
 	NotifySignIn         bool `json:"notify_sign_in"`
 	NotifyBotRule        bool `json:"notify_bot_rule"`
+	NotifyBotSetup       bool `json:"notify_bot_setup"`
 }
 
 // SecuritySettings widen what an agent reaches without asking, so only a person changes them, on marotte's page.
@@ -226,6 +227,8 @@ type SecuritySettings struct {
 	SupervisedDefault bool `json:"supervised_default"`
 	// BotAutoApprove approves an automatic Bot turn's tool request once, instead of refusing it after its wait.
 	BotAutoApprove bool `json:"bot_auto_approve"`
+	// BotsByAgents lets an agent in a chat create, change and start Bots, which go on after the chat is closed.
+	BotsByAgents bool `json:"bots_by_agents_enabled"`
 }
 
 // EffectiveSettings is what GET /api/settings answers: the settings, and what the page needs beside them. The PATCH

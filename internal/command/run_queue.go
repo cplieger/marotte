@@ -118,6 +118,8 @@ const (
 	StopCancel
 	// StopQuiet is a take whose prompt was never written: withdrawn or kept unsent, with no session/cancel.
 	StopQuiet
+	// StopSession is StopCancel with no turn running: kiro-cli may still be at something the run order does not know.
+	StopSession
 )
 
 // RunStop is one stop the run order applied (runQueue.Stop, runQueue.SendNow).

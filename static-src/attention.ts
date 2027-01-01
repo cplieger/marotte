@@ -13,7 +13,7 @@ import { BUS_PAGE_RESUMED, BUS_RECONCILE, BUS_TAB_CHANGED, onBus, onSSE } from "
 import { $, queryAll } from "./dom.js";
 import { closeNotificationsFor } from "./notify.js";
 import { shownTitle } from "./page-title.js";
-import { chatTarget, runTarget } from "./push-subject.js";
+import { type PushTarget, chatTarget, runTarget } from "./push-subject.js";
 import { runState } from "./run-store.js";
 import { watchSession } from "./store.js";
 import { newOpID } from "./transport.js";
@@ -429,10 +429,15 @@ function retractTab(tabID: string): void {
   if (subject === undefined) {
     return;
   }
-  const target = subject.kind === "run" ? runTarget(subject.ref) : chatTarget(subject.ref);
-  void closeNotificationsFor(target).catch(() => {
-    /* the page's own banner is closed; a failed listing leaves the worker's delivered */
-  });
+  const targets: PushTarget[] =
+    subject.kind === "run"
+      ? [runTarget(subject.ref)]
+      : [chatTarget(subject.ref), { kind: "bot_setup", chatID: subject.ref }];
+  for (const target of targets) {
+    void closeNotificationsFor(target).catch(() => {
+      /* the page's own banner is closed; a failed listing leaves the worker's delivered */
+    });
+  }
 }
 
 /** browserAttentionEnv binds the three sinks to the real browser. Every

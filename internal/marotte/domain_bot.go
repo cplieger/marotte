@@ -57,6 +57,11 @@ type Bot struct {
 	Steering string `json:"steering,omitempty"`
 	// Rules are the Bot's rules in the user's order, each its spec beside the engine's status.
 	Rules []rule.Rule `json:"rules,omitempty"`
+	// MadeBy is the agent that set the Bot up before its start. ChangedBy is the one that saved it last, with the same At
+	// when that was the save that made it; while it is there no request is approved unattended, and a person's save
+	// takes it away.
+	MadeBy    *BotAgent `json:"made_by,omitempty"`
+	ChangedBy *BotAgent `json:"changed_by,omitempty"`
 	// StartedAt is the unix ms of the first start; 0 is a draft.
 	StartedAt int64 `json:"started_at,omitempty"`
 	// ClosedAt is the unix ms the Bot's tab was closed; 0 while it is open.
@@ -68,6 +73,13 @@ type Bot struct {
 	RulesVersion int  `json:"rules_version,omitempty"`
 	Memory       bool `json:"memory"`
 	Paused       bool `json:"paused,omitempty"`
+}
+
+// BotAgent is the agent behind a save: its chat, the chat's name then, and when in unix ms.
+type BotAgent struct {
+	ChatID ChatID `json:"chat_id"`
+	Name   string `json:"name"`
+	At     int64  `json:"at"`
 }
 
 // BotPauseHold is what a Pause Bot press stopped: the runs the Bot launched that the press paused, and, when it
@@ -83,6 +95,8 @@ type BotPauseHold struct {
 type BotView struct {
 	Name, Goal, Steering, Model, Effort, Rules string
 	Memory, Started, Supervised                bool
+	// ByAgent says an agent saved it last, so a person's save that only takes that away moves SpecVersion too.
+	ByAgent bool
 }
 
 // BotView is c's view; c must be a Bot.
@@ -91,6 +105,7 @@ func (c *Chat) BotView() BotView {
 		Name: c.Name, Goal: c.Bot.Goal, Steering: c.Bot.Steering, Model: c.NextModel(), Effort: c.NextEffort(),
 		Rules:  rulesView(c.Bot.Rules),
 		Memory: c.Bot.Memory, Started: c.Bot.StartedAt != 0, Supervised: c.SupervisedMode,
+		ByAgent: c.Bot.ChangedBy != nil,
 	}
 }
 

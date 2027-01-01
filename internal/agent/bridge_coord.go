@@ -65,7 +65,7 @@ type bridgeCoordinator struct {
 	// preSessionOpen is installed by SetPreSessionOpen.
 	preSessionOpen func(context.Context) error `wiring:"optional"`
 	// chatSteering renders the chat-only steering both chat session doors send; never an observer.
-	chatSteering func(context.Context) []marotte.ClientSteeringDoc `wiring:"optional"`
+	chatSteering func(chatID marotte.ChatID, isBot bool) []marotte.ClientSteeringDoc `wiring:"optional"`
 	// reconcileSessions marks every chat for reload when a setting read only at a session door moved, so it
 	// runs before this open checks the mark. It waits no later than its deadline.
 	reconcileSessions func(context.Context, time.Time)
@@ -734,7 +734,7 @@ func (bc *bridgeCoordinator) openGeneration(
 
 	ask := bc.sessionChoices(ctx, chatID, rec, modelOverride)
 	held := bc.holdUnservedModel(ctx, chatID, ask.withheld, ask.withheldReason)
-	steering := bc.renderChatSteering(ctx)
+	steering := bc.renderChatSteering(chatID, rec.Bot != nil)
 
 	done, failed := bc.returnGeneration(ctx, lc, chatID, sb, rec, &ask, steering, held, stamp)
 	if done {
@@ -1760,11 +1760,11 @@ func (bc *bridgeCoordinator) reportModeNotApplied(ctx context.Context, chatID ma
 }
 
 // renderChatSteering returns the chat-only steering for a chat's session door, nil without a renderer.
-func (bc *bridgeCoordinator) renderChatSteering(ctx context.Context) []marotte.ClientSteeringDoc {
+func (bc *bridgeCoordinator) renderChatSteering(chatID marotte.ChatID, isBot bool) []marotte.ClientSteeringDoc {
 	if bc.chatSteering == nil {
 		return nil
 	}
-	return bc.chatSteering(ctx)
+	return bc.chatSteering(chatID, isBot)
 }
 
 // bridgeFor returns the bridge for chatID, or nil.

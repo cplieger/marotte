@@ -325,7 +325,7 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	g.SetForgeSnapshot(func() ForgeSnapshot {
 		return ForgeSnapshot{Providers: []ForgeProvider{{Kind: "github", Host: "github.com", User: "alice"}}}
 	})
-	docs := g.ChatDocs(t.Context())
+	docs := g.ChatDocs("c-1", false)
 	if len(docs) != 1 {
 		t.Fatalf("ChatDocs() returned %d docs, want 1", len(docs))
 	}
@@ -348,13 +348,44 @@ func TestChatDocs_CarriesTheChatSections(t *testing.T) {
 	}
 }
 
+// A chat is told where the guide to Bots is, by its own id, and a Bot, which cannot set one up, nothing.
+func TestChatDocs_OneLineOfBotsAndNoneForABot(t *testing.T) {
+	g := New(Config{WorkDir: "/ws", ConfigDir: t.TempDir(), ServerAddr: "127.0.0.1:9847"})
+	if text := g.ChatDocs("c-9", false)[0].Content; !strings.Contains(text, `curl -s "127.0.0.1:9847/api/bots/guide?chat=c-9"`) || strings.Contains(text, "bot_save") {
+		t.Errorf("a chat reads\n%s\nwant the guide's address and nothing of how", text)
+	}
+	if text := g.ChatDocs("c-9", true)[0].Content; strings.Contains(text, "/api/bots") {
+		t.Errorf("a Bot reads of Bots:\n%s", text)
+	}
+}
+
+// While the person has not allowed it, the guide says where they can, and nothing of how.
+func TestBotGuide_FollowsTheSwitch(t *testing.T) {
+	on := false
+	g := New(Config{ServerAddr: "127.0.0.1:9847", BotsByAgents: func() bool { return on }})
+	const where, how = `"Agents may set up Bots"`, "bot_save"
+	if text := g.BotGuide(t.Context(), "c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
+		t.Errorf("with the switch off it says\n%s\nwant where the switch is alone", text)
+	}
+	on = true
+	text := g.BotGuide(t.Context(), "c-9")
+	for _, want := range []string{how, `"chat":"c-9"`, "ask them first", "http://127.0.0.1:9847/api/command", "[] removes them"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("with it on the guide lacks %q", want)
+		}
+	}
+	if strings.Contains(text, where) || strings.Contains(text, "%!") {
+		t.Errorf("with it on the guide says\n%s", text)
+	}
+}
+
 // TestChatDocs_WritesNothing pins that the chat doc never touches the Kiro home:
 // a file there is read by every session on this HOME, which is the audience the
 // split exists to exclude.
 func TestChatDocs_WritesNothing(t *testing.T) {
 	home := t.TempDir()
 	testhome.SetVar(t, "HOME", home)
-	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs(t.Context())
+	New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()}).ChatDocs("c-1", false)
 	entries, err := os.ReadDir(filepath.Join(home, ".kiro", "steering"))
 	if err == nil && len(entries) > 0 {
 		t.Errorf("ChatDocs wrote %d steering file(s); want none", len(entries))
@@ -460,7 +491,7 @@ func TestChatDocs_GitPanelFollowsTheForgeSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			g := New(Config{WorkDir: t.TempDir(), ConfigDir: t.TempDir(), ToolsDir: t.TempDir()})
 			g.SetForgeSnapshot(func() ForgeSnapshot { return ForgeSnapshot{Providers: tc.providers} })
-			docs := g.ChatDocs(t.Context())
+			docs := g.ChatDocs("c-1", false)
 			if len(docs) != 1 {
 				t.Fatalf("ChatDocs(%s) returned %d docs, want 1", tc.name, len(docs))
 			}

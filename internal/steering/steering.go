@@ -106,6 +106,7 @@ type Generator struct {
 	memoryOn       func() bool
 	kiroCLI        func() string
 	additionalDirs func() []string
+	botsByAgents   func() bool
 	workDir        string
 	configDir      string
 	toolsDir       string
@@ -125,8 +126,10 @@ type Config struct {
 	KiroCLI func() string
 	// AdditionalDirs answers the folders beyond the workspace that agents may reach now; nil is none.
 	AdditionalDirs func() []string
-	WorkDir        string
-	ConfigDir      string
+	// BotsByAgents answers whether agents may set up Bots now; nil is no.
+	BotsByAgents func() bool
+	WorkDir      string
+	ConfigDir    string
 	// ToolsDir is the tools engine's root, which need not sit under ConfigDir, or "" when the
 	// engine has no usable one.
 	ToolsDir string
@@ -138,7 +141,7 @@ type Config struct {
 func New(c Config) *Generator {
 	return &Generator{
 		workDir: c.WorkDir, configDir: c.ConfigDir, toolsDir: c.ToolsDir, serverAddr: c.ServerAddr, kiroCLI: c.KiroCLI,
-		additionalDirs: c.AdditionalDirs,
+		additionalDirs: c.AdditionalDirs, botsByAgents: c.BotsByAgents,
 	}
 }
 
@@ -315,9 +318,9 @@ func (g *Generator) render(ctx context.Context, mcp MCPSnapshot, hasMCP bool, fo
 
 const chatSteeringName = "marotte"
 
-// ChatDocs renders the chat-only steering a chat session sends on its door, writing
+// ChatDocs renders the chat-only steering the session of chatID, a Bot's or not, sends on its door, writing
 // nothing to disk (a file would reach every session on this HOME).
-func (g *Generator) ChatDocs(context.Context) []marotte.ClientSteeringDoc {
+func (g *Generator) ChatDocs(chatID marotte.ChatID, isBot bool) []marotte.ClientSteeringDoc {
 	g.mu.Lock()
 	forgeFn := g.forgeSnapshot
 	g.mu.Unlock()
@@ -328,11 +331,11 @@ func (g *Generator) ChatDocs(context.Context) []marotte.ClientSteeringDoc {
 	return []marotte.ClientSteeringDoc{{
 		Name:      chatSteeringName,
 		Inclusion: inclusionAlways,
-		Content:   g.renderChat(forges),
+		Content:   g.renderChat(forges, chatID, isBot),
 	}}
 }
 
-func (g *Generator) renderChat(forges ForgeSnapshot) string {
+func (g *Generator) renderChat(forges ForgeSnapshot, chatID marotte.ChatID, isBot bool) string {
 	var b strings.Builder
 	b.WriteString("# Marotte chat\n\n")
 	b.WriteString("This session is a chat in marotte, the browser app the user is looking at. ")
@@ -342,6 +345,11 @@ func (g *Generator) renderChat(forges ForgeSnapshot) string {
 	writeUIGuide(&b, g.workDir, g.configDir)
 	writeAttachments(&b, marotte.DefaultUploadDir, g.workDir, g.configDir)
 	writeChatCapabilities(&b, g.serverAddr)
+	if !isBot {
+		b.WriteString("- A Bot is a chat with a goal and rules that works on by itself. When the user wants one set up or changed, ")
+		b.WriteString("first read `curl -s \"" + g.serverAddr + "/api/bots/guide?chat=" + string(chatID) + "\"`: it says ")
+		b.WriteString("whether they allow you to, and how\n")
+	}
 	writeToolsEngine(&b, g.configDir, g.toolsDir, g.serverAddr)
 	return b.String()
 }

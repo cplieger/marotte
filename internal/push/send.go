@@ -402,6 +402,8 @@ const (
 	ttlRunOutcome    = time.Hour
 	ttlSignIn        = time.Hour
 	ttlBotRule       = time.Hour
+	// A Bot that somebody did not ask for works on until they see it.
+	ttlBotSetup = 24 * time.Hour
 )
 
 // ttlDuration is how long a notification of kind is worth showing. A kind outside the switch is refused by
@@ -420,6 +422,8 @@ func ttlDuration(kind marotte.PushKind) time.Duration {
 		return ttlSignIn
 	case marotte.PushKindBotRule:
 		return ttlBotRule
+	case marotte.PushKindBotSetup:
+		return ttlBotSetup
 	}
 	return 0
 }

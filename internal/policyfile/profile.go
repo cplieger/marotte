@@ -1,6 +1,7 @@
 package policyfile
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -47,6 +48,8 @@ const (
 type Profile struct {
 	// ID is the persisted value.
 	ID string
+	// Name is what the page calls it.
+	Name string
 	// Presets are the KAS preset ids sent as _meta.kiro.policyPreset. Empty for
 	// Custom, which is the difference that makes the files authoritative.
 	Presets []string
@@ -58,7 +61,7 @@ type Profile struct {
 var profiles = []Profile{
 	{
 		// Reading THIS workspace is free and everything else asks.
-		ID:      ProfileGuarded,
+		ID: ProfileGuarded, Name: "Guarded",
 		Presets: []string{PresetReadWorkspace},
 	},
 	{
@@ -66,14 +69,14 @@ var profiles = []Profile{
 		// bundled with web access, so the picker's description says where it reaches. No shell
 		// preset: read-only-shell's commands can write through a redirect or git --output and
 		// run a repository's core.fsmonitor, so every command asks.
-		ID:      ProfileReadOnly,
+		ID: ProfileReadOnly, Name: "Read-only",
 		Presets: []string{PresetReadWorkspace, presetReadAll},
 	},
 	{
 		// Edit inside the workspace and run ordinary development commands. The
 		// destructive and irreversible ones still ask, which is upstream's line
 		// rather than ours.
-		ID: ProfileTrusted,
+		ID: ProfileTrusted, Name: "Trusted",
 		Presets: []string{
 			PresetReadWorkspace, presetReadOnlyShell, presetReadAll,
 			presetEditWorkspace, presetDevShell,
@@ -83,7 +86,7 @@ var profiles = []Profile{
 		// Trusted plus approve-for-me (evaluate all): KAS's trust classifier answers the requests no rule
 		// settles; an ask rule (the kiro scope's .git/** and .kiro/agents/** writes) still asks. Allow beats
 		// evaluate within one evaluation, so Trusted's grants never become classifier calls. The engine's KIRO_TRUST_CLASSIFIER_MODE=enforce row is what lets the preset load.
-		ID: ProfileDelegated,
+		ID: ProfileDelegated, Name: "Approve for me",
 		Presets: []string{
 			PresetReadWorkspace, presetReadOnlyShell, presetReadAll,
 			presetEditWorkspace, presetDevShell, presetApproveForMe,
@@ -96,11 +99,11 @@ var profiles = []Profile{
 		// KAS never checks a shell redirect against it, so a shell command writes them all unprompted,
 		// except the permission files GuardShellCommand guards on marotte's terminal (not KAS's own, under
 		// Background jobs).
-		ID:      ProfileUnrestricted,
+		ID: ProfileUnrestricted, Name: "Unrestricted",
 		Presets: []string{PresetAllowAll},
 	},
 	{
-		ID:      ProfileCustom,
+		ID: ProfileCustom, Name: "Custom",
 		Presets: nil,
 	},
 }
@@ -115,6 +118,31 @@ func Profiles() []Profile {
 		out[i].Presets = slices.Clone(out[i].Presets)
 	}
 	return out
+}
+
+// Narrower answers the one of two profiles under which a session does less without asking. Custom sends no presets, so it
+// lies below the whole ladder; an id that names no profile counts as Guarded.
+func Narrower(a, b string) string {
+	rank := func(id string) int {
+		if id == ProfileCustom {
+			return -1
+		}
+		return max(0, slices.IndexFunc(profiles, func(p Profile) bool { return p.ID == id }))
+	}
+	id := a
+	if rank(b) < rank(a) {
+		id = b
+	}
+	if _, known := ProfileFor(id); !known {
+		return ProfileGuarded
+	}
+	return id
+}
+
+// Name is what the page calls the profile with the given id; one that names none reads as its id.
+func Name(id string) string {
+	p, _ := ProfileFor(id)
+	return cmp.Or(p.Name, id)
 }
 
 // ProfileFor returns the profile with the given id, and whether it exists.

@@ -15,6 +15,7 @@ const EXPECTED_KEYS = [
   "notifications_enabled",
   "notify_agent_finished",
   "notify_bot_rule",
+  "notify_bot_setup",
   "notify_pr_status",
   "notify_run_outcome",
   "notify_sign_in",
@@ -88,6 +89,7 @@ const EXPECTED_KEYS = [
   // Permissions
   "supervised_default",
   "bot_auto_approve",
+  "bots_by_agents_enabled",
   "agent_ignore_files",
   "additional_directories",
   // Custom instructions

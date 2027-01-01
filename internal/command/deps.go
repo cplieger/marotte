@@ -887,6 +887,8 @@ type Roles struct {
 	ProfileMoves profileMover
 	Terminals    terminalAccess
 	Stops        turnStopper
+	// BotAgents lets an agent save a Bot; nil refuses it.
+	BotAgents agentBots
 	// Notices is the notice ledger: a tab's ack ends what it covers, and a tab's last close forgets it.
 	Notices noticeLedger
 	// Tabs is the open-tab set, and it may be nil: a build with no config

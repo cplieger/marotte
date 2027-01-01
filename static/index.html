@@ -640,6 +640,19 @@
                 </div>
                 <div class="section-option">
                   <label class="toggle">
+                    <input type="checkbox" id="notify-bot-setup-toggle" aria-label="Bots set up by agents" checked>
+                    <span class="toggle-slider"></span>
+                  </label>
+                  <div>
+                    <div class="section-title-status-row">
+                      <span class="section-option-label">Bots set up by agents</span>
+                      <span class="settings-save-status sr-only" data-save-status="notify_bot_setup" aria-live="polite"></span>
+                    </div>
+                    <p class="section-hint">When an agent starts a Bot, or changes one that runs. It needs <strong>Agents may set up Bots</strong> in <strong>Permissions</strong>.</p>
+                  </div>
+                </div>
+                <div class="section-option">
+                  <label class="toggle">
                     <input type="checkbox" id="notify-bot-rule-toggle" aria-label="Bot turns">
                     <span class="toggle-slider"></span>
                   </label>
@@ -1603,6 +1616,23 @@
                 </label>
                 <div>
                   <span class="section-option-label">Approve tool requests in automatic Bot turns instead of refusing them</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <div class="section-title-status-row">
+                <h2 class="section-title">Bots set up by agents</h2>
+                <span class="settings-save-status sr-only" data-save-status="bots_by_agents_enabled" aria-live="polite"></span>
+              </div>
+              <p class="section-hint">An agent in a chat can then create, change and start Bots by itself. A Bot it makes has no wider security profile than that chat and a new one, and it cannot change a Bot that may do more than that chat. You get a notification when one starts or changes. A Bot works on alone, with your credits, also after you close the chat.</p>
+              <div class="section-option">
+                <label class="toggle">
+                  <input type="checkbox" id="bots-by-agents-checkbox" aria-label="Agents may set up Bots">
+                  <span class="toggle-slider"></span>
+                </label>
+                <div>
+                  <span class="section-option-label">Agents may set up Bots</span>
                 </div>
               </div>
             </div>

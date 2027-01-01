@@ -52,5 +52,17 @@
     "subject": "other:x",
     "tag": "marotte",
     "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
+  },
+  {
+    "chat_id": "",
+    "subject": "bot_setup:c-abc123",
+    "tag": "marotte:bot_setup:c-abc123",
+    "topic": "PRx38zQ_smCbty9ZXV0J8TqTPErqwkKz"
+  },
+  {
+    "chat_id": "",
+    "subject": "bot_setup:",
+    "tag": "marotte",
+    "topic": "2elxhPQRtf_VK7CV0kdXiJ1WqAD3Ne4y"
   }
 ]

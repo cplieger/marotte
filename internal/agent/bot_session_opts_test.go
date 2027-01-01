@@ -27,7 +27,7 @@ func botDoorOpts(t *testing.T, resumed bool, write func(c *marotte.Chat), opts .
 	h := newRuntimeOn(context.Background(), "/tmp/work", fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, opts...)
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	h.SetChatSteering(func(context.Context) []marotte.ClientSteeringDoc { return []marotte.ClientSteeringDoc{chatDoc} })
+	h.SetChatSteering(func(marotte.ChatID, bool) []marotte.ClientSteeringDoc { return []marotte.ClientSteeringDoc{chatDoc} })
 	_, _ = cs.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Name = "Weekly answers"
 		if resumed {
