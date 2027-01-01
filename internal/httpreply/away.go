@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/cplieger/go/httpserver/v3"
@@ -49,12 +50,21 @@ func behind(clientMsg, says string, err error) string {
 	if clientMsg == "" {
 		return says
 	}
-	for ; err != nil; err = errors.Unwrap(err) {
-		if strings.Contains(clientMsg, err.Error()) {
-			return clientMsg
-		}
+	if tells(clientMsg, err) {
+		return clientMsg
 	}
 	return strings.TrimRight(clientMsg, ".") + ". " + says
+}
+
+// tells reports whether text holds the words of err or of an error in it.
+func tells(text string, err error) bool {
+	if err == nil || strings.Contains(text, err.Error()) {
+		return err != nil
+	}
+	if all, ok := err.(interface{ Unwrap() []error }); ok {
+		return slices.ContainsFunc(all.Unwrap(), func(e error) bool { return tells(text, e) })
+	}
+	return tells(text, errors.Unwrap(err))
 }
 
 // WriteNotSaved answers a save that failed with a code of its own: 503 with the sentence that helps behind clientMsg when

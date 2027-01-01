@@ -194,7 +194,7 @@ func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
 		return out
 	}
 	out.Folder = folder.Dir
-	good := func(x backup.Backup) bool { return x.File == store.ChatsFile && x.Fits != backup.StoreDamaged }
+	good := func(x backup.Backup) bool { return x.File == store.ChatsFile && x.Fits == "" }
 	if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
 		out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
 	}
