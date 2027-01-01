@@ -41,6 +41,17 @@ var echoRows = []echoRow{
 		steps: []echoStep{{say: "say-1", text: echoLong + "\n\nTwo findings."}},
 		want:  []string{"Two findings."},
 	},
+	{name: "two in a row alone", steps: []echoStep{{say: "say-1", text: echoLong + "\n\n" + echoShort + "\n"}}, empty: true},
+	{
+		name:  "two in a row then words",
+		steps: []echoStep{{say: "say-1", text: echoLong + "\n\n" + echoShort + "\n\nTwo findings."}},
+		want:  []string{"Two findings."},
+	},
+	{
+		name:  "one then a parenthesis that is no placeholder",
+		steps: []echoStep{{say: "say-1", text: echoShort + "\n\n(Note: the build is green.)"}},
+		want:  []string{"(Note: the build is green.)"},
+	},
 	{
 		name:  "a parenthesis that is no placeholder",
 		steps: []echoStep{{say: "say-1", text: "(Note: the build is green.)"}},
@@ -186,7 +197,7 @@ func TestAlternationEcho_DropsThePlaceholderAtASaysHead(t *testing.T) {
 }
 
 func TestAlternationEcho_SurvivesEverySplitPoint(t *testing.T) {
-	text := echoLong + "\n\nTwo findings."
+	text := echoShort + "\n" + echoLong + "\n\nTwo findings."
 	want := []string{"Two findings."}
 	steps := []echoStep{{say: "say-1", text: text}}
 	for i := 1; i < len(text); i++ {

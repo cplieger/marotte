@@ -3,12 +3,16 @@
 // trigger which action.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { createPlannerSessionMock } = vi.hoisted(() => ({
+const { createPlannerSessionMock, createSessionMock, switchSessionMock } = vi.hoisted(() => ({
   createPlannerSessionMock: vi.fn(async () => undefined),
+  createSessionMock: vi.fn(async () => "c-new"),
+  switchSessionMock: vi.fn(async (_id: string) => "activated"),
 }));
 
 vi.mock("./chat.js", () => ({
   createPlannerSession: createPlannerSessionMock,
+  createSession: createSessionMock,
+  switchSession: switchSessionMock,
 }));
 
 // share-target.ts touches only $.promptInput; back it with a real textarea so the value/focus
@@ -21,6 +25,7 @@ vi.mock("./dom.js", () => ({
 import { applyShareTarget } from "./share-target.js";
 import type * as ShareTargetModule from "./share-target.js";
 import { $ } from "./dom.js";
+import { setActive } from "./store.js";
 
 /** A fresh module per test. `queued` and `bootApplied` are module state, and `vi.resetModules()`
  *  does not re-evaluate a module in Browser Mode — the module map is URL-keyed, so a busted
@@ -81,6 +86,63 @@ describe("applyShareTarget", () => {
     await applyShareTarget();
     expect($.promptInput.value).toBe("hello");
     expect(createPlannerSessionMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "a share with only an address",
+      "/?url=https%3A%2F%2Fexample.com%2Fa",
+      "https://example.com/a",
+    ],
+    [
+      "a page's title and its address",
+      "/?title=A%20page&url=https%3A%2F%2Fexample.com%2Fa",
+      "A page\nhttps://example.com/a",
+    ],
+    [
+      "words and an address, without the title",
+      "/?title=A%20page&prompt=look%20here&url=https%3A%2F%2Fexample.com%2Fa",
+      "look here\nhttps://example.com/a",
+    ],
+    [
+      "an address the words hold already",
+      "/?prompt=see%20https%3A%2F%2Fexample.com%2Fa&url=https%3A%2F%2Fexample.com%2Fa",
+      "see https://example.com/a",
+    ],
+    [
+      "an address beside a longer one",
+      "/?prompt=https%3A%2F%2Fexample.com%2Fabc&url=https%3A%2F%2Fexample.com%2Fa",
+      "https://example.com/abc\nhttps://example.com/a",
+    ],
+    ["an indented text as it is", "/?prompt=%20%20if%20a%3A%0A%20%20%20%20b", "  if a:\n    b"],
+    ["a text with a hidden part", "/?prompt=sum%20up%F3%A0%81%A9%F3%A0%81%A7", "sum up"],
+  ])("brings %s", async (_name, launch, text) => {
+    history.replaceState(null, "", launch);
+    await applyShareTarget();
+    expect($.promptInput.value).toBe(text);
+  });
+
+  it("shows the chat the text went to, whatever page is open", async () => {
+    setActive("c1");
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect(switchSessionMock).toHaveBeenCalledExactlyOnceWith("c1");
+    expect(createSessionMock).not.toHaveBeenCalled();
+    setActive("");
+  });
+
+  it("opens a chat for the text when none is open", async () => {
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect(createSessionMock).toHaveBeenCalledOnce();
+    expect(switchSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("adds to what the box holds and never replaces it", async () => {
+    $.promptInput.value = "half a sentence";
+    history.replaceState(null, "", "/?prompt=hello");
+    await applyShareTarget();
+    expect($.promptInput.value).toBe("half a sentence\n\nhello");
   });
 
   // AWAITED, and that is the assertion: the planner create is the one thing here that has to finish

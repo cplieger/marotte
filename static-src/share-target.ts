@@ -1,9 +1,11 @@
-// PWA share target + URL shortcuts: `?prompt=<text>` fills the composer, `?agent=planner` creates a
+// PWA share target + URL shortcuts: `?prompt=<text>` goes into the composer and shows it, `?agent=planner` creates a
 // planner session. Consumed once per launch.
 
 import { $ } from "./dom.js";
-import { setComposerValue } from "./composer-value.js";
-import { createPlannerSession } from "./chat.js";
+import { placeSharedText } from "./composer-state.js";
+import { onlyShown } from "./hidden-chars.js";
+import { createPlannerSession, createSession, switchSession } from "./chat.js";
+import { getActiveId } from "./store.js";
 
 /** The one field of the Launch Handler API this app reads. Declared locally because the DOM lib
  *  has no `launchQueue`, and read off `window` as a capability rather than tested for. */
@@ -48,6 +50,20 @@ export function initLaunchQueue(): void {
   });
 }
 
+/** What a launch hands over, in one text: the words, or the title where there are none, and the address on a line of its
+ *  own unless the words hold it already. */
+function sharedText(params: URLSearchParams): string {
+  const part = (name: string): string => {
+    const text = onlyShown(params.get(name) ?? "");
+    return text.trim() === "" ? "" : text;
+  };
+  const url = part("url");
+  const text = part("prompt") || part("title");
+  return text === "" || url === "" || text.split(/\s+/).includes(url)
+    ? text || url
+    : `${text}\n${url}`;
+}
+
 async function applyLaunchParams(params: URLSearchParams): Promise<void> {
   // CONSUMED FIRST, before the await below. The query is what the document's own door reads, so
   // clearing it here is what makes the winner of the cold launch's two deliveries the only one that
@@ -56,13 +72,12 @@ async function applyLaunchParams(params: URLSearchParams): Promise<void> {
     history.replaceState(null, "", location.pathname);
   }
 
-  const sharedText = params.get("prompt");
-  if (sharedText !== null && sharedText !== "") {
-    // Announced, not assigned: the per-chat draft layer is already wired by the time this runs
-    // (setupInput precedes it), and a silent write leaves it holding nothing — so nothing schedules
-    // a save and a user who opens a shared prompt and reloads before typing loses the text they
-    // were handed.
-    setComposerValue(sharedText);
+  const text = sharedText(params);
+  if (text !== "") {
+    placeSharedText(text);
+    // The box is part of the chat view: with Settings or Git on screen nobody would see the text.
+    const chatID = getActiveId();
+    await (chatID === "" ? createSession() : switchSession(chatID));
     $.promptInput.focus();
   }
 
