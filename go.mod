@@ -42,7 +42,7 @@ require (
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.109
 	github.com/cplieger/go/yamlenv v1.2.0-dev.3
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.251
-	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.148
+	github.com/cplieger/web-terminal-engine/v6 v6.6.0-dev.155
 	github.com/creack/pty v1.1.25
 	github.com/evanw/esbuild v0.28.2
 	github.com/fsnotify/fsnotify v1.10.1
