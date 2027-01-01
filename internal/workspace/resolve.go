@@ -12,6 +12,9 @@ import (
 	"github.com/cplieger/go/core/pathinside"
 )
 
+// ErrOutside is a path that none of the roots it was asked for holds.
+var ErrOutside = errors.New("path escapes workspace")
+
 // ResolveInsideAbs confines p to absWork, which must already be absolute. It is
 // a verdict, not enforcement: the kernel re-resolves the path at the later
 // operation, so a caller that touches the filesystem must do so through an
@@ -84,12 +87,12 @@ func confine(absRoot, p string, followFinal bool) (string, error) {
 	root := pathinside.Root(absRoot)
 	clean := filepath.Clean(p)
 	if !root.Contains(clean) {
-		return "", errors.New("path escapes workspace")
+		return "", ErrOutside
 	}
 	if followFinal {
 		if resolved, resErr := filepath.EvalSymlinks(clean); resErr == nil {
 			if !root.Contains(resolved) {
-				return "", fmt.Errorf("path %q escapes workspace via symlink", p)
+				return "", fmt.Errorf("%w via symlink: %q", ErrOutside, p)
 			}
 			return resolved, nil
 		}
@@ -105,7 +108,7 @@ func confine(absRoot, p string, followFinal bool) (string, error) {
 		return "", err
 	}
 	if !root.Contains(parent) {
-		return "", fmt.Errorf("path %q escapes workspace via symlink", p)
+		return "", fmt.Errorf("%w via symlink: %q", ErrOutside, p)
 	}
 	return filepath.Join(parent, filepath.Base(clean)), nil
 }

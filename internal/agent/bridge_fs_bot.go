@@ -13,7 +13,19 @@ import (
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/ids"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/workspace"
 )
+
+// OutsideFolders reports whether marotte would refuse a file tool of sessionID at p, whatever a person answers.
+func (in *inbound) OutsideFolders(ctx context.Context, chatID marotte.ChatID, sessionID, p string, write bool) bool {
+	access := fsRead
+	if write {
+		access = fsWrite
+	}
+	target, err := in.confineFor(ctx, chatID, marotte.SessionID(sessionID), p, access)
+	target.release()
+	return errors.Is(err, workspace.ErrOutside)
+}
 
 // confineFor is confine for a request sessionID sent on chatID's routing. Past confine's roots, a read also reaches
 // the edit snapshots of the run sessionID is a step of (confineSnapshot), and every verb reaches the Bot's own

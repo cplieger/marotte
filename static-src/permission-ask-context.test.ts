@@ -13,6 +13,7 @@ vi.mock("./navigate.js", async (importOriginal) => ({
 }));
 
 import { buildPermissionCard } from "./permission.js";
+import { openSetting } from "./settings-highlight.js";
 
 function ask(over: Partial<PermissionNeededPayload>): PermissionNeededPayload {
   return {
@@ -71,6 +72,20 @@ describe("a tool ask's context lines", () => {
     expect(text({ name: "", depth: 1 })).toBe("Asked by a sub-agent");
   });
 
+  it("says before the buttons that a folder marotte does not open fails all the same, and leads there", () => {
+    const card = buildPermissionCard("chat-1", ask({ outside: true }), vi.fn());
+    const line = card.querySelector<HTMLElement>(".approval-outside");
+
+    expect(line?.textContent).toBe(
+      "marotte does not open this folder to the agent, so this will fail even if you allow it. Add it under Settings, Permissions, Additional directories.",
+    );
+    expect(line?.parentElement, "outside the part that scrolls").toBe(card);
+    const allow = [...card.querySelectorAll("button")].find((b) => b.textContent === "Allow")!;
+    expect(line!.compareDocumentPosition(allow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    line?.querySelector("button")?.click();
+    expect(openSetting).toHaveBeenCalledWith("permissions", "agent-dirs-input");
+  });
+
   it("shows none of them on a first ask with no paths, no watch and no sub-agent", () => {
     const card = buildPermissionCard("chat-1", ask({ consent_round: 1 }), vi.fn());
 
@@ -78,5 +93,6 @@ describe("a tool ask's context lines", () => {
     expect(card.querySelector(".approval-watch")).toBeNull();
     expect(card.querySelector(".approval-round")).toBeNull();
     expect(card.querySelector(".approval-subagent")).toBeNull();
+    expect(card.querySelector(".approval-outside")).toBeNull();
   });
 });

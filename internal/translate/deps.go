@@ -276,6 +276,8 @@ type Roles struct {
 	LocalSessions localSessionAdopter
 	// Jobs hears of each change of a chat's running background jobs.
 	Jobs jobHolder
+	// Folders is optional; nil calls no path outside.
+	Folders fileFolders
 	// WorkDir is the workspace root. Last for fieldalignment.
 	WorkDir string
 }
@@ -283,6 +285,11 @@ type Roles struct {
 // Broadcaster publishes a domain event to every connected client.
 type Broadcaster interface {
 	Broadcast(ctx context.Context, evt marotte.ServerEvent)
+}
+
+// fileFolders knows which paths marotte opens to an agent's file tools.
+type fileFolders interface {
+	OutsideFolders(ctx context.Context, chatID marotte.ChatID, sessionID, path string, write bool) bool
 }
 
 // pendingPermAdder registers an unanswered decision for reconnect replay.
@@ -409,6 +416,7 @@ type Translator struct {
 	steeringIssues SteeringIssues
 	mcp            mcpRecorder
 	governance     governanceAccess
+	folders        fileFolders
 	runOrigin      runOriginAccess
 	runBounds      runBoundsAccess
 	turnInterrupt  turnInterruptAccess
@@ -459,6 +467,7 @@ func New(r *Roles, opts ...Option) *Translator {
 		workDir:         r.WorkDir,
 		mcp:             r.MCP,
 		governance:      r.Governance,
+		folders:         r.Folders,
 		runOrigin:       r.RunOrigin,
 		runBounds:       r.RunBounds,
 		turnInterrupt:   r.TurnInterrupt,
