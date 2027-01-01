@@ -139,15 +139,6 @@ async function paintHost(host: HTMLElement, id: string): Promise<void> {
     case "ready":
       host.replaceChildren(codeReviewBody(res.data));
       return;
-    case "off":
-      host.replaceChildren(
-        el(
-          "div",
-          { className: "code-review-status" },
-          "Kiro reviewer is off, so this review cannot be read.",
-        ),
-      );
-      return;
     case "failed":
       host.replaceChildren(
         el("div", { className: "code-review-status" }, `Couldn't load review ${id}.`),

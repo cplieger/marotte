@@ -10,7 +10,6 @@ interface Reply {
   status: number;
   data: unknown;
   error: string;
-  code?: string;
 }
 
 let reply: Reply;
@@ -165,20 +164,6 @@ describe("the review card", () => {
       expect(host.querySelector(".code-review-status")?.textContent).toContain("Done");
     });
     expect(host.querySelectorAll(".code-review-finding")).toHaveLength(1);
-  });
-
-  it("says the review cannot be read while Kiro reviewer is off", async () => {
-    reply = {
-      ok: false,
-      status: 409,
-      data: null,
-      error: "Code review is off.",
-      code: "code_review_off",
-    };
-    const host = codeReviewHost(ID);
-    await vi.waitFor(() => {
-      expect(host.textContent).toContain("Kiro reviewer is off, so this review cannot be read.");
-    });
   });
 });
 

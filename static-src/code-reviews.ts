@@ -1,7 +1,7 @@
 // Git > Reviews: every Kiro reviewer review on the connection, each opening to its findings. Each read reaches the
 // review service, so the list reads on arriving at the tab, on Refresh and on a review change, never on a repaint.
 
-import { el } from "@cplieger/reactive";
+import { effect, el } from "@cplieger/reactive";
 import { join as joinKey } from "@cplieger/keyenc";
 import { listCodeReviews, type CodeReviewSummary } from "./actions/code-review.js";
 import { withAsyncFeedback } from "./async-button.js";
@@ -17,6 +17,7 @@ import { engineRead } from "./engine-read.js";
 import { entryDetail, entryList, entryRow } from "./entry-row.js";
 import { iconEl } from "./icon-el.js";
 import { ICON_REFRESH } from "./icons.js";
+import { shownSettingsSignal } from "./persist.js";
 import { reconcile } from "./reconcile.js";
 
 type State =
@@ -26,14 +27,11 @@ type State =
       readonly rows: readonly CodeReviewSummary[];
       readonly partial: boolean;
     }
-  | { readonly kind: "off" }
   | { readonly kind: "failed" };
 
 let state: State = { kind: "loading" };
 let openID: string | null = null;
 let generation = 0;
-/** The state kind the last list read painted, to see the switch turn on or off. */
-let shownKind: State["kind"] = "loading";
 
 function mount(): HTMLElement | null {
   return maybeEl("git-reviews-mount");
@@ -65,6 +63,25 @@ export function initReviewsTab(): void {
       void refreshReviews();
     }
   });
+  effect(() => {
+    paintOff();
+  });
+}
+
+/** The line above the list while Kiro reviewer is off: kiro-cli lists earlier reviews all the same. */
+function paintOff(): void {
+  const off = shownSettingsSignal.value?.code_review_enabled === false;
+  const root = mount();
+  const note = root?.querySelector<HTMLElement>(":scope > .code-reviews-off") ?? null;
+  if (!off) {
+    note?.remove();
+  } else if (root !== null && note === null) {
+    const line = message(
+      "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to have changes reviewed.",
+    );
+    line.classList.add("code-reviews-off");
+    root.prepend(line);
+  }
 }
 
 function title(r: CodeReviewSummary): string {
@@ -87,9 +104,6 @@ export async function refreshReviews(): Promise<boolean> {
         openID = null;
       }
       break;
-    case "off":
-      state = { kind: "off" };
-      break;
     case "failed":
       state = { kind: "failed" };
       break;
@@ -98,15 +112,11 @@ export async function refreshReviews(): Promise<boolean> {
       return exhaustive;
     }
   }
-  const was = shownKind;
-  shownKind = state.kind;
   paint();
   // A list read follows Refresh, a reconnect or a change, any of which can follow a missed code_review_changed: the
-  // open review reads again too, and every card on the page when the switch turned on or off.
+  // open review reads again too.
   const root = mount();
-  if (was !== state.kind && (was === "off" || state.kind === "off")) {
-    repaintReviewHosts();
-  } else if (state.kind === "ready" && openID !== null && root !== null) {
+  if (state.kind === "ready" && openID !== null && root !== null) {
     repaintReviewHosts(openID, [root]);
   }
   settle(state.kind !== "failed");
@@ -121,10 +131,6 @@ function statusBody(): HTMLElement | null {
   switch (state.kind) {
     case "loading":
       return message("Loading code reviews\u2026");
-    case "off":
-      return message(
-        "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
-      );
     case "failed": {
       const retry = el("button", { type: "button", className: "btn-small" }, "Retry");
       retry.addEventListener("click", () => {
@@ -180,6 +186,7 @@ function paint(): void {
   const status = statusBody();
   if (status !== null) {
     root.replaceChildren(status);
+    paintOff();
     return;
   }
   const rows = state.kind === "ready" ? state.rows : [];
@@ -187,6 +194,7 @@ function paint(): void {
   if (list === null) {
     list = entryList();
     root.replaceChildren(list);
+    paintOff();
   }
   const entries: ListEntry[] = [];
   for (const r of rows) {

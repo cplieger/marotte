@@ -435,7 +435,7 @@ func TestWriteGitPanel(t *testing.T) {
 		"**Pull requests**",
 		"`/git/reviews`",
 		"- **Reviews**: every review by Kiro reviewer on the account",
-		"It lists nothing while Kiro reviewer is off",
+		"While Kiro reviewer is off (Settings → Agent capabilities) it says so",
 		"- **Sources**: one line linking to Settings → Integrations, which holds the forge accounts\n",
 		"git push -u origin <branch>",
 		"--ff-only",

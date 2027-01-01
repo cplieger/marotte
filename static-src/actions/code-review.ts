@@ -42,14 +42,11 @@ export interface CodeReview {
   readonly findings: readonly CodeReviewFinding[];
 }
 
-/** A read's outcome: `off` is the server's 409 code_review_off, the switch's off state. */
 type CodeReviewRead<T> =
   | { readonly kind: "ready"; readonly data: T }
-  | { readonly kind: "off" }
   | { readonly kind: "failed"; readonly message: string };
 
 const CODE_REVIEW_API = "/api/code-reviews";
-const OFF_CODE = "code_review_off";
 
 /** KAS stamps times as an ISO string or epoch milliseconds. */
 function timeMs(v: unknown): number | undefined {
@@ -125,9 +122,6 @@ async function read<T>(path: string, decode: (v: unknown) => T): Promise<CodeRev
   const res = await apiGetTypedOrError(path, decode);
   if (res.ok && res.data !== null) {
     return { kind: "ready", data: res.data };
-  }
-  if (res.status === 409 && res.code === OFF_CODE) {
-    return { kind: "off" };
   }
   return { kind: "failed", message: res.error };
 }
