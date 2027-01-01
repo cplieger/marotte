@@ -36,7 +36,7 @@ require (
 	github.com/cplieger/go/kirocli v1.0.0-dev.10
 	github.com/cplieger/go/measure/v3 v3.0.0-dev.8
 	github.com/cplieger/go/ownersock v1.1.0-dev.25
-	github.com/cplieger/go/sqlitestore v1.0.0-dev.55
+	github.com/cplieger/go/sqlitestore v1.0.0-dev.56
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.55
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31
 	github.com/cplieger/go/storewire v1.0.0-dev.35
