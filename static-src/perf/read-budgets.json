@@ -44,7 +44,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 3,
@@ -227,7 +227,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -410,7 +410,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -617,7 +617,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -816,7 +816,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1003,7 +1003,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1194,7 +1194,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1377,7 +1377,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1556,7 +1556,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1731,7 +1731,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1906,7 +1906,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2093,7 +2093,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2288,7 +2288,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2475,7 +2475,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 5,
@@ -2617,7 +2617,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2174
+          "maxBytes": 2229
         },
         "POST /api/events/view": {
           "count": 4,
