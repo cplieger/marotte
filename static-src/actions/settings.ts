@@ -9,10 +9,8 @@ import type { EffectiveSettings } from "../wire/types.gen.js";
 import type { IdentityVerdict } from "../identity.js";
 import { seg } from "../path-segment.js";
 import {
-  decodeCheckedFile,
   decodeSection,
   decodeSections,
-  type CheckedFile,
   type Section,
   type SectionList,
   type Values,
@@ -178,32 +176,6 @@ export const confirmSettings = apiAction<{ tag: string }, true>({
   // Values that changed meanwhile are no failure (settings-confirm.ts).
   error: false,
   success: false,
-});
-
-/** What a file of settings would change, read after every save sent before it. It saves nothing. */
-export const checkSettingsFile = apiAction<{ file: unknown }, CheckedFile>({
-  name: "settings.import_check",
-  effect: "read",
-  scope: "settings",
-  request: ({ file }) => ({ method: "POST", path: "/api/settings/import/check", body: file }),
-  decode: decodeCheckedFile,
-  error: false, // settings-file.ts names the file
-});
-
-/** Take in a file of settings, all of it or nothing, where nothing has changed since the check with `tag`. */
-export const importSettings = apiAction<{ file: unknown; tag: string }, true>({
-  name: "settings.import",
-  effect: "write",
-  scope: "settings",
-  request: ({ file, tag }) => ({
-    method: "POST",
-    path: `/api/settings/import?tag=${encodeURIComponent(tag)}`,
-    body: file,
-  }),
-  decode: () => true,
-  // A setting that changed meanwhile is no failure (settings-file.ts).
-  error: false,
-  success: "The settings of the file are saved.",
 });
 
 /** Write the engine heap limit on its own, so the server's refusal, which names the bounds this container allows,

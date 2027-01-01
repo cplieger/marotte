@@ -56,10 +56,36 @@ func TestStoreCommand_BringsBackWhatTheServerSaved(t *testing.T) {
 	}
 }
 
+// The manual's way to the settings of another marotte: its backup of them alone.
+func TestStoreCommand_TakesTheSettingsToAnotherMarotte(t *testing.T) {
+	from, to := newProgram(t), newProgram(t)
+	from.serve(t, func(url string) { setDays(t, url, 30) })
+	name, _, _ := strings.Cut(slices.Collect(strings.Lines(from.store(t, "backup")))[1], " ")
+	to.serve(t, func(url string) { setDays(t, url, 60) })
+	if err := os.CopyFS(filepath.Join(to.config, "from"), os.DirFS(filepath.Join(from.config, "backups"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(to.config, "from", name), filepath.Join(to.config, "backups", name)); err != nil {
+		t.Fatal(err)
+	}
+	to.store(t, "restore", name)
+	to.serve(t, func(url string) {
+		if days := getDays(t, url); days != 30 {
+			t.Errorf("%d days, want the 30 of the other marotte", days)
+		}
+	})
+	to.store(t, "back")
+	to.serve(t, func(url string) {
+		if days := getDays(t, url); days != 60 {
+			t.Errorf("%d days after store back, want its own 60", days)
+		}
+	})
+}
+
 // program is the built program on folders of its own.
 type program struct {
-	self string
-	env  []string
+	self, config string
+	env          []string
 }
 
 func newProgram(t *testing.T) *program {
@@ -89,7 +115,7 @@ func newProgram(t *testing.T) *program {
 		}
 		env = append(env, name+"="+path)
 	}
-	return &program{self: self, env: env}
+	return &program{self: self, env: env, config: filepath.Join(root, "config")}
 }
 
 func (p *program) store(t *testing.T, args ...string) string {

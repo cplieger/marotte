@@ -213,7 +213,7 @@ func TestCalls_AFileLeavesWhatItDoesNotName(t *testing.T) {
 	}
 }
 
-// The page shows what a file changes, and a yes is for exactly that.
+// Whoever brings a file in can be shown what it changes first, and then brings in exactly that.
 func TestCalls_AFileIsTakenInAsItWasChecked(t *testing.T) {
 	from := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
 	mustPatch(t, from, `{"chat_retention_days": 3, "theme": "light"}`)

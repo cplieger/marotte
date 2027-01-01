@@ -1915,10 +1915,6 @@ select.native-rule-effect:focus-visible {
   cursor: pointer;
 }
 
-[id="settings-export"] {
-  text-decoration: none;
-}
-
 [id="settings-changes-more"][hidden] {
   display: none;
 }

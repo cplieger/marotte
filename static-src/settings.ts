@@ -20,7 +20,7 @@ import {
 import type { EffectiveSettings } from "./persist.js";
 import { dayCount } from "./retention.js";
 import { agreesToDaysKept } from "./settings-fewer-days.js";
-import { initSettingsFile } from "./settings-file.js";
+import { initSettingsChanges } from "./settings-changes.js";
 import { saveOne } from "./settings-save-one.js";
 import { initBackupSettings } from "./settings-backups.js";
 import { initTimeZone } from "./settings-time-zone.js";
@@ -465,7 +465,7 @@ export function initUI(): void {
   initSteeringEditor();
   initIntegrationsPanel();
   initGeneralPanelControls();
-  initSettingsFile();
+  initSettingsChanges();
   initTimeZone();
   initBackupSettings();
   initLogoutButton();

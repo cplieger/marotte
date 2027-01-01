@@ -12,8 +12,6 @@ const LABELS: Readonly<Record<string, string>> = {
   nightly: "Nightly backups kept",
   by_hand: "Hand-made backups kept",
   security_profile: "Security profile for new chats",
-  theme: "Theme",
-  last_merge_method: "Last way of merging",
 };
 
 function rowOf(key: string): Element | undefined {
@@ -53,11 +51,6 @@ export function settingText(key: string, value: unknown): string {
   }
   if (Array.isArray(value)) {
     return value.length === 0 ? "none" : value.map(String).join(", ");
-  }
-  if (typeof value === "object") {
-    return Object.entries(value)
-      .map(([k, v]) => `${k} ${String(v)}`)
-      .join(", ");
   }
   const text = typeof value === "string" ? value : JSON.stringify(value);
   if (key === "security_profile") {

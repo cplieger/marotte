@@ -21,7 +21,7 @@ export interface SectionList {
 
 const EFFECTS: readonly Effect[] = ["deletes", "trusts", "shares", "starts"];
 
-export function isRecord(v: unknown): v is Record<string, unknown> {
+function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
@@ -115,50 +115,6 @@ function lossIn(l: Record<string, unknown>): Loss {
     throw new Error("a loss without a number");
   }
   return { count: count === UNCOUNTED ? null : count, oldestAt: Number.isNaN(at) ? null : at };
-}
-
-/** What a file of settings would change. */
-export interface CheckedFile {
-  readonly changed: readonly { section: string; fields: readonly string[]; after: Values }[];
-  /** The tables beside the settings that would change. */
-  readonly tables: readonly string[];
-  /** What the new values delete, by "section.field". */
-  readonly losses: ReadonlyMap<string, Loss>;
-  /** The paths of the values that marotte does not take. */
-  readonly refused: readonly string[];
-  /** How many settings and tables this version does not know. */
-  readonly unknown: number;
-  readonly tag: string;
-}
-
-export function decodeCheckedFile(data: unknown): CheckedFile {
-  if (!isRecord(data) || typeof data["tag"] !== "string") {
-    throw new Error("no answer to a file of settings");
-  }
-  const { changed, after, fields, unknown } = data;
-  return {
-    changed: Object.entries(isRecord(changed) ? changed : {})
-      .map(([section, names]) => {
-        const values = isRecord(after) ? after[section] : null;
-        return { section, fields: textsOf(names), after: isRecord(values) ? values : {} };
-      })
-      .filter((c) => c.fields.length > 0),
-    tables: listOf(data["tables"])
-      .filter(isRecord)
-      .map((t) => String(t["name"])),
-    losses: new Map(
-      listOf(data["warnings"])
-        .filter(isRecord)
-        .filter((w) => w["code"] === "save_deletes" && typeof w["count"] === "number")
-        .map((w) => [String(w["field"]), lossIn(w)]),
-    ),
-    refused: Object.keys(isRecord(fields) ? fields : {}),
-    unknown: Object.values(isRecord(unknown) ? unknown : {}).reduce<number>(
-      (n, x) => n + Number(x),
-      0,
-    ),
-    tag: data["tag"],
-  };
 }
 
 export interface Change {
