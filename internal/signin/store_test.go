@@ -122,10 +122,23 @@ func TestReload_TakesUpWhatOpensNow(t *testing.T) {
 	if got["cb"] != StatusSignedIn || got["cb2"] != StatusSignedOut {
 		t.Errorf("told %v", got)
 	}
-	h.signIn(fa, approval{cred: credOf(t, h.account("bob"))})
+}
+
+// A reload for one backend leaves the sign-in of another as the engine has it, whatever the file says meanwhile.
+func TestReload_LeavesWhoeverIsSignedIn(t *testing.T) {
+	fa, fb := newFake(nil, "cb", "_test/auth/token"), newFake(nil, "cb2", "_test/auth/token2")
+	h := newHarness(t, fa, fb)
+	h.signIn(fa, approval{cred: credOf(t, h.account("alice"))})
+	h.sql(`update kiro_sign_ins set credential = 'x'`)
+	h.reopen()
+	h.signIn(fb, approval{cred: credOf(t, h.account("bob"))})
+	h.sql(`update kiro_sign_ins set credential = 'x'`)
 	h.v.Reload(t.Context())
-	if got := emailOf(h.v.Status("cb")); got != "bob@example.com" {
-		t.Errorf("cb after a new sign-in = %q, want bob", got)
+	if st := h.v.Status("cb"); st.Kind != statusUnavailable {
+		t.Errorf("cb = %+v, want unavailable", st)
+	}
+	if got := emailOf(h.v.Status("cb2")); got != "bob@example.com" {
+		t.Errorf("cb2 = %q, want bob", got)
 	}
 }
 

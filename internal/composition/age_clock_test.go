@@ -49,6 +49,10 @@ func TestAgeClock(t *testing.T) {
 			boots: [][]time.Duration{{0}, {10 * day}, {20 * day}, {30 * day}},
 			want:  [][]bool{{true}, {false}, {true}, {false}},
 		},
+		"a machine that slept for 30 hours waits a day": {
+			boots: [][]time.Duration{{0, day, day + 30*time.Hour, 2*day + 31*time.Hour}},
+			want:  [][]bool{{true, false, true, false}},
+		},
 		"a clock that jumps ahead while marotte runs waits a day": {
 			boots: [][]time.Duration{{0, day, 400 * day, 400*day + time.Hour}},
 			want:  [][]bool{{true, false, true, true}},

@@ -368,6 +368,38 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	}
 }
 
+// The command that makes a backup goes by the number in the settings.
+func TestStoreCommand_KeepsAsManyAsChosen(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	set := settings.Open(t.Context(), db.Setup(), settings.AgentDirs{}, settings.Past{})
+	_, sec := testsupport.CallSettings(t, set, true, http.MethodGet, "backups", "", "")
+	tag, _ := sec["tag"].(string)
+	if status, a := testsupport.CallSettings(t, set, true, http.MethodPut, "backups", tag, `{"value": {"hour": 3, "nightly": 2, "by_hand": 3, "by_key": 0}}`); status != http.StatusOK {
+		t.Fatalf("save = %d %v", status, a)
+	}
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		storeCommand(t, configDir, "backup")
+		time.Sleep(time.Second) // a backup is named by its second
+	}
+	if n := strings.Count(storeCommand(t, configDir, "backups"), "marotte-chats-"); n != 3 {
+		t.Errorf("%d backups made with the command stay, want 3", n)
+	}
+}
+
+func TestChatBackups_TheHourIsTheOneChosen(t *testing.T) {
+	db, chats := openChatsOf(t, mkdir(t, t.TempDir(), "config"))
+	b := backupsOf(t, db, chats, true)
+	b.kept = func(context.Context) (int, int, int) { return 5, 2, 2 }
+	if got := b.hour(t.Context()); got != 5 {
+		t.Errorf("due at %d, want 5", got)
+	}
+}
+
 func keeps(nightly int) func(context.Context) (hour, nightly, byHand int) {
 	return func(context.Context) (int, int, int) { return 2, nightly, 2 }
 }

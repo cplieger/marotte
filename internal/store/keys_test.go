@@ -214,6 +214,26 @@ func TestKeys_NoNewKeyWhileTheStoreCannotBeAsked(t *testing.T) {
 	}
 }
 
+// With marotte.db itself shut nobody counts what is sealed in it.
+func TestKeys_NoNewKeyOverAShutSetup(t *testing.T) {
+	dir := sealedStore(t)
+	moved(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, DirName, setupFile+".db"), []byte("no database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := Open(t.Context(), dir, "test", partOne, partTwo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close(context.Background()) }()
+	if _, err := d.Keys().Sealer(t.Context()); err == nil {
+		t.Error("Sealer made a key")
+	}
+	if _, err := os.Stat(filepath.Join(dir, keyPath)); !os.IsNotExist(err) {
+		t.Errorf("the key file: %v, want none", err)
+	}
+}
+
 func TestKeys_BeginAnew(t *testing.T) {
 	for name, there := range map[string]bool{"the file is missing": false, "it is of another installation": true} {
 		t.Run(name, func(t *testing.T) {
