@@ -78,7 +78,7 @@ func (t *Translator) handleModelFallback(ctx context.Context, chatID marotte.Cha
 		slog.Debug("model fallback notice not shown", "chat_id", chatID, "kind", k.Kind)
 		return
 	}
-	if lane := k.modelFallbackFields.subtask(); lane != "" {
+	if lane := k.subtask(); lane != "" {
 		t.subagentFallback(ctx, chatID, lane, &p)
 		return
 	}
@@ -110,7 +110,7 @@ func (t *Translator) childModelFallback(ctx context.Context, chatID marotte.Chat
 	if !ok {
 		return
 	}
-	lane := k.modelFallbackFields.subtask()
+	lane := k.subtask()
 	if turn, open := t.subagentLogs.SubagentOpenTurn(chatID, session); open {
 		t.fileModelFallback(ctx, subagentScope(chatID, session), turn, lane, &p)
 	}
@@ -135,6 +135,6 @@ func (t *Translator) stepModelFallback(ctx context.Context, chatID marotte.ChatI
 			"workflow_id", attr.RunID, "node_path", attr.NodePath)
 		return true
 	}
-	t.fileModelFallback(ctx, runScope(attr.RunID), turn, k.modelFallbackFields.subtask(), &p)
+	t.fileModelFallback(ctx, runScope(attr.RunID), turn, k.subtask(), &p)
 	return true
 }

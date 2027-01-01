@@ -1129,7 +1129,7 @@ func (p *EntryProjection) ingestModelFallback(k *replayInfoKiro) {
 	}
 	p.flushUser()
 	p.ensureTurn(marotte.TurnOpenNameEvent)
-	lane := k.modelFallbackFields.subtask()
+	lane := k.subtask()
 	if lane == "" {
 		p.sealLanes()
 	} else {

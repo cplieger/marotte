@@ -282,3 +282,33 @@ describe("the coarse-pointer tiers, measured at real viewport sizes", () => {
     LOADED_BUDGET_MS,
   );
 });
+
+// A phone's card is about 330px wide.
+describe("the model line on a narrow card", () => {
+  it.each([
+    "Category: auto-balanced",
+    "Category: auto-balanced \u00b7 Model: claude-sonnet-5, fell back from claude-opus-5-6",
+  ])("keeps the name whole and itself inside the head: %s", (detail) => {
+    const narrow = document.createElement("div");
+    narrow.style.inlineSize = "330px";
+    const sa = buildSubagentCard("context-gatherer", "in_progress", {
+      open: { href: "/chat/c-1/subagent/s", open: () => undefined },
+    });
+    sa.setDetail(detail);
+    narrow.append(sa.root);
+    host.append(narrow);
+    const part = (name: string): HTMLElement => sa.root.querySelector<HTMLElement>(name)!;
+    const name = part(".subagent-name");
+    // In fractions: `scrollWidth` rounds away the sub-pixel that already draws an ellipsis.
+    const words = document.createRange();
+    words.selectNodeContents(name);
+    expect(words.getBoundingClientRect().width).toBeLessThanOrEqual(
+      name.getBoundingClientRect().width,
+    );
+    const line = part(".subagent-detail");
+    expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
+    expect(part(".subagent-head-chevron").getBoundingClientRect().right).toBeLessThanOrEqual(
+      part(".subagent-header").getBoundingClientRect().right,
+    );
+  });
+});
