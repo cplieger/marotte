@@ -77,35 +77,6 @@ func loadKASCorpusLines(t *testing.T, name string) []kasLine {
 	return out
 }
 
-// recaptureOwed is the captures recorded before marotte declared clientCapabilities.session.compaction: KAS sent
-// them the summarization frames marotte no longer reads, so their live half makes no compaction row. Every check that
-// reads one leaves them out until they are recorded live again (marotte#3007); their names then leave this set.
-var recaptureOwed = map[string]bool{"compact": true, "compact_inturn": true}
-
-// skipOwedRecapture skips a check that reads the compaction row of a capture recorded before the declaration.
-func skipOwedRecapture(t *testing.T, name string) {
-	t.Helper()
-	if recaptureOwed[name] {
-		t.Skipf("the %s capture predates the session.compaction declaration: record it again (marotte#3007)", name)
-	}
-}
-
-// withoutOwedCompactions is projected less its compaction rows when name's capture is owed a re-capture, whose live
-// half has none to compare them with.
-func withoutOwedCompactions(name string, projected []translate.ProjectedTurn) []translate.ProjectedTurn {
-	if !recaptureOwed[name] {
-		return projected
-	}
-	out := make([]translate.ProjectedTurn, len(projected))
-	for i, p := range projected {
-		p.Entries = slices.DeleteFunc(slices.Clone(p.Entries), func(e marotte.Entry) bool {
-			return e.Kind == marotte.EntryKindCompaction
-		})
-		out[i] = p
-	}
-	return out
-}
-
 func loadKASCorpusFile(t *testing.T, name string) kasCorpusFile {
 	t.Helper()
 	path := filepath.Join(kasCorpusDir, name+".jsonl")
@@ -584,7 +555,7 @@ func TestKASCorpus_LiveAndReplayAgree(t *testing.T) {
 			d := newKASDrive(t, c.Live)
 			d.run()
 			log := logOf(t, d.cs, kasChat)
-			projected := withoutOwedCompactions(name, d.projectReplay(c.Replay))
+			projected := d.projectReplay(c.Replay)
 
 			merged, changed := mergeEntries(recordTurnsOf(log, nil), projected, d.sid)
 			if changed {
@@ -956,11 +927,9 @@ func TestKASCorpus_DecodesWithoutRefusalOrUnknownKind(t *testing.T) {
 			case "steer":
 				checkSteerFacts(t, c.Live, log)
 			case "compact":
-				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 			case "compact_inturn":
 				checkInTurnPressFacts(t, log, d)
-				skipOwedRecapture(t, name)
 				checkCompactionFacts(t, c.Live, log, d)
 				checkInTurnCompactionFacts(t, log)
 			case "elicit":
