@@ -86,6 +86,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 	features, untrusted, commandMemory := engineFeatures(v), v.WorkspaceTrust == settings.WorkspaceTrustUntrusted, v.CommandMemoryMiB()
 	telemetryOff := rt.lifecycle.telemetryDisabled(rt.config.GovernanceLocks)
 	k := features.Knowledge
+	secrets := rt.inbound.secrets.Load() != nil
 	opts := &marotte.EngineOpts{
 		Lifetime:          rt.lifecycle.shutdownCtx,
 		Background:        rt.lifecycle.goUnlessDraining,
@@ -98,7 +99,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		Features:          features,
 		HeapMiB:           v.EngineHeapMiB,
 		AgentMemoryMiB:    commandMemory,
-		SecretStorage:     rt.inbound.secrets.Load() != nil,
+		SecretStorage:     secrets,
 		Knowledge:         v.KnowledgeEnabled,
 		DisableTelemetry:  telemetryOff,
 		DebugLogs:         v.DebugLogs,
@@ -133,7 +134,7 @@ func (rt *Runtime) resolveEngine(_ context.Context, path string) engineSpec {
 		marotte.EngineReasonAccountSwitch:    strconv.FormatBool(rt.signin.accountPending()),
 		marotte.EngineReasonSignOut:          strconv.FormatBool(rt.signin.signOutPending()),
 		marotte.EngineReasonIdentityProvider: strconv.FormatBool(rt.identityProviderFenced()),
-		marotte.EngineReasonSecretStore:      strconv.FormatBool(rt.inbound.secrets.Load() != nil),
+		marotte.EngineReasonSecretStore:      strconv.FormatBool(secrets),
 	}
 	return engineSpec{opts: opts, fingerprint: fp, trustUnknown: trustUnknown}
 }
