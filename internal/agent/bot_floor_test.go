@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
@@ -221,14 +221,17 @@ func TestBotFloor_TheSwitchApprovesOnceNeverAlways(t *testing.T) {
 }
 
 func TestBotFloor_TheSwitchWaitsForTheConfirmation(t *testing.T) {
-	from := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{})
-	testsupport.Set(t, from, `{"bot_auto_approve": true}`)
-	_, file := testsupport.CallSettings(t, from, true, http.MethodGet, "export", "", "")
-	set := settings.Open(t.Context(), openFile{storetest.DB(t, settings.Parts...)}, settings.AgentDirs{}, settings.Past{})
+	f := openFile{storetest.DB(t, settings.Parts...)}
+	set := settings.Open(t.Context(), f, settings.AgentDirs{}, settings.Past{})
+	testsupport.Set(t, set, `{"bot_auto_approve": true}`)
 	h, br := floorHub(t, nil, WithSettings(set))
 	openedWith(t, h, policyfile.ProfileTrusted)
-	if status, answer := testsupport.CallSettings(t, set, true, http.MethodPost, "import", "", string(mustJSON(t, file))); status != http.StatusOK || !set.Chosen().BotAutoApprove {
-		t.Fatalf("import = %d %v", status, answer)
+	if err := f.Save(t.Context(), settingsapi.AskAgain); err != nil {
+		t.Fatal(err)
+	}
+	testsupport.Set(t, set, `{"debug_logs": false}`) // it reads what is stored again
+	if !set.Chosen().BotAutoApprove || set.Now().BotAutoApprove {
+		t.Fatal("the switch does not wait")
 	}
 	openRuleTurn(t, h, 1)
 	sendFloorAsk(t, h, 7003, floorPolicyAsk)

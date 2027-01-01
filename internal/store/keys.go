@@ -183,8 +183,9 @@ func (k *Keys) unusable(err error) error {
 	case errors.Is(err, sealed.ErrUnsafeKeyFile), errors.Is(err, fs.ErrPermission):
 		help = fmt.Sprintf("It has to be the file itself, and belong to marotte's user. On the server, run: chown -R %d %s && chmod -R u+rwX %s", os.Geteuid(), dir, dir)
 	}
-	reason := strings.TrimPrefix(err.Error(), "sealed: ") + ". " + help
-	return k.refuse(marotte.KeyUnusable, reason, fmt.Errorf("the key file %s cannot be used: %s", k.path, reason))
+	why := strings.TrimPrefix(err.Error(), "sealed: ")
+	reason := strings.ToUpper(why[:1]) + why[1:] + ". " + help
+	return k.refuse(marotte.KeyUnusable, reason, fmt.Errorf("the key file %s cannot be used. %s", k.path, reason))
 }
 
 // refuse says what is wrong and lets go of the file. The caller holds mu.

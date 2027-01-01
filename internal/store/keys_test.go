@@ -354,8 +354,8 @@ func TestKeys_AFileThatCannotBeUsed(t *testing.T) {
 		spoil func(path string) error
 		says  string
 	}{
-		"empty":    {func(path string) error { return os.WriteFile(path, nil, 0o600) }, "not a key file this release reads"},
-		"no key":   {func(path string) error { return os.WriteFile(path, []byte("not a key"), 0o600) }, "not a key file this release reads"},
+		"empty":    {func(path string) error { return os.WriteFile(path, nil, 0o600) }, "Not a key file this release reads"},
+		"no key":   {func(path string) error { return os.WriteFile(path, []byte("not a key"), 0o600) }, "Not a key file this release reads"},
 		"a link":   {func(path string) error { return os.Symlink("/dev/null", path) }, "a symlink"},
 		"a folder": {func(path string) error { return os.Mkdir(path, 0o700) }, "not a regular file"},
 		"not ours": {func(path string) error {

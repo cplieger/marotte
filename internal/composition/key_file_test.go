@@ -167,7 +167,7 @@ func TestBuild_SaysWhatIsWrongWithAKeyFileThatIsThere(t *testing.T) {
 	}
 	app := runApp(t, cfg)
 	var state marotte.KeyFile
-	if !app.unhealthyBy(t, marotte.KeyUnusable) || app.read(t, "/api/key-file", &state) != http.StatusOK || !strings.Contains(state.Reason, "not a key file") {
+	if !app.unhealthyBy(t, marotte.KeyUnusable) || app.read(t, "/api/key-file", &state) != http.StatusOK || !strings.Contains(state.Reason, "Not a key file") {
 		t.Errorf("an empty key file: unhealthy %v, %+v", app.unhealthyBy(t, marotte.KeyUnusable), state)
 	}
 	if status, _ := app.ask(t, http.MethodPost, "/api/key-file/new", "", true); status != http.StatusInternalServerError {

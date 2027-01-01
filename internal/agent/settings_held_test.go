@@ -12,12 +12,12 @@ import (
 
 const looseSettings = `{"security_profile": "unrestricted", "supervised_default": false, "bot_auto_approve": true, "content_collection_enabled": true, "workflows_enabled": true, "chat_local_sessions_enabled": true, "rate_limit_retry_enabled": true}`
 
-// Settings that came with data from before act only after a person's yes.
+// Settings beside data that somebody has yet to see them with act only after a person's yes.
 func TestSettings_ActOnlyAfterTheYes(t *testing.T) {
 	t.Parallel()
 	f := openFile{storetest.DB(t, settings.Parts...)}
 	testsupport.Set(t, settings.Open(t.Context(), f, settings.AgentDirs{}, settings.Past{}), looseSettings)
-	set := settings.Open(t.Context(), f, settings.AgentDirs{}, settings.Past{HasData: true})
+	set := settings.Open(t.Context(), f, settings.AgentDirs{}, settings.Past{HasData: true, Unasked: true})
 	h := reopenFixtureIn(t, set, nil)
 
 	s := h.readSessionSettings()

@@ -33,7 +33,7 @@ func TestHandleKeyFile(t *testing.T) {
 		s.handleKeyFile(rec, httptest.NewRequest(http.MethodGet, "/api/key-file", http.NoBody))
 		return rec
 	}
-	if rec := get(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"fault":"key_file_missing","path":"/config/keys/marotte.key","kiro_sign_ins":0,"git_accounts":2`) {
+	if rec := get(); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"fault":"key_file_missing","path":"/config/keys/marotte.key","reason":"","kiro_sign_ins":0,"git_accounts":2`) {
 		t.Errorf("GET = %d %s", rec.Code, rec.Body)
 	}
 	k.err = errors.New("the disk is gone")
