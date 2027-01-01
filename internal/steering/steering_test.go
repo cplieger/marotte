@@ -3,6 +3,7 @@ package steering
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rule"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
 )
 
@@ -367,6 +369,22 @@ func TestChatDocs_BotsFollowTheSwitch(t *testing.T) {
 	}
 	if strings.Contains(text, where) {
 		t.Error("with it on it still sends the person to the switch")
+	}
+	_, rest, _ := strings.Cut(text, "/rules/test` with `")
+	example, _, _ := strings.Cut(rest, "`")
+	var body struct {
+		Sample map[string]any  `json:"sample"`
+		Spec   json.RawMessage `json:"spec"`
+	}
+	if err := json.Unmarshal([]byte(example), &body); err != nil {
+		t.Fatalf("the example to try a rule with is no JSON: %v", err)
+	}
+	spec, bad := rule.Decode(body.Spec)
+	if bad = append(bad, rule.Validate(spec)...); len(bad) > 0 {
+		t.Fatalf("its rule is refused: %v", bad)
+	}
+	if _, err := rule.SampleEvent(spec.Triggers[0], body.Sample); err != nil {
+		t.Errorf("its sample is refused: %v", err)
 	}
 }
 
