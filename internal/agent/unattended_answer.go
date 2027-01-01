@@ -58,6 +58,9 @@ func decideUnattended(chatID marotte.ChatID, params json.RawMessage, approve, de
 // warningNoticePrefix makes KAS queue a steer as a system notification, never as the user's words.
 const warningNoticePrefix = "[notification/warning] "
 
+// infoNoticePrefix is warningNoticePrefix for news that asks for nothing.
+const infoNoticePrefix = "[notification/info] "
+
 // planRefusalNoticeLead opens a refused plan approval's notice: KAS tells the model a reject with no note is the user's.
 const planRefusalNoticeLead = `No person answered your update_workflow plan approval, so "The user rejected this tool call." ` +
 	`does not mean a person rejected the plan.`

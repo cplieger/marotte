@@ -14,7 +14,7 @@ type recordingStopNotes struct {
 	chatID marotte.ChatID
 }
 
-func (n *recordingStopNotes) SteerStoppedProcesses(_ context.Context, chatID marotte.ChatID, caller SessionCaller) {
+func (n *recordingStopNotes) SteerProcessNotes(_ context.Context, chatID marotte.ChatID, caller SessionCaller) {
 	n.rec.add("stop-notes")
 	n.chatID, n.caller = chatID, caller
 }
