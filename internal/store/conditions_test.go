@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
@@ -219,6 +221,37 @@ func TestConditions(t *testing.T) {
 		look(shutChats)
 	})
 
+	t.Run("whoever looks holds no lock while the disk hangs", func(t *testing.T) {
+		dir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			d := openSetup(t, dir)
+			back := make(chan struct{})
+			var all sync.WaitGroup
+			for range 16 { // more than a file has readers
+				for _, db := range []*sqlitestore.DB{d.chats.db, d.setup.db} {
+					all.Go(func() {
+						_ = db.Read(t.Context(), func(context.Context, *sqlitestore.Tx) error { <-back; return nil })
+					})
+				}
+			}
+			synctest.Wait()
+			for name, look := range map[string]func(){
+				"Conditions": func() { _, _, _ = d.Conditions(t.Context()) },
+				"Sealer":     func() { _, _ = d.Keys().Sealer(t.Context()) },
+			} {
+				all.Go(look)
+				synctest.Wait()
+				if d.mu.TryLock() {
+					d.mu.Unlock()
+				} else {
+					t.Errorf("%s holds the lock that every call needs while the disk hangs", name)
+				}
+			}
+			close(back)
+			all.Wait()
+		})
+	})
+
 	t.Run("the key file", func(t *testing.T) {
 		dir := t.TempDir()
 		d := openSetup(t, dir)
@@ -228,6 +261,21 @@ func TestConditions(t *testing.T) {
 		put(t, d, `insert into ones(a, b) values('made-up', 'made-up')`)
 		path, aside := filepath.Join(dir, keyPath), filepath.Join(t.TempDir(), "key")
 		if err := os.Rename(path, aside); err != nil {
+			t.Fatal(err)
+		}
+		want(t, d, health.KeyFileGone().Name)
+		for name, key := range map[string][]byte{"another key": moved(t, sealedStore(t)), "no key": []byte("rubbish")} {
+			t.Log(name)
+			replaceKey(t, dir, key)
+			want(t, d, health.KeyFileGone().Name)
+		}
+		right, err := os.ReadFile(aside)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replaceKey(t, dir, right) // a copy of it
+		want(t, d)
+		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
 		want(t, d, health.KeyFileGone().Name)

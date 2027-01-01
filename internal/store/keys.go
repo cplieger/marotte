@@ -39,7 +39,8 @@ type Keys struct {
 	fault atomic.Pointer[keyFault]
 	// file is nil until the store has said that it fits what is saved.
 	file *sealed.KeyFile
-	// gone is since when that file is not there any more.
+	// at is the file that was found at path with that key, and gone since when none lies there any more.
+	at   os.FileInfo
 	gone time.Time
 	mu   sync.Mutex
 }
@@ -82,9 +83,9 @@ func (k *Keys) Newer() (at time.Time) {
 }
 
 // Sealer answers what seals and opens the secrets, once the store has said that it fits what is saved. It makes a file
-// only while nothing is sealed yet and the store is not lost, and answers no key of another installation and none from before the last one, so
-// neither a lost file nor a wrong one leads to secrets of two keys. The error is a sentence for the page. No save may be
-// under way in the caller.
+// only while nothing is sealed yet and the store is not lost, and answers no key of another installation and none from
+// before the last one, so neither a lost file nor a wrong one leads to secrets of two keys. The error is a sentence for
+// the page. No save may be under way in the caller.
 func (k *Keys) Sealer(ctx context.Context) (*sealed.Sealer, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -114,7 +115,7 @@ func (k *Keys) BeginAnew(ctx context.Context) error {
 func (k *Keys) find(ctx context.Context, anew bool) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), keyWait)
 	defer cancel()
-	there, err := sealed.OpenKeyFileReadOnly(ctx, k.path, sealed.WithLogger(slog.New(slog.DiscardHandler)))
+	there, err := readKey(ctx, k.path)
 	if err != nil && !errors.Is(err, sealed.ErrNoKey) {
 		return k.unusable(err)
 	}
@@ -129,6 +130,11 @@ func (k *Keys) find(ctx context.Context, anew bool) error {
 		return ErrKeyFits
 	}
 	return nil
+}
+
+// readKey looks which key lies at path, and writes nothing.
+func readKey(ctx context.Context, path string) (*sealed.Opener, error) {
+	return sealed.OpenKeyFileReadOnly(ctx, path, sealed.WithLogger(slog.New(slog.DiscardHandler)))
 }
 
 // take opens the key file for good, where the look found the key is, and makes it when there was none. With begin, or a
@@ -223,12 +229,13 @@ func (k *Keys) refuse(f keyFault, says string) error {
 // ask runs fn over the store. A fault of chats.db alone does not count, since nothing in it is sealed.
 func (k *Keys) ask(fn func(*sqlitestore.Set) error) error {
 	k.d.mu.RLock()
-	defer k.d.mu.RUnlock()
-	if k.d.set == nil {
-		return k.d.setup.why
+	set, why := k.d.set, k.d.setup.why
+	k.d.mu.RUnlock() // as in DB.Conditions
+	if set == nil {
+		return why
 	}
-	err := fn(k.d.set)
-	if _, chats := k.d.set.DB(ChatsFile); chats != nil && only(err, chats) {
+	err := fn(set)
+	if _, chats := set.DB(ChatsFile); chats != nil && only(err, chats) {
 		return nil
 	}
 	return err

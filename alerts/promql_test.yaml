@@ -946,7 +946,8 @@ tests:
               summary: "marotte's key file went away while it runs"
               description: >
                 Do not restart marotte: it still has the key, and a restart loses it.
-                Put your copy of the key file back first.
+                Put your copy of the key file back first, also when another file lies in
+                its place.
 
   - name: MarotteSettingsUnconfirmed fires while its condition stands
     interval: 1m

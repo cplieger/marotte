@@ -64,7 +64,7 @@ var details = map[string]string{
 	health.KeyFileForeign().Name:  "The key file is that of another installation, so no saved sign-in or secret can be used. Put the right one back.",
 	health.KeyFileOlder().Name:    "The key file is one from before, so no saved sign-in or secret can be used. Put the later one back.",
 	health.KeyFileUnusable().Name: "The key file cannot be used, so no saved sign-in or secret can be used. marotte's page says what helps.",
-	health.KeyFileGone().Name:     "The key file went away while marotte runs. marotte still has the key: put your copy of the file back before marotte stops.",
+	health.KeyFileGone().Name:     "The key file went away while marotte runs, or another file lies in its place. marotte still has the key: put your copy of the right file back before marotte stops.",
 	FolderRefuses:                 "marotte can write nothing in a folder that is mounted for it. Look at the free space of its disk, its permissions, and whether it is mounted read-only.",
 	LoopStalled:                   "One of marotte's own jobs hangs. Restart marotte.",
 }

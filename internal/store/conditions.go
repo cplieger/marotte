@@ -17,8 +17,12 @@ import (
 
 // Conditions are what is wrong with the files. Why one is not open, the log has had before (take).
 func (d *DB) Conditions(ctx context.Context) (wrong []health.Condition, unasked []string, why error) {
+	type file struct {
+		db   *sqlitestore.DB
+		name string
+	}
+	var open []file // asked below, without the lock: a disk that hangs would hold up everybody
 	d.mu.RLock()
-	defer d.mu.RUnlock()
 	for _, f := range d.files() {
 		db := f.db
 		if errors.Is(f.why, sqlitestore.ErrLost) {
@@ -30,7 +34,11 @@ func (d *DB) Conditions(ctx context.Context) (wrong []health.Condition, unasked 
 			})
 			continue
 		}
-		state, err := db.State(ctx)
+		open = append(open, file{db, f.name})
+	}
+	d.mu.RUnlock()
+	for _, f := range open {
+		state, err := f.db.State(ctx)
 		if err = errors.Join(err, state.Why); err != nil {
 			why = errors.Join(why, fmt.Errorf("%s: %w", f.name, err))
 		}
@@ -64,9 +72,9 @@ func (f *File) Unconfirmed(ctx context.Context) (wrong []health.Condition, unask
 	return wrong, nil, nil
 }
 
-// Conditions say what is wrong with the key file, as the last look for one found it, or that the file went away while
-// marotte has the key.
-func (k *Keys) Conditions(context.Context) (wrong []health.Condition, unasked []string, why error) {
+// Conditions say what is wrong with the key file, as the last look for one found it, or that the file of the key that
+// marotte has is not in its place any more.
+func (k *Keys) Conditions(ctx context.Context) (wrong []health.Condition, unasked []string, why error) {
 	c := health.Condition{Level: health.LevelProblem}
 	if f := k.fault.Load(); f != nil {
 		c.Code, c.Since = string(f.name), f.since
@@ -76,7 +84,7 @@ func (k *Keys) Conditions(context.Context) (wrong []health.Condition, unasked []
 		case marotte.KeyUnusable:
 			c.Facts.SetText("reason", health.Text(f.word))
 		}
-	} else if since := k.goneSince(); !since.IsZero() {
+	} else if since := k.goneSince(ctx); !since.IsZero() {
 		c.Code, c.Since = health.KeyFileGone().Name, since
 	} else {
 		return nil, nil, nil
@@ -86,14 +94,32 @@ func (k *Keys) Conditions(context.Context) (wrong []health.Condition, unasked []
 	return []health.Condition{c}, nil, nil
 }
 
-// goneSince is since when the file of a key that marotte has is not there, zero while it is.
-func (k *Keys) goneSince() time.Time {
+// goneSince is since when the file of a key that marotte has is not in its place, zero while it is.
+func (k *Keys) goneSince(ctx context.Context) time.Time {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if _, err := os.Lstat(k.path); k.file == nil || !errors.Is(err, fs.ErrNotExist) {
+	if k.file == nil || k.inPlace(ctx) {
 		k.gone = time.Time{}
 	} else if k.gone.IsZero() {
 		k.gone = time.Now()
 	}
 	return k.gone
+}
+
+// inPlace reports whether the key that marotte has lies at the path. It reads only a file it has not read before. The
+// caller holds mu.
+func (k *Keys) inPlace(ctx context.Context) bool {
+	at, err := os.Lstat(k.path)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	if k.at != nil && os.SameFile(k.at, at) && k.at.Size() == at.Size() && k.at.ModTime().Equal(at.ModTime()) {
+		return true
+	}
+	there, err := readKey(ctx, k.path)
+	if err != nil || there.KeyIDs() != k.file.Sealer().KeyIDs() {
+		return false
+	}
+	k.at = at
+	return true
 }

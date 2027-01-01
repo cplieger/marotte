@@ -108,7 +108,7 @@ Load [`alerts/promql.yaml`](../alerts/promql.yaml) into Prometheus, Mimir or vma
 | `MarotteDatabaseLogLong` | For an hour the log of a database has been longer than 64 MB (`store_log_long`) | warning |
 | `MarotteFolderRefuses` | For 5 minutes marotte could write nothing in a folder that you mounted for it (`folder_takes_nothing`) | critical |
 | `MarotteKeyFileFault` | For 5 minutes the [key file](configuration.md#the-key-file) has been missing, the wrong one, an old one or of no use (`key_file_missing`, `key_file_foreign`, `key_file_older`, `key_file_unusable`) | critical |
-| `MarotteKeyFileGone` | The key file went away while marotte runs (`key_file_gone`). Put it back before you restart marotte | critical |
+| `MarotteKeyFileGone` | The key file went away while marotte runs, or another file lies in its place (`key_file_gone`). Put it back before you restart marotte | critical |
 | `MarotteSettingsUnconfirmed` | For an hour nobody has [confirmed the settings](configuration.md#confirming-the-settings) after an update or a restore (`settings_unconfirmed`) | warning |
 | `MarotteOldBackupsStay` | For an hour marotte could not delete an old backup (`backup_old_stay`) | warning |
 | `MarotteJobStalled` | One of marotte's own jobs hangs (`loop_stalled`) | critical |

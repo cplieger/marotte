@@ -65,7 +65,7 @@ Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows
 
 While a database or the key file is away, full or of no use, a call that needs it answers `503` with the same code, a sentence that says what helps, and `Retry-After`. A program may send the call again. Nothing was saved then, and only with `store_end_unknown` nobody knows.
 
-The page also shows a banner for what does not turn the health check red: a damaged database, a disk with little room left, and a key file that went away while marotte runs. In that last case do not restart marotte. It still has the key, so put your copy of the file back first. What another service does, and a setting that is wrong, never turn the health check red, except for the sign-in to Kiro.
+The page also shows a banner for what does not turn the health check red: a damaged database, a disk with little room left, and a key file that went away while marotte runs, also when another file lies in its place. In that last case do not restart marotte. It still has the key, so put your copy of the file back first. What another service does, and a setting that is wrong, never turn the health check red, except for the sign-in to Kiro.
 
 To repair an install by hand, fix `kiro-cli-versions` in the tools folder (by default `/config/tools`) inside the container, then run `curl -X POST localhost:9847/api/kiro-cli/rescan` (if you set `LISTEN_ADDR`, use its port, and its host too when that is a loopback address other than `localhost`) from inside the container. marotte picks it up without a container restart. When the rescan activates another version, the agent engine moves to it at its next restart. The command works only from inside the container.
 

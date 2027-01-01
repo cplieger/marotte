@@ -54,7 +54,7 @@ const WORDS: Readonly<Record<string, (what: string, base: string) => string>> = 
   folder_takes_nothing: (what) =>
     `marotte can write nothing in ${what}. Look at the free space of the disk, its permissions, and whether it is mounted read-only.`,
   key_file_gone: (path) =>
-    `marotte's key file went away while marotte runs. marotte still has the key: put your copy of the file back at ${path} before you stop marotte, or no saved sign-in opens any more.`,
+    `marotte's key file went away while marotte runs, or another file lies in its place. marotte still has the key: put your copy of the right file back at ${path} before you stop marotte, or no saved sign-in opens any more.`,
 };
 
 const list = new Intl.ListFormat("en-US", { type: "conjunction" });
