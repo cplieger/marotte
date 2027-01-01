@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/composition"
@@ -54,6 +55,7 @@ func runMain() int {
 	if code, ran := runSubcommand(os.Args[1:]); ran {
 		return code
 	}
+	environ := os.Environ() // as marotte found it, for a start again
 	cfg := composition.ConfigFromEnv()
 	if err := composition.DropListenerEnv(); err != nil {
 		slog.Warn("config: children may inherit the listener settings", "error", err)
@@ -74,6 +76,19 @@ func runMain() int {
 		slog.Error("build", "error", err)
 		return 1
 	}
+	if code := serve(app); code != 0 || !app.Again() {
+		return code
+	}
+	self, err := os.Executable()
+	if err == nil {
+		err = syscall.Exec(self, os.Args, environ) //nolint:gosec // G204: marotte itself, as it was started
+	}
+	slog.Error("marotte ended to start again and cannot; start it", "error", err)
+	return 1
+}
+
+// serve runs app to its end.
+func serve(app *composition.App) int {
 	defer app.Shutdown()
 	if err := app.Run(); err != nil {
 		return 1

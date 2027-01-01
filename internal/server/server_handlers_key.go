@@ -42,3 +42,22 @@ func (s *Server) handleNewKey(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
+// handleStartFresh serves POST /api/store/start-fresh: a person says that marotte begins with nothing in the place of the
+// data that is gone. marotte starts again after it.
+func (s *Server) handleStartFresh(w http.ResponseWriter, r *http.Request) {
+	if !requirePOST(w, r) {
+		return
+	}
+	if refuseProgram(w, r, "whether marotte begins with nothing is chosen on marotte's page; a program cannot choose it") {
+		return
+	}
+	switch err := s.startFresh(r.Context()); {
+	case errors.Is(err, store.ErrNotLost):
+		httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSON("marotte has its data, so there is nothing to choose"))
+	case err != nil:
+		httpreply.ServerError(w, "marotte could not begin afresh; the server log says why", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

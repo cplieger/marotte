@@ -71,6 +71,9 @@ func beforeStoreCommand(ctx context.Context, configDir string) {
 		return
 	}
 	defer func() { _ = db.Close(ctx) }()
+	if db.Lost() {
+		return // it is empty
+	}
 	if err = db.Err(); err == nil {
 		var chats *chat.Store
 		if chats, err = chat.NewStore(db, chatsDir(configDir)); err == nil {

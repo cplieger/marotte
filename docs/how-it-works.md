@@ -43,7 +43,8 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | Reason | Meaning |
 | --- | --- |
 | `starting up or shutting down` | The server is not serving yet, or is stopping. |
-| `chats cannot be opened` | The database of the chats did not open, or it is missing although marotte made one here before. The container log says why. |
+| `chats cannot be opened` | The database of the chats did not open, or it alone is missing. The container log says why. |
+| `store_lost` | Both databases are gone, and a backup or the key is still there. [You choose on the page](configuration.md#when-the-data-is-gone) how marotte goes on. |
 | `key_file_missing` | The [key file](configuration.md#the-key-file) is gone while something encrypted with it is saved. |
 | `key_file_foreign` | The key file is that of another installation. |
 | `key_file_older` | The key file is one from before a later key, which is missing. The banner names its day. |

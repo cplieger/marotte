@@ -85,6 +85,9 @@ type Server struct {
 	kiroRescan func(context.Context) (bool, error)
 	// chatsUnavailable reports the database of the chats not open; nil reports none.
 	chatsUnavailable func() bool
+	// storeLost and startFresh are store.DB's; startFresh ends marotte, which begins again.
+	storeLost  func() bool
+	startFresh func(context.Context) error
 	// authUnavailable reads a latch, never a probe (see WithAuthUnavailable).
 	authUnavailable func() bool
 	// hostPolicy is the ALLOWED_HOSTS gate; nil accepts any Host.
@@ -182,6 +185,11 @@ type keyFile interface {
 	Fault() marotte.KeyFault
 	State(ctx context.Context) (marotte.KeyFile, error)
 	BeginAnew(ctx context.Context) error
+}
+
+// WithLostStore sets what says that the data is gone, and takes a person's word to begin with nothing.
+func WithLostStore(lost func() bool, startFresh func(context.Context) error) Option {
+	return func(s *Server) { s.storeLost, s.startFresh = lost, startFresh }
 }
 
 // WithKeyFile sets the key file; nil leaves its routes unmounted and /healthz without its leg.
@@ -441,6 +449,9 @@ func (s *Server) routes() *http.ServeMux {
 		mux.HandleFunc("/api/key-file", s.handleKeyFile)
 		mux.HandleFunc("/api/key-file/new", s.handleNewKey)
 	}
+	if s.startFresh != nil {
+		mux.HandleFunc("/api/store/start-fresh", s.handleStartFresh)
+	}
 	s.push.RegisterRoutes(mux)
 	if s.preview != nil {
 		s.preview.RegisterRoutes(mux)
@@ -643,12 +654,15 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			kiroFault = cmp.Or(kiroReasonText(why), reasonUnavailable)
 		}
 	}
-	chatsOK := s.chatsUnavailable == nil || !s.chatsUnavailable()
+	chatsOK, whyChats := s.chatsUnavailable == nil || !s.chatsUnavailable(), reasonChats
+	if s.storeLost != nil && s.storeLost() {
+		chatsOK, whyChats = false, reasonLost
+	}
 	authOK := s.authUnavailable == nil || !s.authUnavailable()
 	serving := s.ready.Load()
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
-		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},
+		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: whyChats},
 	}
 	if s.keyFile != nil {
 		if fault := s.keyFile.Fault(); fault != marotte.KeyFine {

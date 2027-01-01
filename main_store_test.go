@@ -14,8 +14,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cplieger/marotte/internal/composition"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport/testchild"
 )
 
@@ -54,6 +56,116 @@ func TestStoreCommand_BringsBackWhatTheServerSaved(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The data is gone and a backup is left. marotte says so at every start, and both ways on work: with nothing, for which it
+// starts again by itself, and with the backup.
+func TestLostStore_SaysSoUntilAPersonHasChosen(t *testing.T) {
+	lost := func(t *testing.T) (*program, int) {
+		t.Helper()
+		p := newProgram(t)
+		p.serve(t, func(url string) { setDays(t, url, 30) })
+		p.store(t, "backup")
+		before := p.count(t)
+		if err := os.RemoveAll(filepath.Join(p.config, store.DirName)); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			p.serve(t, func(url string) {
+				if why := unhealthy(t, url); !strings.Contains(why, "store_lost") {
+					t.Errorf("/healthz = %s, want store_lost", why)
+				}
+				if code := post(t, url+"/api/command", `{"type":"create_chat"}`); code < 400 {
+					t.Errorf("a new chat = %d, want it refused", code)
+				}
+			})
+		}
+		return p, before
+	}
+	t.Run("with nothing", func(t *testing.T) {
+		t.Parallel()
+		p, _ := lost(t)
+		p.serve(t, func(url string) {
+			if code := post(t, url+"/api/store/start-fresh", ""); code != http.StatusNoContent {
+				t.Fatalf("start fresh = %d", code)
+			}
+			for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				why := unhealthy(t, url)
+				if why != "" && !strings.Contains(why, "store_lost") && !strings.Contains(why, "shutting down") {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatal("marotte does not start again")
+				}
+			}
+			if days := getDays(t, url); days != 7 {
+				t.Errorf("%d days after the fresh start, want the 7 of the start", days)
+			}
+			if code := post(t, url+"/api/command", `{"type":"create_chat"}`); code != http.StatusOK {
+				t.Errorf("a new chat = %d", code)
+			}
+			if code := post(t, url+"/api/store/start-fresh", ""); code != http.StatusConflict {
+				t.Errorf("start fresh over data = %d, want 409", code)
+			}
+		})
+	})
+	t.Run("from the backup", func(t *testing.T) {
+		t.Parallel()
+		p, before := lost(t)
+		var names []string
+		for line := range strings.Lines(p.store(t, "backups")) {
+			if name, _, _ := strings.Cut(line, " "); strings.HasSuffix(strings.TrimSpace(line), "by_hand") {
+				names = append(names, name)
+			}
+		}
+		if len(names) != 2 || p.count(t) != before {
+			t.Errorf("the backups by hand are %q, %d in all; want two, and the %d from before the loss", names, p.count(t), before)
+		}
+		p.store(t, append([]string{"restore"}, names...)...)
+		p.serve(t, func(url string) {
+			if days, why := getDays(t, url), unhealthy(t, url); days != 30 || strings.Contains(why, "store_lost") {
+				t.Errorf("%d days, /healthz %s; want the 30 of the backup and no loss", days, why)
+			}
+		})
+	})
+}
+
+// count is how many backups there are.
+func (p *program) count(t *testing.T) int {
+	t.Helper()
+	return strings.Count(p.store(t, "backups"), ".db ")
+}
+
+func post(t *testing.T, url, body string) int {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin") // as marotte's page
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	return res.StatusCode
+}
+
+// unhealthy is what /healthz says, "" when nobody answers.
+func unhealthy(t *testing.T, url string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/healthz", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = res.Body.Close() }()
+	said, _ := io.ReadAll(res.Body)
+	return string(said)
 }
 
 // The manual's way to the settings of another marotte: its backup of them alone.

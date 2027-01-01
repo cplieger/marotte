@@ -132,6 +132,17 @@ export const newKeyFile = apiAction<void, true>({
   success: false,
 });
 
+/** A person's word that marotte begins with nothing in the place of the data that is gone. marotte starts again after it. */
+// eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
+export const startFresh = apiAction<void, true>({
+  name: "store.start_fresh",
+  effect: "write",
+  request: () => ({ method: "POST", path: "/api/store/start-fresh" }),
+  decode: () => true,
+  error: (_args, err) => serverSentence(err, "Could not begin with nothing"),
+  success: "marotte starts again with nothing. That takes a few seconds.",
+});
+
 /** Which settings a yes is about, read after every save sent before it. */
 // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- void used as generic type argument for action with no args
 export const readSettingSections = apiAction<void, SectionList>({

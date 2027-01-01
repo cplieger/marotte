@@ -192,6 +192,20 @@ describe("runtime-health: the sign-in family", () => {
     expect(runtimeStatusLine()).toBe("kiro-cli installing");
   });
 
+  it("offers the choice after a loss, and takes it away once it is made", async () => {
+    const body = { status: "unhealthy", reasons: ["store_lost"] };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    const [, code, message, , dismissible, , ways] = mockedShow.mock.calls[0]!;
+    expect(code).toBe("store_lost");
+    expect(message).toContain("data is gone");
+    expect(dismissible).toBe(false);
+    expect(ways?.textContent).toContain("Start fresh");
+    mockedGet.mockResolvedValueOnce({ ok: true, status: 200, data: { status: "ok" } } as never);
+    await checkRuntimeHealth();
+    expect(mockedClear).toHaveBeenCalledWith("*", ["store_lost"]);
+  });
+
   it.each([
     { reasons: ["chats cannot be opened"], line: "ready" },
     { reasons: ["chats cannot be opened", "kiro-cli installing"], line: "kiro-cli installing" },

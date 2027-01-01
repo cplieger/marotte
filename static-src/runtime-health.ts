@@ -4,6 +4,7 @@ import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes, GLOBAL_BANNER } from "./banner-stack.js";
 import { onBus, BUS_RECONCILE } from "./bus.js";
 import { showKeyFile } from "./key-file.js";
+import { LOST_TEXT, lostWays } from "./lost-store.js";
 import { openSetting } from "./settings-highlight.js";
 import { getVersions } from "./versions.js";
 import type { BannerLevel } from "./types.js";
@@ -20,6 +21,9 @@ const AUTH_REASON_PREFIX = "sign-in required";
 
 /** The server could not open the database of the chats (internal/server/authready.go `reasonChats`). */
 const CHATS_REASON = "chats cannot be opened";
+
+/** In its place while nobody has chosen between a backup and a fresh start (`reasonLost`). */
+const LOST_REASON = "store_lost";
 
 /** The key file's faults (internal/marotte KeyFault), whose banner key-file.ts shows beside every other. */
 const KEY_REASON_PREFIX = "key_file_";
@@ -175,9 +179,17 @@ export async function checkRuntimeHealth(): Promise<void> {
   const reasons = all.filter((r) => !r.startsWith(KEY_REASON_PREFIX));
   const reason = reasons[0] ?? "";
   const kiroReason = reasons.find((r) => r.startsWith(KIRO_REASON_PREFIX));
-  if (!res.ok && reason === CHATS_REASON) {
+  if (reason !== LOST_REASON) {
+    clearBannerCodes(GLOBAL_BANNER, [LOST_REASON]);
+  }
+  if (!res.ok && (reason === CHATS_REASON || reason === LOST_REASON)) {
     runtimeLine = kiroReason ?? lineBehindChats(reasons);
-    showDegraded(CHATS);
+    if (reason === CHATS_REASON) {
+      showDegraded(CHATS);
+    } else {
+      clearBannerCodes(GLOBAL_BANNER, [CODE]);
+      showBanner(GLOBAL_BANNER, LOST_REASON, LOST_TEXT, "error", false, undefined, lostWays());
+    }
     return;
   }
   if (!res.ok && reason.startsWith(AUTH_REASON_PREFIX)) {

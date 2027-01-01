@@ -347,9 +347,20 @@ docker compose run --rm marotte store restore <name>
 docker compose start marotte
 ```
 
-`store backups` lists the backups with their names. A restore ends with the settings that count from the next start on, so you see what it switched on or off again. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days and needs its full size on the disk, and `store back` returns to it, the notes of the Bots included. After a restore, marotte asks you to [confirm the settings](#confirming-the-settings), and **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
+`store backups` lists the backups with their names. A restore ends with the settings that count from the next start on, so you see what it switched on or off again. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days and needs its full size on the disk, and `store back` returns to it, the notes of the Bots included. Of the settings it brings everything of that time back, sign-ins and an API key too, also those you have logged out of since. After a restore, marotte asks you to [confirm the settings](#confirming-the-settings), and **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
 
 `store check` reads the whole database and says what is wrong with it. `store backup` makes a backup while marotte is stopped, and `store help` lists all commands.
+
+## When the data is gone
+
+When the two databases are missing, and a backup, the key file or `chats-made` is still there, marotte does not take itself for a new one. The health check says `store_lost`, and a banner on the page offers two ways. Until you have chosen one, also over restarts, marotte starts no agent and no Bot, makes no backup and deletes nothing.
+
+Look first whether the disk with `/config/sqlite-live` is mounted. When it was not, mount it and restart marotte.
+
+- **From a backup.** Stop marotte and bring the newest of each of the two files back, as under [Backups of the chats](#backups-of-the-chats). Without a backup of one of them, that one starts empty.
+- **Start fresh.** Press the button. marotte starts again by itself with no chats, no settings and no sign-ins. The backups stay, so you can still bring one back later.
+
+When only one of the two files is missing, the health check says `chats cannot be opened` or a line on the page says that marotte cannot open its settings. Bring that file back from its backup, or begin it anew with `store reset`, whose command stands in the log.
 
 ## The key file
 
@@ -374,7 +385,7 @@ A program that calls the API cannot begin with a new key.
 | `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has marotte's settings, the forge accounts, the Kiro sign-in, the sign-ins and secrets of MCP servers, the browsers that get notifications, and the spec phases you approved. Every credential in it is encrypted. Nothing but marotte may open the files in it while it runs |
 | `/config/keys/marotte.key` | The [key](#the-key-file) those credentials are encrypted with. Keep it when you move marotte: without it you sign in to Kiro, each forge account and each MCP server again, and turn notifications on again in each browser |
 | `/config/admin/` | The socket git asks at. It is there while marotte runs |
-| `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
+| `/config/chats-made` | Says when marotte made the database here. When the database is missing and this file, the key or a backup is there, marotte [asks you](#when-the-data-is-gone) instead of starting with an empty list of chats |
 | `/config/backups/` | The [backups of the chats](#backups-of-the-chats). Leave files whose name begins with `.partial-` out of your own backup program |
 | `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |

@@ -32,8 +32,10 @@ const (
 	// ChatsFile is the name of the file with the chats, among those of the store.
 	ChatsFile = "chats"
 	setupFile = "marotte"
-	// madeFile, in the config folder, says that a store was made: without its files the chats are gone and not new.
+	// madeFile, in the config folder, says when a store was made (MadeAt). Without its files it is a sign that they are gone.
 	madeFile = "chats-made"
+	// beforeFile has the settings of a version from before the store, whose key is then no sign of a loss.
+	beforeFile = "config.json"
 )
 
 var (
@@ -42,9 +44,10 @@ var (
 	ErrUnavailable = errors.New("store: the chats cannot be opened")
 	// ErrNoSetup means the same of marotte.db.
 	ErrNoSetup = errors.New("store: what was set up cannot be opened")
+	// ErrNotLost means that there is nothing to choose: the store is not one in the place of a lost one.
+	ErrNotLost = errors.New("marotte has its data")
 	// ErrNoChat means the chat a line or a sub-agent belongs to is not there.
 	ErrNoChat = errors.New("store: there is no such chat")
-	errGone   = fmt.Errorf("the chats are missing: bring a backup back with the command store, put the files back, or delete the file %s to begin without them", madeFile)
 )
 
 // File is one of the files of the store, open or not.
@@ -104,22 +107,29 @@ func storeConfig(configDir, version string, setup []sqlitestore.Part) sqlitestor
 	if len(setup) > 0 {
 		files = append(files, sqlitestore.File{Name: setupFile, Parts: append([]sqlitestore.Part{savePart}, setup...)})
 	}
-	return sqlitestore.Config{Dir: filepath.Join(configDir, DirName), Version: version, Files: files}
+	return sqlitestore.Config{
+		Dir: filepath.Join(configDir, DirName), Version: version, Files: files,
+		Signs: []string{filepath.Join(configDir, keyPath), filepath.Join(configDir, madeFile)},
+	}
 }
 
 // open opens the files, and answers the error of the folder. The caller holds mu alone, or nobody else has d yet.
 func (d *DB) open(ctx context.Context) error {
 	set, err := sqlitestore.Open(ctx, d.cfg)
 	if errors.Is(err, sqlitestore.ErrMissing) && !errors.Is(err, sqlitestore.ErrLogAlone) {
-		if set, err = nil, errGone; !d.made() {
-			set, err = sqlitestore.CreateAnew(ctx, d.cfg)
-			d.created = err == nil
+		set, err = sqlitestore.CreateAnew(ctx, d.cfg)
+		d.created = err == nil
+		if err == nil && set.Lost() && !isThere(d.madePath()) && isThere(filepath.Join(filepath.Dir(d.cfg.Dir), beforeFile)) {
+			err = set.StartFresh(ctx)
 		}
 	}
-	if err == nil && !d.made() {
+	d.set = set
+	if err == nil && set.Lost() {
+		err = sqlitestore.ErrLost // until a person has chosen, as if nothing had opened
+	}
+	if err == nil && !isThere(d.madePath()) {
 		err = writeMade(ctx, d.madePath(), time.Now())
 	}
-	d.set = set
 	d.chats.take(set, err)
 	if len(d.cfg.Files) > 1 {
 		d.setup.take(set, err)
@@ -135,16 +145,44 @@ func (f *File) take(set *sqlitestore.Set, err error) {
 	}
 	if err != nil {
 		f.why = fmt.Errorf("%w: %v", f.shut, err)
+		if errors.Is(err, sqlitestore.ErrLost) {
+			return // whoever runs marotte says it once (LostText)
+		}
 		slog.Error(f.without, "error", f.why, "hint", storecmd.Explain(appName, err))
 	}
 }
 
 func (d *DB) madePath() string { return filepath.Join(filepath.Dir(d.cfg.Dir), madeFile) }
 
-// made reports that a store was made here before; doubt counts as made.
-func (d *DB) made() bool {
-	_, err := os.Lstat(d.madePath())
+// isThere counts doubt as there.
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
 	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// Lost says that the store is an empty one beside what is left of one that is gone, and that nobody has chosen yet
+// between a backup and a fresh start. No file is open then.
+func (d *DB) Lost() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.set != nil && d.set.Lost()
+}
+
+// LostText is for a person while Lost says so.
+func LostText() string { return storecmd.Explain(appName, sqlitestore.ErrLost) }
+
+// StartFresh is a person's word to begin with nothing. The files open at the next start. What Kiro kept until now can
+// belong to the chats that are gone, so the store counts as made now.
+func (d *DB) StartFresh(ctx context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.set == nil || !d.set.Lost() {
+		return ErrNotLost
+	}
+	if err := writeMade(ctx, d.madePath(), time.Now()); err != nil {
+		return err
+	}
+	return d.set.StartFresh(ctx)
 }
 
 func writeMade(ctx context.Context, path string, at time.Time) error {

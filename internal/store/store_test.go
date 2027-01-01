@@ -598,32 +598,57 @@ func TestMadeAt_StaysAcrossOpenings(t *testing.T) {
 	}
 }
 
-func TestOpen_ChatsThatAreMissingAreNotNew(t *testing.T) {
-	dir := t.TempDir()
-	d := open(t, dir)
-	chat(t, d, "c-1")
-	if err := d.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
-		t.Fatal(err)
-	}
+// Chats that are gone must not read as an empty list, which would be every chat deleted: not at the first start after
+// the loss, and not at the next one, which finds the empty files of the one before.
+func TestOpen_ChatsThatAreGoneAreNotNew(t *testing.T) {
+	for _, sign := range []string{madeFile, keyPath, filepath.Join(BackupDir, "marotte-chats-20270101T000000Z.db")} {
+		t.Run(filepath.Base(sign), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, sign)), 0o700), os.WriteFile(filepath.Join(dir, sign), []byte("SQLite format 3\x00"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				d := open(t, dir)
+				if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) || !d.Lost() {
+					t.Errorf("Heads = %v, Err = %v, lost %v; want the chats shut and the loss known", err, d.Err(), d.Lost())
+				}
+				if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
+					t.Errorf("PutHead = %v, want ErrUnavailable", err)
+				}
+				_ = d.Close(t.Context())
+			}
 
-	d = open(t, dir)
-	if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("Heads = %v, want ErrUnavailable: an empty list would read as every chat deleted", err)
+			d, before := open(t, dir), time.Now().Add(-time.Second)
+			if err := d.StartFresh(t.Context()); err != nil || d.Lost() {
+				t.Fatalf("StartFresh = %v, still lost %v", err, d.Lost())
+			}
+			if err := d.StartFresh(t.Context()); !errors.Is(err, ErrNotLost) {
+				t.Errorf("a second StartFresh = %v, want ErrNotLost", err)
+			}
+			_ = d.Close(t.Context())
+			d = open(t, dir)
+			if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 0 || d.Lost() {
+				t.Errorf("after the choice: Heads = %v, %v, lost %v", heads, err, d.Lost())
+			}
+			if at, err := d.MadeAt(); err != nil || at.Before(before) {
+				t.Errorf("MadeAt = %v, %v; want the moment of the choice, since Kiro's sessions from before can be of the lost chats", at, err)
+			}
+		})
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
-		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable", err, d.Err())
-	}
-	_ = d.Close(t.Context())
+}
 
-	if err := os.Remove(filepath.Join(dir, madeFile)); err != nil {
-		t.Fatal(err)
-	}
-	d = open(t, dir)
-	if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 0 {
-		t.Errorf("after the person's word to begin anew: Heads = %v, %v", heads, err)
+func TestOpen_WhatIsNoLoss(t *testing.T) {
+	for name, files := range map[string][]string{"nothing there": nil, "a version from before the store": {keyPath, beforeFile}} {
+		dir := t.TempDir()
+		for _, f := range files {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, f)), 0o700), os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d := open(t, dir)
+		if err := d.Err(); err != nil || d.Lost() || !d.Created() {
+			t.Errorf("%s: Err = %v, lost %v, created %v; want a new store", name, err, d.Lost(), d.Created())
+		}
 	}
 }
 

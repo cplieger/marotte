@@ -10,3 +10,6 @@ const reasonSignIn = "sign-in required"
 // reasonChats is the readiness reason while the database of the chats is not open. runtime-health.ts compares the whole
 // literal, so change it there in the same commit.
 const reasonChats = "chats cannot be opened"
+
+// reasonLost takes its place while nobody has chosen between a backup and a fresh start (store.DB.Lost); the same holds.
+const reasonLost = "store_lost"

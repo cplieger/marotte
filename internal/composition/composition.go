@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
@@ -62,6 +64,7 @@ import (
 
 // App holds all wired-up services for the marotte server.
 type App struct {
+	again          *atomic.Bool
 	Runtime        *agent.Runtime
 	Server         *server.Server
 	purgeScheduler *archive.PurgeScheduler
@@ -141,6 +144,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, fmt.Errorf("config validation failed:\n  %w", err)
 	}
 
+	again := new(atomic.Bool)
 	// The app's lifetime: Build's ctx is context.Background() in production, so every
 	// component whose work must not outlive the process is parented on appCtx.
 	appCtx, stopApp := context.WithCancel(ctx)
@@ -175,6 +179,9 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
+	if db.Lost() {
+		slog.Error("the data is gone: until a person has chosen on the page between a backup and a fresh start, no agent and no Bot starts, no backup is made and nothing is deleted", "hint", store.LostText())
+	}
 	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
 	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)
 	// Without the key marotte starts all the same, and who needs it says why.
@@ -444,6 +451,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
 		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),
+		server.WithLostStore(db.Lost, func(ctx context.Context) error { return startFresh(ctx, db, again) }),
 		server.WithAuthUnavailable(h.SignInRefused),
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
@@ -477,6 +485,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	})
 	built = true
 	return &App{
+		again:                 again,
 		Runtime:               h,
 		Server:                srv,
 		purgeScheduler:        purgeScheduler,
@@ -592,6 +601,19 @@ func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrows
 	dirs = append(slices.Clone(dirs), filepath.Join(kiroHome, "keys"))
 	return filebrowse.NewSensitive(configDir).WithProtectedDirs(dirs...).WithProtectedFiles(files...)
 }
+
+// startFresh takes a person's word to begin with nothing, and ends marotte for a start with files that open (App.Again).
+func startFresh(ctx context.Context, db *store.DB, again *atomic.Bool) error {
+	if err := db.StartFresh(ctx); err != nil {
+		return err
+	}
+	slog.Info("marotte begins with nothing in the place of the data that is gone, and starts again")
+	again.Store(true)
+	return syscall.Kill(os.Getpid(), syscall.SIGTERM)
+}
+
+// Again says that marotte ended to start again.
+func (a *App) Again() bool { return a.again != nil && a.again.Load() }
 
 // Run starts the HTTP server and blocks until shutdown, which the server handles itself.
 func (a *App) Run() error {
