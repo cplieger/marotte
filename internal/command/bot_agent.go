@@ -71,8 +71,8 @@ func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, s
 		return nil, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly, errBotMakesBot)
 	}
 	return &botMaker{
-		BotAgent: marotte.BotAgent{ChatID: id, Name: cmp.Or(c.Name, marotte.DefaultChatName)},
-		profile:  c.SecurityProfile, supervised: c.SupervisedMode,
+		ChatID: id, Name: cmp.Or(c.Name, marotte.DefaultChatName),
+		profile: c.SecurityProfile, supervised: c.SupervisedMode,
 	}, nil
 }
 
