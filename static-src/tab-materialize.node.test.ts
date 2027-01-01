@@ -409,7 +409,7 @@ describe("the injected behaviours receive the subject's ref", () => {
     spec.onShow?.();
     kept.push(spec.refresh(signal));
     expect(spies.specShow).toHaveBeenCalledWith(".kiro/specs/x");
-    expect(spies.specRefresh).toHaveBeenCalledWith(".kiro/specs/x");
+    expect(spies.specRefresh).toHaveBeenCalledWith(".kiro/specs/x", signal);
     await Promise.all(kept);
   });
 

@@ -230,8 +230,8 @@ function init(): void {
           m.showSpec(dir);
         });
       },
-      refresh: (dir) =>
-        withModule(import("./spec-view.js"), (m) => {
+      refresh: (dir, signal) =>
+        withModule(import("./spec-view.js"), signal, (m) => {
           m.refreshSpec(dir);
         }),
     },

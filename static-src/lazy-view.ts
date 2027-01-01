@@ -5,12 +5,24 @@ import { el } from "@cplieger/reactive";
 import { ActionError } from "./actions/index.js";
 import { queryEl } from "./dom.js";
 
-/** `run` with the module, rejected as the network failure it is when the module did not arrive: a browser asks for it
- *  anew at the next import, so the switch's own retries and its Retry can bring it. */
-export function withModule<M>(module: Promise<M>, run: (m: M) => void): Promise<void> {
-  return module.then(run, () => {
-    throw new ActionError("module did not load", { status: 0, code: "network" });
-  });
+/** `run` with the module unless `signal` aborted first, as a switch away does. Rejected as the network failure it is
+ *  when the module did not arrive: a browser asks for it anew at the next import, so the switch's own retries and its
+ *  Retry can bring it. */
+export function withModule<M>(
+  module: Promise<M>,
+  signal: AbortSignal,
+  run: (m: M) => void,
+): Promise<void> {
+  return module.then(
+    (m) => {
+      if (!signal.aborted) {
+        run(m);
+      }
+    },
+    () => {
+      throw new ActionError("module did not load", { status: 0, code: "network" });
+    },
+  );
 }
 
 /** Show in place of the view `view` selects that it could not be loaded, with a Retry. */

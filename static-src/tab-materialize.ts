@@ -54,7 +54,7 @@ interface SubagentTabOpener {
  *  on disk, so closing it stops nothing, and every door opens it with `owns: false`. */
 interface SpecTabOpener {
   show: (dir: string) => void;
-  refresh: (dir: string) => Promise<void>;
+  refresh: (dir: string, signal: AbortSignal) => Promise<void>;
 }
 
 export interface TabOpeners {
@@ -306,7 +306,7 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         onShow: () => {
           reg.spec.show(dir);
         },
-        refresh: () => reg.spec.refresh(dir),
+        refresh: (signal) => reg.spec.refresh(dir, signal),
       };
     }
     case "subagent": {
@@ -341,8 +341,8 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         owns: subject.owns,
         ...parentOf(subject),
         // No onShow: the activation is all data. `refresh` loads the panel the row's route names.
-        refresh: () =>
-          withModule(import("./settings-tabs.js"), ({ refreshSettingsPanel }) => {
+        refresh: (signal) =>
+          withModule(import("./settings-tabs.js"), signal, ({ refreshSettingsPanel }) => {
             refreshSettingsPanel();
           }),
       };
@@ -362,8 +362,8 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
             }),
           );
         },
-        refresh: () =>
-          withModule(import("./git.js"), ({ refreshGitView }) => {
+        refresh: (signal) =>
+          withModule(import("./git.js"), signal, ({ refreshGitView }) => {
             refreshGitView();
           }),
       };
@@ -383,8 +383,8 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         ...parentOf(subject),
         // ONE lazy import doing bind-then-load: split across `onShow` and `refresh`, the
         // two import() promises would decide the order and a load could precede the bind.
-        refresh: () =>
-          withModule(import("./files.js"), ({ showFilesTab }) => {
+        refresh: (signal) =>
+          withModule(import("./files.js"), signal, ({ showFilesTab }) => {
             showFilesTab(dir);
           }),
         onClose: () => {
@@ -405,12 +405,9 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
         route: { kind: "web", path },
         owns: subject.owns,
         ...parentOf(subject),
-        // The chunk can land after a switch away; an aborted activation shows nothing.
         refresh: (signal) =>
-          withModule(import("./web-view.js"), ({ showWebTab }) => {
-            if (!signal.aborted) {
-              showWebTab(path);
-            }
+          withModule(import("./web-view.js"), signal, ({ showWebTab }) => {
+            showWebTab(path);
           }),
         onClose: () => {
           lazily(
@@ -436,8 +433,8 @@ export function materializeTab(subject: TabSubject): TabViewSpec {
             }),
           );
         },
-        refresh: () =>
-          withModule(import("./docs.js"), ({ refreshDocsView }) => {
+        refresh: (signal) =>
+          withModule(import("./docs.js"), signal, ({ refreshDocsView }) => {
             refreshDocsView();
           }),
       };
