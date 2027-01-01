@@ -100,19 +100,56 @@ describe("buildUserInputCard", () => {
     expect(onSubmit).toHaveBeenCalledWith("answered", "Thorough [Tests, Bench]");
   });
 
-  it("keeps what was typed while an option's details are looked at", () => {
+  const box = (card: HTMLElement): HTMLTextAreaElement =>
+    card.querySelector("textarea") as HTMLTextAreaElement;
+  const press = (card: HTMLElement, name: string): void => {
+    [...card.querySelectorAll("button")].find((b) => b.textContent === name)?.click();
+  };
+
+  it("sends what the box holds as a note to the choice that is clicked", () => {
+    const onSubmit = vi.fn();
+    const card = mount(payload({ options: [{ title: "Fast" }] }), onSubmit);
+    box(card).value = "  only the parser ";
+    card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
+    expect(onSubmit.mock.calls).toEqual([["answered", "Fast", "only the parser"]]);
+  });
+
+  it("keeps the box while an option's details are looked at, and Enter there confirms them with the note", () => {
+    const onSubmit = vi.fn();
     const card = mount(
       payload({ options: [{ title: "Thorough", sub_options: [{ title: "Tests" }] }] }),
-      vi.fn(),
+      onSubmit,
     );
-    const box = card.querySelector("textarea") as HTMLTextAreaElement;
-    box.value = "only the parser";
-    (card.querySelector(".user-input-option") as HTMLButtonElement).click();
-    expect(box.closest<HTMLElement>(".dock-ask-editor")?.hidden).toBe(true);
-    [...card.querySelectorAll("button")].find((b) => b.textContent === "Back")?.click();
-    expect(card.querySelector("textarea")).toBe(box);
-    expect(box.closest<HTMLElement>(".dock-ask-editor")?.hidden).toBe(false);
-    expect(box.value).toBe("only the parser");
+    const typed = box(card);
+    typed.value = "only the parser";
+    card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
+    expect(box(card)).toBe(typed);
+    expect(typed.checkVisibility()).toBe(true);
+    press(card, "Back");
+    expect(box(card).value).toBe("only the parser");
+    card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
+    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onSubmit.mock.calls).toEqual([["answered", "Thorough [Tests]", "only the parser"]]);
+  });
+
+  it("takes a note of 4,000 characters, and sends nothing for a longer one but as an answer of its own", () => {
+    const onSubmit = vi.fn();
+    const card = mount(payload({ options: [{ title: "Fast" }] }), onSubmit);
+    const choose = (): void => card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
+    box(card).value = "x".repeat(4001);
+    choose();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(box(card).validationMessage).toContain("at most 4,000 characters");
+    box(card).value = "x".repeat(4000);
+    box(card).dispatchEvent(new Event("input", { bubbles: true }));
+    expect(box(card).validationMessage).toBe("");
+    choose();
+    box(card).value = "x".repeat(4001);
+    press(card, "Send");
+    expect(onSubmit.mock.calls).toEqual([
+      ["answered", "Fast", "x".repeat(4000)],
+      ["answered", "x".repeat(4001)],
+    ]);
   });
 
   it("Back returns from the sub-select to the option cards", () => {

@@ -51,6 +51,9 @@ type UserInputNeededPayload struct {
 type UserInputResult struct {
 	Action string `json:"action"`
 	Answer string `json:"answer"`
+	// Context is the user's note to the choice in Answer, which KAS hands the model beside it and cuts past 4,000
+	// characters.
+	Context string `json:"context,omitempty"`
 }
 
 // The texts marotte answers a question with when nobody gave an answer, telling the model

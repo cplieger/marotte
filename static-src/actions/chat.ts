@@ -1171,6 +1171,7 @@ export const respondUserInput = defineAction<
     requestID: number;
     action: "answered" | "dismissed";
     answer?: string;
+    note?: string;
   },
   DecisionAnswer
 >({
@@ -1180,14 +1181,14 @@ export const respondUserInput = defineAction<
   idempotencyKey: true,
   retryable: retryNetwork,
   retry: RETRY_STANDARD,
-  run: ({ chatID, requestID, action, answer }, signal, ctx) =>
+  run: ({ chatID, requestID, action, answer, note }, signal, ctx) =>
     answerDecision(
       {
         type: "user_input_response",
         chat_id: chatID,
         payload:
           action === "answered" && answer !== undefined
-            ? { request_id: requestID, action, answer }
+            ? { request_id: requestID, action, answer, ...(note === undefined ? {} : { note }) }
             : { request_id: requestID, action },
       },
       signal,

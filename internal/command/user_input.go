@@ -38,6 +38,7 @@ func cmdUserInputResponse(ctx context.Context, perms pendingPermAccess, cmd *mar
 	result := marotte.UserInputSkipped()
 	if p.Action == marotte.UserInputActionAnswered {
 		result = marotte.UserInputAnswer(p.Answer)
+		result.Context = p.Note
 	}
 	return answerResponse(ctx, "user_input", cmd.ChatID, reply, result)
 }

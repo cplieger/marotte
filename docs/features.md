@@ -148,7 +148,7 @@ A Bot reports the state of a pull request, a CI run or a workflow run only after
 
 Pressing Stop on a reply answers that reply's open permission requests as cancelled, and their cards close as part of the stop. A card from a workflow step running in the same chat stays open, because Stop does not stop the workflow.
 
-When the agent's question offers choices, the one it recommends is marked **Recommended**, with a line under it on why when the agent gives a reason.
+When the agent's question offers choices, the one it recommends is marked **Recommended**, with a line under it on why when the agent gives a reason. The text box below the choices takes an answer of your own, or a note of up to 4,000 characters to the choice you click.
 
 Steering a message into a running reply settles the cards that were open when you sent it. A permission request is declined, and the agent is told your message follows. A question or a form is dismissed. A supervised turn's approval stays open. A message you send to a running step on its run's tab does the same for that step's cards.
 
