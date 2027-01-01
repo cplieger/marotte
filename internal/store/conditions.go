@@ -17,11 +17,7 @@ import (
 
 // Conditions are what is wrong with the files. Why one is not open, the log has had before (take).
 func (d *DB) Conditions(ctx context.Context) (wrong []health.Condition, unasked []string, why error) {
-	type file struct {
-		db   *sqlitestore.DB
-		name string
-	}
-	var open []file // asked below, without the lock: a disk that hangs would hold up everybody
+	var open []File // asked below, without the lock: a disk that hangs would hold up everybody
 	d.mu.RLock()
 	for _, f := range d.files() {
 		db := f.db
@@ -34,10 +30,11 @@ func (d *DB) Conditions(ctx context.Context) (wrong []health.Condition, unasked 
 			})
 			continue
 		}
-		open = append(open, file{db, f.name})
+		open = append(open, File{db: db, name: f.name})
 	}
 	d.mu.RUnlock()
-	for _, f := range open {
+	for i := range open {
+		f := &open[i]
 		state, err := f.db.State(ctx)
 		if err = errors.Join(err, state.Why); err != nil {
 			why = errors.Join(why, fmt.Errorf("%s: %w", f.name, err))
