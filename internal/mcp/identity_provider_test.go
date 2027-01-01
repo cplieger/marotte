@@ -733,9 +733,9 @@ func TestPutIdentityProvider_AnUnopenedStoreRefusesASetUpByItsOwnReason(t *testi
 		return nil, fmt.Errorf("open: %w", ErrGrantStoreUnopened)
 	})
 	rec := doJSON(t, mux, http.MethodPut, "/api/mcp/identity-provider", acme())
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "set up, changed or removed") ||
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), "set up, changed or removed") ||
 		strings.Contains(rec.Body.String(), "previous") {
-		t.Errorf("PUT = %d %s, want a 503 naming the unopened store", rec.Code, rec.Body.String())
+		t.Errorf("PUT = %d %s, want a 503 with Retry-After, naming the unopened store", rec.Code, rec.Body.String())
 	}
 	if got, _ := s.getIdentityProvider(); got != nil || !slices.Equal(asked, []bool{false}) {
 		t.Errorf("provider = %+v, hook asked %v; want none saved after one set-up ask", got, asked)

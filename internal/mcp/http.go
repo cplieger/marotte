@@ -291,6 +291,7 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		httpreply.Conflict(w, kasRefusalHint(err))
 	case errors.Is(err, ErrGrantStoreUnopened):
 		// resetGrantLocked logged the cause.
+		httpreply.RetryAway(w)
 		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(errGrantStoreUnopenedText, codeGrantStoreUnopened))
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
