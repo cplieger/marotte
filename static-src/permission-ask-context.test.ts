@@ -79,6 +79,7 @@ describe("a tool ask's context lines", () => {
     expect(line?.textContent).toBe(
       "marotte does not open this folder to the agent, so this will fail even if you allow it. Add it under Settings, Permissions, Additional directories.",
     );
+    expect(line?.parentElement, "outside the part that scrolls").toBe(card);
     const allow = [...card.querySelectorAll("button")].find((b) => b.textContent === "Allow")!;
     expect(line!.compareDocumentPosition(allow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     line?.querySelector("button")?.click();
