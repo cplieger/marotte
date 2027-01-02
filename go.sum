@@ -2,8 +2,8 @@ github.com/BurntSushi/toml v1.6.0 h1:dRaEfpa2VI55EwlIW72hMRHdWouJeRF7TPYhI+AUQjk
 github.com/BurntSushi/toml v1.6.0/go.mod h1:ukJfTF/6rtPPRCnwkur4qwRxa8vTRFBF0uk2lLoLwho=
 github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
 github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.18 h1:+BoilfakR2KoiBAoogAvXiwpL6Lwkmhzql6aaDLTfP0=
-github.com/cplieger/forgeapi/forgewire v1.0.0-dev.18/go.mod h1:1+1S3HujPwGm0XSLg52rYRpZx5Tv9UJQJ4U+nHq/A58=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.19 h1://mq048pbJmZBrvrFX+GkfmVtvxTaE1WC00b5wPaZLk=
+github.com/cplieger/forgeapi/forgewire v1.0.0-dev.19/go.mod h1:1+oWoCFP1HbnmkLCVOnhxAX/5UZGVT2+3D3Ndxd7DLg=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.136 h1:zdqV99AMRtb4m+u9j4NL+SCbxJDqVu6vOKmRitmOW2c=
 github.com/cplieger/forgeapi/v3 v3.0.0-dev.136/go.mod h1:fBAUrFI5m1TDKFaTszU4K2eIbTpVZqZqbtYSTWX03n0=
 github.com/cplieger/go/apptest v1.0.0-dev.33 h1:wvKm7mOwunQpKGS1DLYuhQa6WPFrHdAGO2XLezz4uuQ=
@@ -34,8 +34,8 @@ github.com/cplieger/go/scheduler/v3 v3.0.0-dev.40 h1:SFFsyh3wEKltcGVV8OCrcCYRQw9
 github.com/cplieger/go/scheduler/v3 v3.0.0-dev.40/go.mod h1:9bS4okoFa3EUDZ8fCGxfjRmfPEoJLFq8F+o5GcIpY8M=
 github.com/cplieger/go/sqlitestore v1.0.0-dev.34 h1:SCwmkybFkjJUZXtEi7qOLksbkGNDIVf1EIV3PVu9/pc=
 github.com/cplieger/go/sqlitestore v1.0.0-dev.34/go.mod h1:SNAW4GVGgZ1FbsRADu252Tw8M5oeMsEoNmLvUH2S6x8=
-github.com/cplieger/go/sse/v3 v3.0.0-dev.55 h1:9tbf5wvGSG5AACn6Y767gCk05Cy+oDF/gZHgqrTXPow=
-github.com/cplieger/go/sse/v3 v3.0.0-dev.55/go.mod h1:Wo3EtGbboeTcd5oL+7BJTu9BPgfav982DGvXzglL4T0=
+github.com/cplieger/go/sse/v3 v3.0.0-dev.57 h1:WUwUU50ZbJR7pbVrOQ7H0/JJzQIJxmyQjHmGnYRlHYA=
+github.com/cplieger/go/sse/v3 v3.0.0-dev.57/go.mod h1:kr+JoU1CgHdWLHBZSOCyYcyhEjd/ZU+Afmd2C7VXG5I=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31 h1:39fEz2lLEMObaMsdYAsHC4a+F/1Nc7szSaG5ya+X3YE=
 github.com/cplieger/go/ssrf/v2 v2.0.0-dev.31/go.mod h1:iaz8hn/TxI1xkGvkelIV7ZvuXECQa07JnCTvfHJl05M=
 github.com/cplieger/go/textfold v1.0.0-dev.2 h1:o6d6j0QPWPln7HuVkBlv+KvUp8wnLPcDLoOMv+C8jVQ=
