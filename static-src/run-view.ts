@@ -62,6 +62,7 @@ import {
   runControls,
   runPlan,
   runStepEnds,
+  runStepSwitches,
   runStepHoles,
   widenRun,
   runStepTurns,
@@ -1001,6 +1002,7 @@ function paint(workflowID: string, state: RunState | undefined): void {
     focus,
     runStepEnds(workflowID),
     foldMemo,
+    runStepSwitches(workflowID),
   );
   if (!runHoldsEveryPass(workflowID)) {
     run.partial = true;

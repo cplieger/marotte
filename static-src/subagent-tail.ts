@@ -5,7 +5,7 @@ import type { Entry } from "./types.js";
 import { effect, touch } from "@cplieger/reactive";
 import { get, messagesVersionOf } from "./store.js";
 import { laneSig } from "./store-signals.js";
-import { payloadOf } from "./turns.js";
+import { appliedFallback, payloadOf } from "./turns.js";
 import { isInternalToolTitle, isSubagentInvocation } from "./tool-schema.js";
 import { readLane, type LaneRead } from "./subagent-slice.js";
 import { callIDOfToolResult } from "./entry-ids.js";
@@ -89,13 +89,25 @@ function tailOfLane(lane: LaneRead, want: number): string[] {
   return lines.slice(-want);
 }
 
-/** Repaint ONE delegate's tail as its output grows; returns the disposer. TWO dependencies: the
+/** The model a delegate moved to and the one it fell back from, or "" while it runs on the one it started with. */
+export function delegateModelSwitch(chatID: string, subtaskID: string): string {
+  const session = get(chatID);
+  return session === undefined ? "" : switchOfLane(readLane(session, subtaskID));
+}
+
+function switchOfLane(lane: LaneRead): string {
+  const e = lane.entries.findLast(appliedFallback);
+  const p = e === undefined ? undefined : payloadOf(e, "model_fallback");
+  return p?.to === undefined || p.to === p.from ? "" : `Model: ${p.to}, fell back from ${p.from}`;
+}
+
+/** Repaint ONE delegate's tail and model switch as its output grows; returns the disposer. TWO dependencies: the
  *  chat's TRANSCRIPT version (exists before the lane, and bumps for laned entries too) and the
  *  narrow LANE signal. */
 export function bindSubagentTail(
   chatID: string,
   subtaskID: string,
-  paint: (lines: string[]) => void,
+  paint: (lines: string[], modelSwitch: string) => void,
 ): () => void {
   let painted: string | undefined;
   return effect(() => {
@@ -106,11 +118,12 @@ export function bindSubagentTail(
       touch(laneSig(lane.turnID, subtaskID));
     }
     const lines = lane === undefined ? [] : tailOfLane(lane, TAIL_LINES);
-    const next = lines.join("\n");
+    const modelSwitch = lane === undefined ? "" : switchOfLane(lane);
+    const next = [modelSwitch, ...lines].join("\n");
     if (next === painted) {
       return;
     }
     painted = next;
-    paint(lines);
+    paint(lines, modelSwitch);
   });
 }

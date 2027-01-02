@@ -1209,10 +1209,10 @@ describe("a press on a waiting question's controls", () => {
     },
   ];
   const ANSWER = "Stop and report";
-  /** What each control sends: the wire's action and answer. */
-  const SENDS: Record<string, readonly [string, string | undefined]> = {
-    Cancel: ["answered", "Cancel"],
-    "Keep Iterating": ["answered", "Keep Iterating"],
+  /** What each control sends: the wire's action and answer, and the box's text as a choice's note. */
+  const SENDS: Record<string, readonly (string | undefined)[]> = {
+    Cancel: ["answered", "Cancel", ANSWER],
+    "Keep Iterating": ["answered", "Keep Iterating", ANSWER],
     Send: ["answered", ANSWER],
     Skip: ["dismissed", undefined],
   };

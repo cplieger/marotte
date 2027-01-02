@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -44,7 +45,7 @@ func (s *Session) Release() {
 	s.state = stateClosing
 	s.released = true
 	s.mu.Unlock()
-	s.lane.close()
+	s.closeLane()
 	if !holderSending {
 		s.startCustody(false)
 	}
@@ -57,6 +58,33 @@ func (s *Session) Released() bool {
 	return s.released
 }
 
+// closeLane ends the lane of a session marotte let go of; noted first, so no frame it then refuses looks unowned.
+func (s *Session) closeLane() {
+	s.engine.lanesMu.Lock()
+	s.engine.noteClosedLocked(s.id)
+	s.engine.lanesMu.Unlock()
+	s.lane.close()
+}
+
+// closedKept is how many sessions Closed remembers. kiro-cli's last frames follow the close at once, so it covers the
+// sessions closed side by side.
+const closedKept = 16
+
+func (e *Engine) noteClosedLocked(id marotte.SessionID) {
+	if id == "" || slices.Contains(e.closedIDs[:], id) {
+		return
+	}
+	e.closedIDs[e.closedNext] = id
+	e.closedNext = (e.closedNext + 1) % closedKept
+}
+
+// Closed reports whether id is one of the last sessions marotte itself closed or released on this engine.
+func (e *Engine) Closed(id marotte.SessionID) bool {
+	e.lanesMu.Lock()
+	defer e.lanesMu.Unlock()
+	return id != "" && slices.Contains(e.closedIDs[:], id)
+}
+
 // releaseNow releases a session the door itself lets go of, reaping its files once settled when reap is set.
 func (s *Session) releaseNow(reap bool) {
 	s.mu.Lock()
@@ -64,7 +92,7 @@ func (s *Session) releaseNow(reap bool) {
 	s.released = true
 	s.reapOnSettle = reap
 	s.mu.Unlock()
-	s.lane.close()
+	s.closeLane()
 	s.startCustody(false)
 }
 

@@ -471,12 +471,14 @@ func TestCmdElicitationResponse_URLAcceptCarriesNoContent(t *testing.T) {
 // Skip travels as an answered reply saying the user declined.
 func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
 	const typed = "use the second option"
+	const note = "but keep the old file"
 	cases := []struct {
 		name       string
 		action     string
 		wantAnswer string
+		wantNote   string
 	}{
-		{name: "answered forwards the text", action: marotte.UserInputActionAnswered, wantAnswer: typed},
+		{name: "answered forwards the text and its note", action: marotte.UserInputActionAnswered, wantAnswer: typed, wantNote: note},
 		{name: "a skip forwards the skipped text", action: marotte.UserInputActionDismissed, wantAnswer: marotte.UserInputSkippedAnswer},
 	}
 	for _, tc := range cases {
@@ -487,6 +489,7 @@ func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
 				RequestID: decisionRequestID,
 				Action:    tc.action,
 				Answer:    typed,
+				Note:      note,
 			})
 
 			if _, err := cmdUserInputResponse(t.Context(), deps, cmd); err != nil {
@@ -505,6 +508,9 @@ func TestCmdUserInputResponse_ASkipIsSentAsANonAgreementAnswer(t *testing.T) {
 			}
 			if result.Answer != tc.wantAnswer {
 				t.Errorf("answer for %q = %q, want %q", tc.action, result.Answer, tc.wantAnswer)
+			}
+			if result.Context != tc.wantNote {
+				t.Errorf("note for %q = %q, want %q", tc.action, result.Context, tc.wantNote)
 			}
 		})
 	}

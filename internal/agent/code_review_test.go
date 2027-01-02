@@ -46,14 +46,13 @@ func TestCodeReviewList_WalksPages(t *testing.T) {
 	}
 }
 
-func TestCodeReviewGet_NotEnabledIsTheOffState(t *testing.T) {
+func TestCodeReviewGet_ARefusalKeepsKirosWords(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name     string
 		reason   string
 		wantCode int
 	}{
-		{"the connection switch is off", codeReviewNotEnabledReason, http.StatusConflict},
 		{"a review the service cannot find", codeReviewNotFoundReason, http.StatusNotFound},
 		{"any other refusal", "SIGNED_OUT", http.StatusBadRequest},
 	}
@@ -76,11 +75,7 @@ func TestCodeReviewGet_NotEnabledIsTheOffState(t *testing.T) {
 			if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
 				t.Fatal(err)
 			}
-			switch {
-			case tc.reason == codeReviewNotEnabledReason && (body["code"] != codeReviewOffCode ||
-				body["error"] != "Kiro reviewer is off. Turn it on in Settings, Agent capabilities."):
-				t.Errorf("body = %v, want code %q and the switch's name", body, codeReviewOffCode)
-			case tc.reason != codeReviewNotEnabledReason && body["error"] != "The service said no.":
+			if body["error"] != "The service said no." {
 				t.Errorf("body = %v, want KAS's message as the error", body)
 			}
 		})

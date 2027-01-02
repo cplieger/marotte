@@ -66,8 +66,8 @@ func (rt *Runtime) mcpAppUnattended(ctx context.Context, chatID marotte.ChatID) 
 }
 
 const (
-	// mcpAppCallResultBytes is KAS's 8 MiB cap on a view call's result plus room for its envelope. KAS replaces a
-	// larger result itself, so a reply past this bound is not one it meant to send.
+	// mcpAppCallResultBytes is KAS's 8 MiB cap on a view call's result plus room for its envelope. KAS refuses a
+	// larger result itself (appResponseTooLarge), so a reply past this bound is not one it meant to send.
 	mcpAppCallResultBytes = 8<<20 + 64<<10
 	// mcpAppCancelBudget bounds cancelCallTool; mcpAppCancelGrace is how long a cancelled call then waits for the
 	// engine's -32800 or its result before it is filed as unknown.
@@ -299,6 +299,9 @@ func (rt *Runtime) callMcpAppTool(ctx context.Context, m *mcpAppMount, call *app
 		if rpc.Code == rpcCodeRequestCancelled {
 			call.Status = marotte.AppCallCancelled
 		}
+		if size, limit, ok := appResponseTooLarge(rpc); ok {
+			call.Status, call.ResultBytes, call.LimitBytes = marotte.AppCallError, size, limit
+		}
 		return marotte.McpAppCallLine{Error: &marotte.McpAppCallError{Code: rpc.Code, Message: rpc.Message, Data: rpc.Data}}
 	case errors.Is(err, errMcpAppSessionMoved):
 		call.Status = marotte.AppCallError
@@ -330,6 +333,19 @@ func cancelMcpAppCall(ctx context.Context, sb *sharedBridge, m *mcpAppMount, cal
 		slog.Warn("mcp app: cancel call", "chat_id", m.chat, "tool", call.Tool, "error", err)
 	}
 	return err == nil
+}
+
+// appResponseTooLarge reads KAS's McpAppResponseTooLargeError: the tool ran, and its result was over KAS's limit.
+func appResponseTooLarge(rpc *marotte.RPCError) (size, limit int, ok bool) {
+	var d struct {
+		ErrorType  string `json:"errorType"`
+		Bytes      int    `json:"bytes"`
+		LimitBytes int    `json:"limitBytes"`
+	}
+	if json.Unmarshal(rpc.Data, &d) != nil || d.ErrorType != "McpAppResponseTooLargeError" {
+		return 0, 0, false
+	}
+	return d.Bytes, d.LimitBytes, true
 }
 
 // appCallResultLine passes the engine's CallToolResult through, filing a tool error as an error.

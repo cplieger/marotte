@@ -1863,6 +1863,8 @@ export interface EntryAppCall {
   status?: AppCallStatus;
   arguments_preview?: unknown;
   result_bytes?: number;
+  /** LimitBytes is set when the result, ResultBytes long, was over it and never reached the view. */
+  limit_bytes?: number;
   more?: number;
   /** CancelSent is set once the view's call was cancelled and the engine told; Status is what followed. */
   cancel_sent?: boolean;
@@ -1959,7 +1961,7 @@ export interface EntryModeSwitched {
  * turn or was unavailable. A non-empty Reason marks a decline; KAS's notice for a retry carries To
  * and Scope and no Reason, and ModelFallbackScopeSession means To now serves the session. Every
  * string is KAS's open vocabulary, display-sanitized. Subagent is set only in an entry an earlier
- * build recorded: the translator now drops a sub-agent's fallback, and readers hide such an entry.
+ * build recorded, which readers hide: a sub-agent's fallback is now filed in that sub-agent's lane.
  */
 export interface EntryModelFallback {
   from: string;
@@ -2807,6 +2809,8 @@ export interface GovernanceGateway {
   key_updated_by?: string;
   key_updated_at?: string;
   key_stored: boolean;
+  /** KeyRejected is the gateway's refusal of the stored key, until the gateway accepts one or another is stored. */
+  key_rejected?: boolean;
 }
 
 /** GovernanceLock is one setting someone other than the user pins. */
@@ -3621,6 +3625,8 @@ export interface MCPStatusResponse {
 export interface MCPToolIdentity {
   server_name: string;
   tool_name: string;
+  /** PowerName is the installed Power whose server the tool call reached through that Power. */
+  power_name?: string;
 }
 
 /** Match is one chat that matched, with the evidence for showing it. */
@@ -7115,6 +7121,8 @@ export interface UserInputOption {
   description?: string;
   sub_options_label?: string;
   sub_options?: UserInputSubOption[];
+  /** RecommendationReason is the agent's one line on why it recommends the option. */
+  recommendation_reason?: string;
   recommended?: boolean;
 }
 

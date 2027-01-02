@@ -1,14 +1,26 @@
 // User-input card: the agent's structured mid-turn question (kiro-cli v3 `_kiro/userInput`), in the
 // interaction dock, which owns the queue and settle-once. Answers are plain strings (the wire
 // contract): an option's title, the TUI's "Title [Sub1, Sub2]", or typed text; Skip advances the
-// agent. A non-modal region, not a <dialog>: it must not cover the transcript or trap focus.
+// agent. The one text box holds an answer of the reader's own or a note to the choice they click.
+// A non-modal region, not a <dialog>: it must not cover the transcript or trap focus.
 
 import { el } from "@cplieger/reactive";
 import { askActions, askedBySubagent, askEditor, askHead } from "./dock-ask.js";
 import type { UserInputNeededPayload, UserInputOption } from "./types.js";
 
 type UserInputAction = "answered" | "dismissed";
-type SubmitFn = (action: UserInputAction, answer?: string) => void;
+type SubmitFn = (action: UserInputAction, answer?: string, note?: string) => void;
+
+interface AnswerEditor {
+  readonly send: HTMLButtonElement;
+  /** Answers with a choice, and with what the box holds as its note. */
+  readonly pick: (answer: string) => void;
+  /** Says what the box takes: beside a choice's details a note alone, since Send is not there. */
+  readonly noteOnly: (on: boolean) => void;
+}
+
+/** KAS cuts a longer note. */
+const NOTE_MAX = 4000;
 
 /** Build the dock card for one agent question. The reporter is threaded through every stage, NOT
  *  module state: the answered card stays on screen through its advance animation beside the
@@ -30,41 +42,41 @@ export function buildUserInputCard(
   const editorEl = el("div", { className: "dock-ask-editor" });
   const actions = askActions();
   const options = payload.options ?? [];
-  const send = answerEditor(editorEl, options.length > 0, onSubmit);
+  const editor = answerEditor(editorEl, actions, options.length > 0, onSubmit);
 
-  renderOptionsStage(optionsEl, editorEl, actions, options, send, onSubmit);
+  renderOptionsStage(optionsEl, actions, options, editor, onSubmit);
 
   return el("div", { className: "dock-card dock-user-input" }, body, optionsEl, editorEl, actions);
 }
 
-/** Stage 1: the choice cards (or the free-form editor when no options). */
+/** Stage 1: the choice cards (none for a free-form question). */
 function renderOptionsStage(
   optionsEl: HTMLElement,
-  editorEl: HTMLElement,
   actions: HTMLElement,
   options: readonly UserInputOption[],
-  send: HTMLButtonElement,
+  editor: AnswerEditor,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
-  editorEl.hidden = false;
+  editor.noteOnly(false);
 
   for (const opt of options) {
     optionsEl.appendChild(
       optionCard(opt, () => {
         if ((opt.sub_options ?? []).length > 0) {
-          renderSubOptionsStage(optionsEl, editorEl, actions, opt, options, send, submit);
+          renderSubOptionsStage(optionsEl, actions, opt, options, editor, submit);
+          optionsEl.querySelector("input")?.focus();
         } else {
-          submit("answered", opt.title);
+          editor.pick(opt.title);
         }
       }),
     );
   }
 
-  actions.replaceChildren(send, dismissButton(submit));
+  actions.replaceChildren(editor.send, dismissButton(submit));
 }
 
-/** One selectable answer card: title + optional description + badge. */
+/** One selectable answer card: title + badge, the line why it is recommended, and the description. */
 function optionCard(opt: UserInputOption, onPick: () => void): HTMLElement {
   const title = el("span", { className: "user-input-option-title" }, opt.title);
   const head = el("span", { className: "user-input-option-head" }, title);
@@ -76,6 +88,12 @@ function optionCard(opt: UserInputOption, onPick: () => void): HTMLElement {
     { type: "button", className: "user-input-option" },
     head,
   ) as HTMLButtonElement;
+  const reason = opt.recommended === true ? (opt.recommendation_reason ?? "") : "";
+  if (reason !== "") {
+    card.appendChild(
+      el("span", { className: "user-input-option-desc user-input-option-reason" }, reason),
+    );
+  }
   if (opt.description !== undefined && opt.description !== "") {
     card.appendChild(el("span", { className: "user-input-option-desc" }, opt.description));
   }
@@ -97,16 +115,14 @@ function optionCard(opt: UserInputOption, onPick: () => void): HTMLElement {
  *  returns to the options stage. */
 function renderSubOptionsStage(
   optionsEl: HTMLElement,
-  editorEl: HTMLElement,
   actions: HTMLElement,
   opt: UserInputOption,
   all: readonly UserInputOption[],
-  send: HTMLButtonElement,
+  editor: AnswerEditor,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
-  // Hidden, not emptied: what was typed is there again after Back.
-  editorEl.hidden = true;
+  editor.noteOnly(true);
 
   optionsEl.appendChild(
     el("div", { className: "user-input-sub-label" }, opt.sub_options_label ?? opt.title),
@@ -136,7 +152,7 @@ function renderSubOptionsStage(
   ) as HTMLButtonElement;
   confirm.addEventListener("click", () => {
     const picked = boxes.filter((b) => b.box.checked).map((b) => b.title);
-    submit("answered", `${opt.title} [${picked.join(", ")}]`);
+    editor.pick(`${opt.title} [${picked.join(", ")}]`);
   });
   const back = el(
     "button",
@@ -144,23 +160,31 @@ function renderSubOptionsStage(
     "Back",
   ) as HTMLButtonElement;
   back.addEventListener("click", () => {
-    renderOptionsStage(optionsEl, editorEl, actions, all, send, submit);
+    renderOptionsStage(optionsEl, actions, all, editor, submit);
+    optionsEl.querySelectorAll("button")[all.indexOf(opt)]?.focus();
   });
   actions.replaceChildren(confirm, back, dismissButton(submit));
 }
 
-/** The typed-answer editor: primary for a free-form question, compact under option cards. The box
- *  goes in `editorEl`; the Send it returns goes in the shared ask card's one wrapping button row. */
+/** The text box: primary for a free-form question, compact under option cards. It goes in `editorEl`; the Send
+ *  returned goes in the shared ask card's one wrapping button row, and Enter presses that row's first button. */
 function answerEditor(
   editorEl: HTMLElement,
+  actions: HTMLElement,
   hasOptions: boolean,
   submit: SubmitFn,
-): HTMLButtonElement {
+): AnswerEditor {
   const input = askEditor({
     rows: hasOptions ? "1" : "3",
-    placeholder: hasOptions ? "Or type your own answer\u2026" : "Type your answer\u2026",
+    placeholder: "Type your answer\u2026",
     label: "Your answer",
   });
+  const noteOnly = (on: boolean): void => {
+    if (hasOptions) {
+      input.placeholder = on ? "A note to your choice\u2026" : "Your answer, or a note\u2026";
+      input.ariaLabel = on ? "A note to your choice" : "Your own answer, or a note to your choice";
+    }
+  };
   const send = el(
     "button",
     { type: "button", className: "btn-small confirm-allow" },
@@ -175,13 +199,27 @@ function answerEditor(
     }
   });
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      send.click();
+      actions.querySelector("button")?.click();
     }
   });
+  input.addEventListener("input", () => {
+    input.setCustomValidity("");
+  });
   editorEl.appendChild(input);
-  return send;
+  const pick = (answer: string): void => {
+    const note = input.value.trim();
+    if (note === "") {
+      submit("answered", answer);
+    } else if (note.length > NOTE_MAX) {
+      input.setCustomValidity("A note to a choice can have at most 4,000 characters.");
+      input.reportValidity();
+    } else {
+      submit("answered", answer, note);
+    }
+  };
+  return { send, pick, noteOnly };
 }
 
 function dismissButton(submit: SubmitFn): HTMLButtonElement {

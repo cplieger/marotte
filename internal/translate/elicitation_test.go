@@ -186,6 +186,12 @@ func TestHandleElicitationCreate_NamesTheServerOfTheCallItInterrupts(t *testing.
 		"toolCallId": "tc-1", "title": "@probe/echo_text", "kind": "other", "status": "pending",
 		"_meta": map[string]any{"kiro": map[string]any{"serverName": "probe"}},
 	}
+	// kiro_powers' first frame for action "use" (kiro-cli 3.14.0, KiroPowersTool.useActionDisplay).
+	powerCall := map[string]any{
+		"toolCallId": "tc-1", "title": "@aws-docs/probe/echo_text", "kind": "other", "status": "pending",
+		"rawInput": map[string]any{"action": "use", "powerName": "aws-docs", "serverName": "probe", "toolName": "echo_text"},
+		"_meta":    map[string]any{"kiro": map[string]any{"serverName": "probe"}},
+	}
 	builtin := map[string]any{"toolCallId": "tc-1", "title": "readFile", "kind": "read", "status": "pending"}
 	step := FrameAttribution{Step: true, SessionID: "s-step", RunID: "wf_1", NodePath: "n1"}
 	probe := &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "echo_text"}
@@ -195,8 +201,14 @@ func TestHandleElicitationCreate_NamesTheServerOfTheCallItInterrupts(t *testing.
 		session string
 		want    *marotte.MCPToolIdentity
 	}{
-		"the chat's own MCP call":         {mcpCall, FrameAttribution{}, "s", probe},
-		"a workflow step's MCP call":      {mcpCall, step, "s-step", probe},
+		"the chat's own MCP call":    {mcpCall, FrameAttribution{}, "s", probe},
+		"a workflow step's MCP call": {mcpCall, step, "s-step", probe},
+		"a Power's MCP call": {
+			powerCall,
+			FrameAttribution{},
+			"s",
+			&marotte.MCPToolIdentity{ServerName: "probe", ToolName: "echo_text", PowerName: "aws-docs"},
+		},
 		"a built-in tool's call":          {builtin, FrameAttribution{}, "s", nil},
 		"no open call with that id":       {nil, FrameAttribution{}, "s", nil},
 		"a step's call asked by the chat": {mcpCall, step, "s", nil},

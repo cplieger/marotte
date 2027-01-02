@@ -142,7 +142,7 @@ func TestRunWork_AnUnadmittedSendIsRefusedAtTheEngine(t *testing.T) {
 // guardedSession pass them through; every other method of either interface must be declared on its guard.
 var knownUnguarded = map[string][]string{
 	"guardedEngine": {
-		"Done", "EngineNotifCh", "Exit", "Generation", "KASLogDir", "RefreshContentCollection", "Respond", "StallAware", "Stalled", "Start", "StartLive",
+		"Closed", "Done", "EngineNotifCh", "Exit", "Generation", "KASLogDir", "RefreshContentCollection", "Respond", "StallAware", "Stalled", "Start", "StartLive",
 		"Stop",
 	},
 	"guardedSession": {

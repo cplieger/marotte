@@ -443,7 +443,7 @@ type EntryModelRouted struct {
 // turn or was unavailable. A non-empty Reason marks a decline; KAS's notice for a retry carries To
 // and Scope and no Reason, and ModelFallbackScopeSession means To now serves the session. Every
 // string is KAS's open vocabulary, display-sanitized. Subagent is set only in an entry an earlier
-// build recorded: the translator now drops a sub-agent's fallback, and readers hide such an entry.
+// build recorded, which readers hide: a sub-agent's fallback is now filed in that sub-agent's lane.
 type EntryModelFallback struct {
 	From     string `json:"from"`
 	To       string `json:"to,omitempty"`
@@ -605,7 +605,9 @@ type EntryAppCall struct {
 	Status           AppCallStatus   `json:"status,omitempty"`
 	ArgumentsPreview json.RawMessage `json:"arguments_preview,omitempty"`
 	ResultBytes      int             `json:"result_bytes,omitempty"`
-	More             int             `json:"more,omitempty"`
+	// LimitBytes is set when the result, ResultBytes long, was over it and never reached the view.
+	LimitBytes int `json:"limit_bytes,omitempty"`
+	More       int `json:"more,omitempty"`
 	// CancelSent is set once the view's call was cancelled and the engine told; Status is what followed.
 	CancelSent bool `json:"cancel_sent,omitempty"`
 }

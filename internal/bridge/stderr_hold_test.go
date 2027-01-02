@@ -264,6 +264,44 @@ func TestStart_StderrBeforeInitializeIsCountedNotLogged(t *testing.T) {
 	}
 }
 
+// kiro-cli's own start notices say nothing about marotte's flags or NODE_OPTIONS, so they send no operator there; one
+// other line beside them does. The lines are recorded ones of kiro-cli 3.12.0 (workspace trust) and 3.14.0 (root), and
+// the sandbox line of its relay.
+func TestStart_KiroCLIsOwnStartNoticesGiveNoHint(t *testing.T) {
+	const notices = `say "workspace-trust: 1 of your MCP servers can start npx with this folder as its working directory, so it can run code from this folder"
+say "[sandbox] Sandbox is unavailable. Tool execution may not be isolated."
+say "Warning: Kiro CLI is running as root. Tools and commands can create root-owned files or change permissions. Restart without sudo unless elevated access is intentional."
+say "Hide this warning: kiro-cli settings app.warnOnElevatedPrivileges false"
+`
+	cases := map[string]struct {
+		head      string
+		want, not capture.Message
+	}{
+		"only notices":               {head: notices, want: startNoticesMsg, not: earlyStderrMsg},
+		"a refused flag beside them": {head: notices + "say \"error: unexpected argument '--x' found\"\n", want: earlyStderrMsg, not: startNoticesMsg},
+		"a line cut short":           {head: notices + "printf '[sandbox] cut' | tee -a \"$W\" >&2\n", want: earlyStderrMsg, not: startNoticesMsg},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			logs := capture.Default(t)
+			cli := stderrFake(t, tc.head, true)
+			e := NewEngine(cli, t.TempDir())
+			t.Cleanup(e.Stop)
+			if err := e.Start(context.Background(), &marotte.EngineOpts{Lifetime: context.Background()}); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			n, _ := writtenOf(t, cli)
+			if v, ok := logs.AttrValue(tc.want, "stderr_bytes"); !ok || v != strconv.Itoa(n) {
+				t.Errorf("stderr_bytes = %q (%v), want %d under %q (logs %q)", v, ok, n, tc.want, logs.Messages())
+			}
+			if logs.Contains(string(tc.not)) {
+				t.Errorf("logs = %q, want none of %q", logs.Messages(), tc.not)
+			}
+			assertNoStderrText(t, logs, "npx")
+		})
+	}
+}
+
 // A stop marotte starts before initialize (a cancelled Start, a handshake timeout, a shutdown during boot) is not
 // kiro-cli failing on its inputs, so it must not send the operator to them; what was held is still only counted, and a
 // silent kiro-cli logs nothing.

@@ -79,3 +79,42 @@ func TestModelCallClassesAreKnown(t *testing.T) {
 		}
 	})
 }
+
+// bundleGatewayClasses returns the names of the Gateway* classes that reach a client: a model-call error, or a request
+// error whose data names its own class.
+func bundleGatewayClasses(t *testing.T, src string) []string {
+	t.Helper()
+	seen := make(map[string]bool)
+	for _, class := range bundleModelCallClasses(t, src) {
+		seen[class] = true
+	}
+	for _, c := range jsClasses(src) {
+		if strings.Contains(c.head, "errorType:this.name") {
+			seen[c.name] = true
+		}
+	}
+	maps.DeleteFunc(seen, func(name string, _ bool) bool { return !strings.HasPrefix(name, "Gateway") })
+	return slices.Sorted(maps.Keys(seen))
+}
+
+// TestGatewayClassesAreKnown fails when KAS adds an organization-gateway error class that knownClasses does not list.
+// The floor is the six key and configuration classes of kiro-cli 3.14.0, so a moved anchor is no pass.
+func TestGatewayClassesAreKnown(t *testing.T) {
+	known := declaredMapKeys(t, knownClassesSource, "knownClasses")
+	forEachBundle(t, func(t *testing.T, b bundle) {
+		got := bundleGatewayClasses(t, b.src)
+		for _, class := range []string{
+			"GatewayConfigurationError", "GatewayKeyFileUnreadableError", "GatewayKeyFileUnwritableError",
+			"GatewayKeyMissingError", "GatewayKeyRejectedError", "GatewayKeySwitchedError",
+		} {
+			if !slices.Contains(got, class) {
+				t.Errorf("%s is not among the gateway classes read from the bundle %v; re-anchor bundleGatewayClasses", class, got)
+			}
+		}
+		for _, class := range got {
+			if !known[class] {
+				t.Errorf("KAS gateway error class %q is missing from knownClasses (%s); add it", class, knownClassesSource)
+			}
+		}
+	})
+}

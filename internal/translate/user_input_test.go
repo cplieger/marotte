@@ -63,7 +63,7 @@ func TestHandleUserInput(t *testing.T) {
 			"toolCallId": "tc-9",
 			"question":   "Which approach?",
 			"options": []map[string]any{
-				{"title": "Fast", "description": "Quick and dirty", "recommended": true},
+				{"title": "Fast", "description": "Quick and dirty", "recommended": true, "recommendationReason": "It fits the deadline." + rlo},
 				{
 					"title":           "Thorough",
 					"subOptionsLabel": "Include:",
@@ -91,6 +91,9 @@ func TestHandleUserInput(t *testing.T) {
 		}
 		if !got.Options[0].Recommended || got.Options[0].Description != "Quick and dirty" {
 			t.Errorf("option 0 mapping: %+v", got.Options[0])
+		}
+		if want := displayText("It fits the deadline." + rlo); got.Options[0].RecommendationReason != want {
+			t.Errorf("recommendation reason = %q, want %q", got.Options[0].RecommendationReason, want)
 		}
 		o1 := got.Options[1]
 		if o1.SubOptionsLabel != "Include:" || len(o1.SubOptions) != 2 || o1.SubOptions[1].Description != "README too" {

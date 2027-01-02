@@ -55,6 +55,8 @@ type engineHandle interface {
 	KASLogDir() string
 	// Generation is the engine generation this process was spawned as.
 	Generation() uint64
+	// Closed reports whether marotte itself closed the session a moment ago (bridge.Engine.Closed).
+	Closed(id marotte.SessionID) bool
 	// StallAware and Stalled are bridge.Engine's: a deadline that waits out an engine stall, and whether one is on.
 	StallAware(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc)
 	Stalled() bool

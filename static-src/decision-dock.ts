@@ -53,7 +53,11 @@ interface UserInputDecision {
   runID?: string;
   requestID: number;
   payload: UserInputNeededPayload;
-  submit: (action: "answered" | "dismissed", answer?: string) => Promise<AnswerOutcome>;
+  submit: (
+    action: "answered" | "dismissed",
+    answer?: string,
+    note?: string,
+  ) => Promise<AnswerOutcome>;
 }
 
 /** What a dock renders: an open JSON-RPC request with an int64 id, which `decision_settled` can name. A workflow
@@ -1127,17 +1131,18 @@ function buildCard(d: Decision): HTMLElement {
         answerRequest(d, () => d.submit(action, content));
       });
     case "user_input":
-      return buildUserInputCard(d.payload, (action, answer) => {
+      return buildUserInputCard(d.payload, (...said) => {
+        const [action, answer, note] = said;
         answerRequest(
           d,
-          () => d.submit(action, answer),
+          () => d.submit(...said),
           // Never act on an ask another surface answered, or before the agent has it.
           action === "answered" && answer !== undefined
             ? () => {
                 emitBus(BUS_USER_INPUT_ANSWERED, { chatID: d.chatID, answer });
               }
             : undefined,
-          answer,
+          note ?? answer,
         );
       });
     default:

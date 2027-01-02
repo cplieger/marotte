@@ -1849,6 +1849,10 @@ export const decodeEntryAppCall: Decoder<EntryAppCall> = (v) => {
     if ($v !== undefined && $v !== null) out.result_bytes = checkRange(reqNum(o, "result_bytes", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.result_bytes");
   }
   {
+    const $v = own(o, "limit_bytes");
+    if ($v !== undefined && $v !== null) out.limit_bytes = checkRange(reqNum(o, "limit_bytes", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.limit_bytes");
+  }
+  {
     const $v = own(o, "more");
     if ($v !== undefined && $v !== null) out.more = checkRange(reqNum(o, "more", "$.entry_app_call"), -9007199254740991, 9007199254740991, "$.entry_app_call.more");
   }
@@ -3153,6 +3157,10 @@ export const decodeGovernanceGateway: Decoder<GovernanceGateway> = (v) => {
     const $v = own(o, "key_updated_at");
     if ($v !== undefined && $v !== null) out.key_updated_at = reqStr(o, "key_updated_at", "$.governance_gateway");
   }
+  {
+    const $v = own(o, "key_rejected");
+    if ($v !== undefined && $v !== null) out.key_rejected = reqBool(o, "key_rejected", "$.governance_gateway");
+  }
   return out;
 };
 
@@ -4161,6 +4169,10 @@ export const decodeMCPToolIdentity: Decoder<MCPToolIdentity> = (v) => {
     server_name: reqStr(o, "server_name", "$.mcp_tool_identity"),
     tool_name: reqStr(o, "tool_name", "$.mcp_tool_identity"),
   };
+  {
+    const $v = own(o, "power_name");
+    if ($v !== undefined && $v !== null) out.power_name = reqStr(o, "power_name", "$.mcp_tool_identity");
+  }
   return out;
 };
 
@@ -8352,6 +8364,10 @@ export const decodeUserInputOption: Decoder<UserInputOption> = (v) => {
   {
     const $v = own(o, "sub_options");
     if ($v !== undefined && $v !== null) out.sub_options = own(o, "sub_options") === null ? [] : decodeArray(own(o, "sub_options"), decodeUserInputSubOption, "$.user_input_option.sub_options");
+  }
+  {
+    const $v = own(o, "recommendation_reason");
+    if ($v !== undefined && $v !== null) out.recommendation_reason = reqStr(o, "recommendation_reason", "$.user_input_option");
   }
   {
     const $v = own(o, "recommended");

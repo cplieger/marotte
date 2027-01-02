@@ -54,7 +54,7 @@ Labels carry fixed values only: none names a chat, a Bot, a rule, a workflow, a 
 | `marotte_chat_backup_failing` | gauge | none | 1 while the last nightly [backup of the chats](configuration.md#backups-of-the-chats) failed or is missing, else 0. 0 while the nightly backup is turned off or the settings are [not confirmed](configuration.md#confirming-the-settings) |
 | `marotte_condition` | gauge | `code`, `id` | 1 while something is wrong with marotte itself, else 0. `code` says what, as in the alerts below, and `id` which database (`chats`, `marotte`), folder or job. marotte looks every ten seconds |
 | `marotte_errors_logged_total` | counter | `event` | Lines marotte logged at ERROR, by the name of the line. Most lines have none and count as `other` |
-| `marotte_unowned_session_frames_total` | counter | none | Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them. A rise after a kiro-cli update can mean marotte no longer recognises a sub-agent's frames |
+| `marotte_unowned_session_frames_total` | counter | none | Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or refused them. The last frames of a session marotte has just closed count too. A rise after a kiro-cli update can mean marotte no longer recognises a sub-agent's frames |
 
 An engine exit's `cause` is one of these. marotte asked for `restart_confirmed`, `restart_auto`, `shutdown` and `stopped`. Another process sent `external_stop`. The engine ended by itself in `crash`, `stdin_stalled`, `parse_breaker` and `lane_overflow`.
 

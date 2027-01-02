@@ -575,7 +575,7 @@ func (reg *mcpRegistry) deriveServerLocked(d *mcpDerived, next map[string]*mcpSe
 		return
 	}
 	if rec.State == mcpStateOAuth {
-		rec.Error = r.signInError
+		rec.Error = cmp.Or(r.signInError, s.Error)
 	}
 	if consentURL != "" {
 		rec.State, rec.OAuthURL, rec.Error = mcpStateSigningIn, consentURL, ""
