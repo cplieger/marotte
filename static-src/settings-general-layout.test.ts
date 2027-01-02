@@ -124,17 +124,10 @@ describe("the knowledge passage size row", () => {
   });
 });
 
-describe("the config.json door", () => {
-  it("is the last row of Settings > General", () => {
-    const general = host.firstElementChild;
-    const door = general?.lastElementChild?.querySelector("[id='settings-open-config']");
-    expect(door?.textContent).toBe("config.json");
-  });
-
-  it("is gone from Settings > Tools, which keeps only tools.json", () => {
+describe("the tools.json door", () => {
+  it("stands in Settings > Tools", () => {
     const tools = page.querySelector('[data-settings-panel="tools"]');
     expect(tools?.querySelector("[id='tool-open-manifest']")).not.toBeNull();
-    expect(tools?.querySelector("[aria-label='Open config.json in the editor']")).toBeNull();
     expect(tools?.textContent).not.toContain("Apply");
   });
 });

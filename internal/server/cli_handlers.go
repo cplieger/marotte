@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,7 +26,7 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 	if !httpreply.RequireMethod(w, r, http.MethodGet) {
 		return
 	}
-	payload := map[string]string{"marotte": version.Build}
+	payload := map[string]any{"marotte": version.Build}
 	// The client opens the editable config files under it, so a moved KIRO_CONFIG_DIR is honoured.
 	if s.configDir != "" {
 		payload["config_dir"] = s.configDir
@@ -37,6 +36,9 @@ func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
 			// As `kiro-cli --version` prints it, the line the install manager took v from.
 			payload["kiro_cli"] = kirorelease.Name + " " + v
 		}
+	}
+	if len(s.moved) > 0 {
+		payload["moved_variables"] = s.moved
 	}
 	httpserver.WriteJSON(w, payload)
 }
@@ -105,7 +107,7 @@ func (s *Server) readKiroSettings(w http.ResponseWriter, r *http.Request) {
 	for _, key := range keys {
 		out[key] = listed[key]
 	}
-	s.overlayHeldKiroPrefs(r.Context(), out)
+	s.overlayHeldKiroPrefs(out)
 	body := map[string]any{"settings": out}
 	if pinned := s.overlayDefaultModel(out); pinned != nil {
 		body["pinned"] = pinned
@@ -145,10 +147,10 @@ func (s *Server) defaultModelUnavailable(ctx context.Context, out map[string]str
 // pins, or whose restore is still pending, since kiro-cli holds the
 // organization's value there. The client paints the lock over it and shows it
 // again on unlock.
-func (s *Server) overlayHeldKiroPrefs(ctx context.Context, out map[string]string) {
+func (s *Server) overlayHeldKiroPrefs(out map[string]string) {
 	s.heldKiroPrefs.mu.Lock()
 	defer s.heldKiroPrefs.mu.Unlock()
-	s.loadHeldKiroPrefs(ctx)
+	s.loadHeldKiroPrefs()
 	for key, pref := range s.heldKiroPrefs.held {
 		if _, asked := out[key]; !asked || pref == "" {
 			continue
@@ -211,7 +213,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 	// Held across the write so a lock applied meanwhile cannot be overwritten by it.
 	s.heldKiroPrefs.mu.Lock()
 	defer s.heldKiroPrefs.mu.Unlock()
-	s.loadHeldKiroPrefs(r.Context())
+	s.loadHeldKiroPrefs()
 	if l, locked := s.kiroSettingLock(key); locked {
 		if strconv.FormatBool(l.Value) != value {
 			httpreply.Conflict(w, l.Reason)
@@ -243,7 +245,7 @@ func (s *Server) writeKiroSetting(w http.ResponseWriter, r *http.Request) {
 		s.agent.ReconcileSessionSettings(durable.Context(r.Context()))
 		// The effective settings mirror this key, so every tab rereads them.
 		if key == marotte.KiroHookStatusKey {
-			settings.Announce(durable.Context(r.Context()), s.configDir, s.agent.Broadcast)
+			s.settings.Announce(durable.Context(r.Context()))
 		}
 	}
 }
@@ -281,7 +283,7 @@ func (s *Server) writeKiroModelSetting(w http.ResponseWriter, r *http.Request, k
 	httpserver.OK(w)
 	if s.agent != nil {
 		// Every open Settings page rereads the row (settings_updated).
-		settings.Announce(durable.Context(r.Context()), s.configDir, s.agent.Broadcast)
+		s.settings.Announce(durable.Context(r.Context()))
 	}
 }
 
@@ -350,14 +352,14 @@ const heldUnset = "\x00unset"
 // leaves kiro-cli matching them.
 type heldKiroPrefs struct {
 	held map[string]string
-	// loaded is true once config.json's held values were read; an unreadable read is retried at the next use.
+	// loaded is true once the remembered values were taken over; while they could not be read it stays false.
 	loaded bool
 	mu     sync.Mutex
 }
 
-// loadHeldKiroPrefs merges the held values config.json keeps under the ones this process holds, dropping one the
+// loadHeldKiroPrefs merges the remembered values under the ones this process holds, dropping one the
 // setting cannot take, since the restore passes it to kiro-cli. The caller holds heldKiroPrefs.mu.
-func (s *Server) loadHeldKiroPrefs(ctx context.Context) {
+func (s *Server) loadHeldKiroPrefs() {
 	p := &s.heldKiroPrefs
 	if p.held == nil {
 		p.held = map[string]string{}
@@ -365,17 +367,14 @@ func (s *Server) loadHeldKiroPrefs(ctx context.Context) {
 	if p.loaded {
 		return
 	}
-	if s.configDir == "" {
-		p.loaded = true
-		return
-	}
-	d, _, err := settings.Read(ctx, s.configDir)
-	if err != nil {
-		slog.Warn("governance: config.json was not read, so a kiro-cli setting held before the restart is not known yet", "error", err)
+	if !s.settings.Known() {
+		slog.Warn("governance: the settings were not read, so a kiro-cli setting held before the restart is not known")
 		return
 	}
 	p.loaded = true
-	for setting, stored := range settings.LookupOr[map[string]*string](d, settings.KeyHeldKiroSettings, nil) {
+	var held map[string]*string
+	s.settings.Recall(settings.KeyHeldKiroSettings, &held)
+	for setting, stored := range held {
 		if _, holding := p.held[setting]; holding || !lockableKiroSetting(setting) {
 			continue
 		}
@@ -390,12 +389,9 @@ func (s *Server) loadHeldKiroPrefs(ctx context.Context) {
 	}
 }
 
-// saveHeldKiroPrefs writes the held values to config.json. Best-effort: a failure warns, and a restart before the
+// saveHeldKiroPrefs remembers the held values. Best-effort: a failure warns, and a restart before the
 // lock lifts reads kiro-cli's locked value as the user's. The caller holds heldKiroPrefs.mu.
 func (s *Server) saveHeldKiroPrefs(ctx context.Context) {
-	if s.configDir == "" {
-		return
-	}
 	stored := make(map[string]*string, len(s.heldKiroPrefs.held))
 	for setting, pref := range s.heldKiroPrefs.held {
 		if pref == heldUnset {
@@ -404,23 +400,7 @@ func (s *Server) saveHeldKiroPrefs(ctx context.Context) {
 		}
 		stored[setting] = &pref
 	}
-	var publish func(context.Context, marotte.ServerEvent)
-	if s.agent != nil {
-		publish = s.agent.Broadcast
-	}
-	_, err := settings.Update(ctx, s.configDir, func(doc map[string]json.RawMessage) error {
-		if len(stored) == 0 {
-			delete(doc, settings.KeyHeldKiroSettings)
-			return nil
-		}
-		raw, err := json.Marshal(stored)
-		if err != nil {
-			return err
-		}
-		doc[settings.KeyHeldKiroSettings] = raw
-		return nil
-	}, publish)
-	if err != nil {
+	if err := s.settings.Remember(ctx, settings.KeyHeldKiroSettings, stored); err != nil {
 		slog.Warn("governance: the held kiro-cli settings were not saved; a restart before the lock lifts loses them", "error", err)
 	}
 }
@@ -436,7 +416,7 @@ func (s *Server) ApplyGovernanceLocks(ctx context.Context) {
 	s.heldKiroPrefs.mu.Lock()
 	defer s.heldKiroPrefs.mu.Unlock()
 	locks := s.governance.GovernanceLocks()
-	s.loadHeldKiroPrefs(ctx)
+	s.loadHeldKiroPrefs()
 	before := maps.Clone(s.heldKiroPrefs.held)
 	for lockKey, setting := range kiroSettingLocks {
 		l, locked := locks[lockKey]

@@ -123,8 +123,8 @@ func TestForgeSteeringClose_EndsAndWaitsForASyncInFlight(t *testing.T) {
 }
 
 // A sync whose Generate ignores its context holds only its own stop: App.Shutdown
-// reaches the runtime teardown and the sign-in wait before it waits on the sync,
-// and the tools steering stop after it.
+// reaches the runtime teardown, the sign-in wait and the database, which the last sign-in is saved to, before it waits
+// on the sync, and the tools steering stop after it.
 func TestApp_ShutdownWaitsOnForgeSteeringOnlyAfterTheRuntimeTeardown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := testForges(t, t.TempDir(), func(context.Context, forges.Change) {})
@@ -151,6 +151,7 @@ func TestApp_ShutdownWaitsOnForgeSteeringOnlyAfterTheRuntimeTeardown(t *testing.
 			stopForges:        func() { shutdownWithin("forge reads", m.Shutdown) },
 			stopApp:           step("app"),
 			waitSignIn:        step("sign-in"),
+			closeStore:        step("database"),
 			stopForgeSteering: func() { s.close(); step("forge steering")() },
 			stopToolsSteering: step("tools steering"),
 		}
@@ -163,13 +164,13 @@ func TestApp_ShutdownWaitsOnForgeSteeringOnlyAfterTheRuntimeTeardown(t *testing.
 		mu.Lock()
 		early := slices.Clone(order)
 		mu.Unlock()
-		if want := []string{"rule engine", "kiro", "app", "sign-in"}; !slices.Equal(early, want) {
+		if want := []string{"rule engine", "kiro", "app", "sign-in", "database"}; !slices.Equal(early, want) {
 			t.Errorf("stops run while a sync held its Generate = %v, want %v", early, want)
 		}
 
 		close(release)
 		<-done
-		want := []string{"rule engine", "kiro", "app", "sign-in", "forge steering", "tools steering"}
+		want := []string{"rule engine", "kiro", "app", "sign-in", "database", "forge steering", "tools steering"}
 		if !slices.Equal(order, want) {
 			t.Errorf("App.Shutdown stop order = %v, want %v", order, want)
 		}

@@ -73,6 +73,10 @@ func (InterruptMode) Values() []string {
 	return strings.Split("steer,queue", ",")
 }
 
+func (KeyFault) Values() []string {
+	return strings.Split(",key_file_missing,key_file_foreign,key_file_older,key_file_unusable", ",")
+}
+
 func (KiroNoticeSeverity) Values() []string {
 	return strings.Split("info,warning,critical", ",")
 }
@@ -231,6 +235,10 @@ func (SendNowKind) Values() []string {
 
 func (SendVerb) Values() []string {
 	return strings.Split("prompt,steer,queue", ",")
+}
+
+func (SettingsFault) Values() []string {
+	return strings.Split(",unread,unsaved,shut", ",")
 }
 
 func (SettledBy) Values() []string {

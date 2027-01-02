@@ -25,6 +25,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/preview"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/toolbelt/v3/pin"
@@ -46,6 +47,7 @@ type Server struct {
 	mcpStatus    routeHandler
 	accountUsage AccountUsageProvider
 	chatBackups  func(context.Context) marotte.ChatBackups
+	keyFile      keyFile
 	policy       policyProvider
 	policyReload policyReloader
 	// governance answers the administrator's lock map; nil means nothing is locked.
@@ -70,6 +72,8 @@ type Server struct {
 	cliRunner     cliRunner
 	// kiroVersion is the install manager's active kiro-cli version; nil or "" means none.
 	kiroVersion func() string
+	// moved are the environment variables that do nothing any more and are still set.
+	moved []marotte.MovedVariable
 	// kiroDocs memoizes the .kiro inventory; a pointer so the zero Server needs no init.
 	kiroDocs *docsCache
 	tools    toolsSource
@@ -77,8 +81,12 @@ type Server struct {
 	kiroReady func() (bool, pin.Reason)
 	// kiroRescan re-derives the active version from disk; nil leaves the repair route unmounted.
 	kiroRescan func(context.Context) (bool, error)
-	// chatsUnavailable reports the database of the chats not open; nil reports none.
-	chatsUnavailable func() bool
+	// conditions says what is wrong with marotte itself, and standing are the checks of /healthz on that and on marotte's
+	// own jobs.
+	conditions func() []health.Condition
+	standing   []health.Check
+	// startFresh is store.DB's, and ends marotte, which begins again.
+	startFresh func(context.Context) error
 	// authUnavailable reads a latch, never a probe (see WithAuthUnavailable).
 	authUnavailable func() bool
 	// hostPolicy is the ALLOWED_HOSTS gate; nil accepts any Host.
@@ -89,8 +97,12 @@ type Server struct {
 	// serves its config dir.
 	onListen   func()
 	listenAddr string
-	configDir  string
-	workDir    string
+	// settings is what people set.
+	settings *settings.Store
+	// settingsCalls are the calls below /api/settings/, nil for none.
+	settingsCalls http.Handler
+	configDir     string
+	workDir       string
 	// kasNode resolves the node binary KAS runs on; nil or "" means it cannot be located.
 	kasNode func() string
 	// sensitive is the file browser's deny list; the zero value is the one rooted at /config.
@@ -167,6 +179,20 @@ func WithSSH(r routeHandler) Option { return func(s *Server) { s.ssh = r } }
 // WithTools sets the source of the tools engine backing the /api/tools surface.
 func WithTools(src toolsSource) Option { return func(s *Server) { s.tools = src } }
 
+// keyFile is the file every saved secret is sealed with.
+type keyFile interface {
+	State(ctx context.Context) (marotte.KeyFile, error)
+	BeginAnew(ctx context.Context) error
+}
+
+// WithStartFresh sets what takes a person's word to begin with nothing in the place of data that is gone.
+func WithStartFresh(startFresh func(context.Context) error) Option {
+	return func(s *Server) { s.startFresh = startFresh }
+}
+
+// WithKeyFile sets the key file; nil leaves its routes unmounted.
+func WithKeyFile(k keyFile) Option { return func(s *Server) { s.keyFile = k } }
+
 // WithChatBackups sets the source of GET /api/backups; nil leaves it unmounted.
 func WithChatBackups(read func(context.Context) marotte.ChatBackups) Option {
 	return func(s *Server) { s.chatBackups = read }
@@ -215,7 +241,7 @@ func WithStaticFS(staticFS fs.FS) Option {
 // because the install manager selects (and can switch) the active version after the bind.
 // allow re-permits names the credential screen drops (kirorelease.Runner.Allow). kiro-cli runs
 // in the WithWorkDir directory, whichever option comes first.
-func WithKiroCLI(resolvePath func() string, resolveEnv func() []string, allow map[string]struct{}) Option {
+func WithKiroCLI(resolvePath func() string, resolveEnv func() []string, allow kirorelease.EnvAllow) Option {
 	return func(s *Server) {
 		s.cliRunner = &kirorelease.Runner{
 			Path: resolvePath, Env: resolveEnv, Allow: allow, Dir: func() string { return s.workDir },
@@ -235,11 +261,6 @@ func WithKiroReady(ready func() (bool, pin.Reason)) Option {
 	return func(s *Server) { s.kiroReady = ready }
 }
 
-// WithChatsUnavailable sets the chats' leg /healthz reports. The handler runs per request, so it is a read of memory.
-func WithChatsUnavailable(unavailable func() bool) Option {
-	return func(s *Server) { s.chatsUnavailable = unavailable }
-}
-
 // WithAuthUnavailable sets the sign-in leg /healthz reports. It must be a LATCH read,
 // not a probe: the handler runs per request. Unset leaves readiness with no auth leg.
 func WithAuthUnavailable(unavailable func() bool) Option {
@@ -255,7 +276,16 @@ func WithKiroRescan(rescan func(context.Context) (bool, error)) Option {
 // WithListenAddr sets the net.Listen address ListenAndServe binds. ListenAndServe refuses an empty one.
 func WithListenAddr(addr string) Option { return func(s *Server) { s.listenAddr = addr } }
 
-// WithConfigDir sets the configuration directory path used for chat files and settings.
+// WithSettings gives what people set; without it the defaults hold.
+func WithSettings(st *settings.Store) Option { return func(s *Server) { s.settings = st } }
+
+// WithSettingsCalls serves the calls of settings.Store.Handler.
+func WithSettingsCalls(h http.Handler) Option { return func(s *Server) { s.settingsCalls = h } }
+
+// WithMovedVariables names the environment variables that do nothing any more and are still set.
+func WithMovedVariables(v []marotte.MovedVariable) Option { return func(s *Server) { s.moved = v } }
+
+// WithConfigDir sets the configuration directory, which the page names.
 func WithConfigDir(d string) Option { return func(s *Server) { s.configDir = d } }
 
 // WithSensitive sets the deny list the `.kiro` docs scan refuses, the same value
@@ -329,6 +359,7 @@ func New(opts ...Option) *Server {
 	s := &Server{
 		cliTimeouts: defaultCLITimeouts(),
 		kiroDocs:    &docsCache{},
+		settings:    settings.InMemory(settings.AgentDirs{}),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -379,6 +410,9 @@ func (s *Server) routes() *http.ServeMux {
 	s.git.RegisterRoutes(mux)
 	s.files.RegisterRoutes(mux)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	if s.settingsCalls != nil {
+		mux.Handle("/api/settings/", s.tellsTheEngine(s.settingsCalls))
+	}
 	mux.HandleFunc("/api/tabs", s.handleTabs)
 	mux.HandleFunc("/api/workspace/kiro-docs", s.handleKiroDocs)
 	mux.HandleFunc("/api/workspace/kiro-docs/new", s.handleKiroDocNew)
@@ -400,6 +434,16 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("/api/account/usage", s.handleAccountUsage)
 	if s.chatBackups != nil {
 		mux.HandleFunc("/api/backups", s.handleChatBackups)
+	}
+	if s.conditions != nil {
+		mux.HandleFunc("/api/conditions", s.handleConditions)
+	}
+	if s.keyFile != nil {
+		mux.HandleFunc("/api/key-file", s.handleKeyFile)
+		mux.HandleFunc("/api/key-file/new", s.handleNewKey)
+	}
+	if s.startFresh != nil {
+		mux.HandleFunc("/api/store/start-fresh", s.handleStartFresh)
 	}
 	s.push.RegisterRoutes(mux)
 	if s.preview != nil {
@@ -602,8 +646,8 @@ func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 const healthzPath = "/healthz"
 
 // handleHealth answers 200 {"status":"ok"}, or 503 {"status":"unhealthy","reasons":[...]}
-// listing every standing fault: not serving (startup or drain), the chats' database, the kiro-cli
-// install verdict, then sign-in. runtime-health.ts reads reasons[0] first, so that order is a client contract.
+// listing every standing fault: not serving (startup or drain), what is wrong with marotte itself as "code: sentence",
+// the kiro-cli install verdict, then sign-in. runtime-health.ts reads them.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		httpreply.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
@@ -616,13 +660,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			kiroFault = cmp.Or(kiroReasonText(why), reasonUnavailable)
 		}
 	}
-	chatsOK := s.chatsUnavailable == nil || !s.chatsUnavailable()
 	authOK := s.authUnavailable == nil || !s.authUnavailable()
 	serving := s.ready.Load()
 	checks := []health.Check{
 		{Signal: health.SignalFunc(func() bool { return serving }), Reason: "starting up or shutting down"},
-		{Signal: health.SignalFunc(func() bool { return chatsOK }), Reason: reasonChats},
 	}
+	checks = append(checks, s.standing...)
 	for _, reason := range []string{reasonInstalling, reasonRetrying, reasonUnavailable, reasonSettings} {
 		checks = append(checks, health.Check{Signal: health.SignalFunc(func() bool { return kiroFault != reason }), Reason: reason})
 	}

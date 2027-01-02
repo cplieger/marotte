@@ -154,7 +154,7 @@ func termLocaleEnv() []string {
 // termEnv layers the requested vars over the credential-screened process environment (allowed as in
 // kirorelease.ScreenEnv), then the locale pin (last wins in os/exec). RIPGREP_CONFIG_PATH is dropped: rg would add
 // the flags in its file to a read the shell guard judged by its argv.
-func termEnv(vars []termEnvVar, allowed map[string]struct{}) []string {
+func termEnv(vars []termEnvVar, allowed kirorelease.EnvAllow) []string {
 	inherited, _ := kirorelease.ScreenEnv(os.Environ(), allowed)
 	env := slices.DeleteFunc(inherited, func(kv string) bool {
 		return strings.HasPrefix(kv, ripgrepConfigEnvVar+"=")
@@ -210,7 +210,7 @@ type agentTerminals struct {
 	// kiroHome is workspace.KiroHome; a field because parallel tests cannot set HOME.
 	kiroHome func() string
 	// envAllow re-permits names the credential screen drops from a command's environment.
-	envAllow map[string]struct{}
+	envAllow kirorelease.EnvAllow `wiring:"optional"`
 	// memoryMiB is the agent command memory limit each command starts with; nil sets none.
 	memoryMiB func() int
 	mu        sync.Mutex
@@ -230,7 +230,7 @@ type retiredOutput struct {
 func newAgentTerminals(bridges *bridgeManager, lc *lifetime,
 	broadcast func(context.Context, marotte.ServerEvent),
 	currentTurn func(marotte.ChatID) (string, bool),
-	envAllow map[string]struct{},
+	envAllow kirorelease.EnvAllow,
 ) *agentTerminals {
 	return &agentTerminals{
 		terms:       make(map[string]*agentTerminal),
@@ -532,7 +532,7 @@ func (rt *Runtime) handleTerminalRequest(ctx context.Context, chatID marotte.Cha
 // run the pinned kiro-cli from PATH, and a marotte started under `env -i` has no image ENV to pass on. memoryMiB is the
 // launcher's data size limit (agentshell.DataLimitEnv).
 func agentCommand(ctx context.Context, launcher string, memoryMiB int, line string, args *[]string, dir string,
-	vars []termEnvVar, allowed map[string]struct{},
+	vars []termEnvVar, allowed kirorelease.EnvAllow,
 ) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch {
@@ -692,7 +692,7 @@ func (at *agentTerminals) respondCreate(ctx context.Context, chatID marotte.Chat
 	}
 	dir := at.lifecycle.workDir
 	if params.Cwd != "" {
-		abs, err := at.lifecycle.resolveCwd(ctx, params.Cwd)
+		abs, err := at.lifecycle.resolveCwd(params.Cwd)
 		if err != nil {
 			at.failCreate(ctx, chatID, origin, msg, params.Command, params.Args,
 				"cwd is outside the workspace and every additional directory: ", err)

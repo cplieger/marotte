@@ -135,8 +135,10 @@ create table memories (
   text text not null,
   back integer not null default 0 check (back in (0, 1))
 ) strict;
-`}},
-	NoBackup: []string{"cards", "found", "turns"},
+`}, askedStep},
+	NoBackup: []string{"asked", "cards", "found", "turns"},
+	// The chats of before were asked about long ago, over other settings than those of today.
+	NotBack: []string{"asked"},
 	Restored: func(ctx context.Context, _, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 insert into turns(log, turn)

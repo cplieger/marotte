@@ -1,6 +1,7 @@
 // The settings reducer against a model server: other devices' writes, this page's writes taken
 // one at a time in send order, refusals, answers lost after a commit, events (late duplicates too),
-// reads with and without the repaint a settings_updated read does, and a replaced config.json.
+// reads with and without the repaint a settings_updated read does, and a server that starts again
+// over older settings, as after a restore.
 // Each switch is on exactly when its key is true; as in persist.ts, the page repaints a write's
 // switches when it settles and every switch on an event's current read, from shownValue, and the
 // state a consumer acts on takes that read's own payload.
@@ -220,7 +221,7 @@ function apply(w: World, a: Action): void {
       commit(w, { [a.key]: a.value });
       return;
     case "reset": {
-      // config.json is put back to the first version served; the write after it starts an epoch.
+      // A restore put back the first settings served, and the server started on them.
       const first = w.history.values().next().value ?? w.server.values;
       w.server.values = { ...first };
       commit(w, {}, { settings_epoch: w.server.at.settings_epoch + 1, settings_revision: 1 });
@@ -530,7 +531,7 @@ describe("settings state", () => {
     expect(shownValue(s, "a")).toEqual({ value: false });
   });
 
-  // One version, two payloads: b stands for a value a read resolves that config.json does not hold.
+  // One version, two payloads: b stands for a value a read resolves that no save holds.
   it("keeps a read's payload over a write's answer at its version, and takes a later read's", () => {
     let s = reduce(initialSettingsState, { type: "adopt", from: "read", payload: at(1, {}) });
     s = reduce(s, { type: "click", patch: { a: true } });

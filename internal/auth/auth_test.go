@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,9 +15,10 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/textsafe"
-	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
 
@@ -100,33 +100,28 @@ func (*fakeBackend) Refusal(signin.Refusal) *marotte.RPCError {
 	return &marotte.RPCError{Code: -32000, Message: "not signed in"}
 }
 
-// harness is a vault over a temp config dir and the handler over it.
+// harness is a vault over a marotte.db of its own and the handler over it.
 type harness struct {
 	t       *testing.T
 	backend *fakeBackend
 	vault   *signin.Vault
 	h       *Handler
-	dir     string
+	db      *store.DB
 }
 
 func newHarness(t *testing.T, opts ...Option) *harness {
 	t.Helper()
-	return newHarnessOn(t, filemode.OS(), opts...)
-}
-
-func newHarnessOn(t *testing.T, disk filemode.Disk, opts ...Option) *harness {
-	t.Helper()
+	db := testsupport.SetupDB(t, signin.Part)
 	ctx, cancel := context.WithCancel(context.Background())
-	dir := t.TempDir()
 	b := newFakeBackend()
-	v := signin.Open(ctx, dir, disk, b)
+	v := signin.Open(ctx, db.Setup(), db.Keys(), b)
 	t.Cleanup(func() {
 		cancel()
 		v.Wait()
 	})
 	h := NewHandler(v, "fake", opts...)
-	h.managedSettingsPath = filepath.Join(dir, "no-managed-settings.json")
-	return &harness{t: t, backend: b, vault: v, h: h, dir: dir}
+	h.managedSettingsPath = filepath.Join(t.TempDir(), "no-managed-settings.json")
+	return &harness{t: t, backend: b, vault: v, h: h, db: db}
 }
 
 func (hs *harness) do(method, path, body string) *httptest.ResponseRecorder {
@@ -253,7 +248,9 @@ func TestWhoami_CarriesSignInHealth(t *testing.T) {
 		check(t, hs.whoami())
 	})
 	t.Run("API key", func(t *testing.T) {
-		check(t, newHarness(t, WithAPIKey(true), WithSignInHealth(health)).whoami())
+		hs := newHarness(t, WithSignInHealth(health))
+		hs.saveKey("test-key")
+		check(t, hs.whoami())
 	})
 	t.Run("no health source", func(t *testing.T) {
 		if w := newHarness(t).whoami(); w.Health != nil {
@@ -314,9 +311,8 @@ func TestLoginChoice_MapsTheVaultsAnswers(t *testing.T) {
 	if code := choice(pick(lr.Attempt, profileChoices[0].ID)); code != http.StatusConflict {
 		t.Errorf("a second choice = %d, want 409, nothing is waiting", code)
 	}
-	keyed := NewHandler(hs.vault, "fake", WithAPIKey(true))
-	hk := &harness{t: t, backend: hs.backend, vault: hs.vault, h: keyed, dir: hs.dir}
-	if rec := hk.do(http.MethodPost, "/api/login/choice", pick(lr.Attempt, profileChoices[0].ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "KIRO_API_KEY") {
+	hs.saveKey("test-key")
+	if rec := hs.do(http.MethodPost, "/api/login/choice", pick(lr.Attempt, profileChoices[0].ID)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "API key") {
 		t.Errorf("a choice with the key = %d %s, want 409 naming the key", rec.Code, rec.Body.String())
 	}
 }
@@ -351,50 +347,41 @@ func TestLogout_ClearsTheVault(t *testing.T) {
 	}
 }
 
-func TestLogout_RemoveFailureIs500AndKeepsTheAccount(t *testing.T) {
+func TestLogout_ARemovalThatFailsKeepsTheAccount(t *testing.T) {
 	hs := newHarness(t)
 	hs.signIn("a@example.com")
-	// A non-empty directory where the file was: the removal fails with ENOTEMPTY, root or not.
-	path := filepath.Join(hs.dir, "signin.json")
-	if err := os.Remove(path); err != nil {
-		t.Fatalf("setup: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(path, "held"), 0o700); err != nil {
-		t.Fatalf("setup: %v", err)
+	if err := hs.db.Close(t.Context()); err != nil {
+		t.Fatalf("Setup: %v", err)
 	}
 	rec := hs.do(http.MethodPost, "/api/logout", "")
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "still signed in") || !strings.Contains(rec.Body.String(), codeSignOutNotSaved) {
-		t.Errorf("logout over an unremovable file = %d %s, want 500 naming the kept sign-in", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "still signed in") || !strings.Contains(rec.Body.String(), codeSignOutNotSaved) {
+		t.Errorf("logout over a closed store = %d %s, want 503 naming the kept sign-in", rec.Code, rec.Body.String())
 	}
 	if w := hs.whoami(); w.State != whoamiSignedIn {
 		t.Errorf("after a failed logout whoami = %+v, want still signed in", w)
 	}
 }
 
-// heldRemoval is the host filesystem whose Remove waits, once armed, until release closes.
-type heldRemoval struct {
-	filemode.Disk
-	armed   chan struct{}
-	release chan struct{}
-}
-
-func (d *heldRemoval) Remove(path string) error {
-	select {
-	case <-d.armed:
-		<-d.release
-	default:
-	}
-	return d.Disk.Remove(path)
-}
-
-// A removal that does not finish in time leaves the sign-out in doubt: a 503 whose code the browser words as such.
+// A removal that waits too long, here behind another save, leaves the sign-out in doubt: a 503 whose code the browser words as such.
 func TestLogout_AnUnconfirmedRemovalIs503InDoubt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		disk := &heldRemoval{Disk: filemode.OS(), armed: make(chan struct{}), release: make(chan struct{})}
-		hs := newHarnessOn(t, disk)
+		hs := newHarness(t)
 		hs.signIn("a@example.com")
-		t.Cleanup(func() { close(disk.release) })
-		close(disk.armed)
+		entered, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			held <- hs.db.Setup().Save(context.Background(), func(context.Context, *sqlitestore.Tx) error {
+				close(entered)
+				<-release
+				return nil
+			})
+		}()
+		<-entered
+		t.Cleanup(func() {
+			close(release)
+			if err := <-held; err != nil {
+				t.Errorf("the save that held the sign-out up = %v", err)
+			}
+		})
 
 		rec := hs.do(http.MethodPost, "/api/logout", "")
 
@@ -471,23 +458,65 @@ func TestWhoami_LoginErrorClearsOnTheNextStart(t *testing.T) {
 	}
 }
 
+func (hs *harness) saveKey(key string) {
+	hs.t.Helper()
+	if rec := hs.do(http.MethodPut, "/api/login/key", `{"key":"`+key+`"}`); rec.Code != http.StatusNoContent {
+		hs.t.Fatalf("PUT /api/login/key = %d %s, want 204", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAPIKey_RefusesLoginAndLogoutAndKeepsTheStoredAccount(t *testing.T) {
 	hs := newHarness(t)
 	hs.signIn("a@example.com")
-	keyed := NewHandler(hs.vault, "fake", WithAPIKey(true))
-	keyed.managedSettingsPath = hs.h.managedSettingsPath
-	hk := &harness{t: t, backend: hs.backend, vault: hs.vault, h: keyed, dir: hs.dir}
-	if w := hk.whoami(); w.State != whoamiSignedIn || w.Auth != textAPIKeyAuth || !w.APIKey {
+	hs.saveKey(" test-key ")
+	if w := hs.whoami(); w.State != whoamiSignedIn || w.Auth != textAPIKeyAuth || !w.APIKey || w.Email != "" {
 		t.Errorf("with the key whoami = %+v, want the API key named and flagged", w)
 	}
 	for _, path := range []string{"/api/login", "/api/logout"} {
-		if rec := hk.do(http.MethodPost, path, ""); rec.Code != http.StatusConflict {
+		if rec := hs.do(http.MethodPost, path, ""); rec.Code != http.StatusConflict {
 			t.Errorf("POST %s with the key = %d, want 409", path, rec.Code)
 		}
 	}
-	// Removing the key (a handler without it) reveals the account the vault kept.
+	hs.vault.EngineSpawned("fake")
+	if got, _ := hs.vault.EngineKey("fake"); got != "test-key" {
+		t.Error("the next engine does not get the key as it was entered, without the spaces around it")
+	}
+	if rec := hs.do(http.MethodDelete, "/api/login/key", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE /api/login/key = %d %s, want 204", rec.Code, rec.Body.String())
+	}
 	if w := hs.whoami(); w.State != whoamiSignedIn || w.Email != "a@example.com" || w.APIKey {
 		t.Errorf("without the key whoami = %+v, want the stored account, not flagged", w)
+	}
+}
+
+func TestAPIKey_OneThatWaitsIsNotSignedInAndCanGo(t *testing.T) {
+	hs := newHarness(t)
+	hs.vault.KeepAPIKeyBack(func() bool { return true })
+	hs.saveKey("test-key")
+	if w := hs.whoami(); w.State != whoamiUnavailable || !w.APIKey || w.Reason == "" {
+		t.Errorf("whoami = %+v, want the key saved, not signed in, and why", w)
+	}
+	if rec := hs.do(http.MethodDelete, "/api/login/key", ""); rec.Code != http.StatusNoContent || hs.whoami().State != whoamiSignedOut {
+		t.Errorf("DELETE = %d, then %+v; want it gone", rec.Code, hs.whoami())
+	}
+}
+
+func TestAPIKey_RefusesWhatIsNoKeyAndNamesNoValue(t *testing.T) {
+	hs := newHarness(t)
+	for name, body := range map[string]string{
+		"empty": `{"key":"  "}`, "two words": `{"key":"hush hush"}`, "two lines": `{"key":"hush\nhush"}`,
+		"not ASCII": `{"key":"húsh"}`, "too long": `{"key":"` + strings.Repeat("h", maxAPIKey+1) + `"}`,
+	} {
+		rec := hs.do(http.MethodPut, "/api/login/key", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), textKeyShape) || strings.Contains(rec.Body.String(), "hush") {
+			t.Errorf("%s = %d %s, want 400 with the sentence alone", name, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := hs.do(http.MethodGet, "/api/login/key", ""); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET = %d, want 405: nobody reads the key back", rec.Code)
+	}
+	if hs.whoami().APIKey {
+		t.Error("a refused key is saved")
 	}
 }
 

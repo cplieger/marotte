@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -18,7 +17,7 @@ import (
 // cancelLocalTurn emits it.
 func clearCauseHub(t *testing.T, onCancel func(clear func())) (*Runtime, *testChatStore, marotte.TabSubject) {
 	t.Helper()
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}

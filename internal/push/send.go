@@ -61,7 +61,7 @@ func (s *Service) fanOut(
 	if err := g.Wait(); err != nil {
 		slog.Error("push: fan-out wait", "error", err)
 	}
-	s.pruneStale(outcome.prunable())
+	s.forget(outcome.prunable()...)
 }
 
 // Suppressed reports how many notices of kind a present profile was not pushed at raise since start: offered,
@@ -309,7 +309,7 @@ type pushVerdict struct {
 }
 
 // preflightSend evaluates every pre-send gate and stamps the debounce under one mu hold (closing the
-// decide/record TOCTOU). pushable is healthy and the kind registered and enabled.
+// decide/record TOCTOU). pushable is push on and the kind registered and enabled.
 func (s *Service) preflightSend(notifyType marotte.PushKind, subject marotte.PushSubject) pushVerdict {
 	return s.pushGates(notifyType, subject, true)
 }
@@ -322,7 +322,7 @@ func (s *Service) peekSend(notifyType marotte.PushKind, subject marotte.PushSubj
 func (s *Service) pushGates(notifyType marotte.PushKind, subject marotte.PushSubject, stamp bool) pushVerdict {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.healthy {
+	if s.vapid.Load() == nil {
 		return pushVerdict{}
 	}
 	if !notifyType.Valid() {
@@ -371,19 +371,6 @@ func (s *Service) pruneDebounceLocked() {
 			delete(s.lastPush, k)
 		}
 	}
-}
-
-// No-op on empty.
-func (s *Service) pruneStale(stale []string) {
-	if len(stale) == 0 {
-		return
-	}
-	s.mu.Lock()
-	for _, ep := range stale {
-		delete(s.subs, ep)
-	}
-	s.mu.Unlock()
-	s.saveSubs(s.lifetime)
 }
 
 // RFC 8030 section 5.3 urgencies. Only these two are used: nothing marotte
@@ -472,7 +459,7 @@ func (s *Service) push(
 	}
 
 	// Merge with s.lifetime UNCONDITIONALLY: merging only when it is already cancelled leaves
-	// a send that started healthy blind to a later Close.
+	// an earlier send blind to a later Close.
 	reqCtx, mergeCleanup := mergeCtx(ctx, s.lifetime)
 	defer mergeCleanup()
 

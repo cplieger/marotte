@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cplieger/go/core/sealed"
 )
@@ -25,13 +26,13 @@ func TestKeyFile_IsMadeOnceForItsOwnerAlone(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("the key file after a first start: %v (%v), want mode 0600", info, err)
 	}
-	id, bytes := h.m.KeyID(), fileBytes(t, h.keyPath())
+	id, bytes := h.keys.ID(), fileBytes(t, h.keyPath())
 	if id == "" {
 		t.Error("the backups are told no name of the key")
 	}
 	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	h.restart(t)
-	if h.m.KeyID() != id || fileBytes(t, h.keyPath()) != bytes {
+	if h.keys.ID() != id || fileBytes(t, h.keyPath()) != bytes {
 		t.Error("a second start made another key")
 	}
 }
@@ -147,8 +148,8 @@ func TestKeyFile_AnotherOne(t *testing.T) {
 	NewKeeper(h.m).pass(t.Context())
 
 	got := viewFor(t, h.m, ghID)
-	if got.Status != forgeReconnect || got.Error == nil || !strings.Contains(got.Error.Message, "key file") || got.Username != "alice" {
-		t.Errorf("row under another key = %+v (%+v), want alice's, naming the key file", got, got.Error)
+	if got.Status != forgeUnusable || got.Error == nil || !strings.Contains(got.Error.Message, "another installation") || got.Username != "alice" {
+		t.Errorf("row under another key = %+v (%+v), want alice's, unusable, naming the key file", got, got.Error)
 	}
 	if n := len(h.net.requests()) - sent; n != 0 {
 		t.Errorf("the site was sent %d requests", n)
@@ -212,9 +213,9 @@ func TestSignIn_NoSecretLiesInTheConfigFolder(t *testing.T) {
 func TestKeyFile_ASecondRepairReadsNothing(t *testing.T) {
 	h, putBack := lostKey(t)
 	putBack()
-	h.m.reload(t.Context())
+	_ = h.m.Reload(t.Context())
 	before := h.disk.reads.Load()
-	h.m.reload(t.Context())
+	_ = h.m.Reload(t.Context())
 	if got := h.disk.reads.Load() - before; got != 0 {
 		t.Errorf("the second repair read the rows %d times, want none", got)
 	}
@@ -223,11 +224,11 @@ func TestKeyFile_ASecondRepairReadsNothing(t *testing.T) {
 func TestKeyFile_TwoRepairsAtOnce(t *testing.T) {
 	h, _ := lostKey(t)
 	signedOut(t, h, "gitlab:gitlab.com")
-	ctx, cancel := context.WithTimeout(t.Context(), keyFileWait/2)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var both sync.WaitGroup
 	for range 4 {
-		both.Go(func() { h.m.reload(ctx) })
+		both.Go(func() { _ = h.m.Reload(ctx) })
 	}
 	signedOut(t, h, ghID)
 	h.signedIn(t, kindGitHub, "", "ghp_made-up-new", "")

@@ -15,7 +15,6 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
@@ -36,7 +35,7 @@ type ownerHub struct {
 func newOwnerHub(t *testing.T, tabbed bool) *ownerHub {
 	t.Helper()
 	cs := newTestChatStore(t)
-	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, cs.Dir()), testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tab store: %v", err)
 	}
@@ -868,7 +867,7 @@ func TestCloseOwner_PendingReloadClosesAndTheNextOpenLoads(t *testing.T) {
 func TestCloseOwner_AStepMessageReachesItsParentAfterAPendingReload(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), settings.DefaultHistoryWindow)
+		st, err := tabs.NewStore(t.Context(), testsupport.ChatDB(t, t.TempDir()), testHistoryWindow)
 		if err != nil {
 			t.Fatalf("Setup: tab store: %v", err)
 		}

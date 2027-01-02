@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/procgroup"
 	"golang.org/x/sys/unix"
 )
@@ -42,7 +43,7 @@ var ErrNotARepo = errors.New("not a git repository")
 // Work-tree files are shown as stored on disk, before git's clean conversion (eol, autocrlf, filter drivers). git
 // gets descriptors opened through root as GIT_WORK_TREE, GIT_DIR and GIT_COMMON_DIR, which outrank core.worktree, so
 // no swapped component, outside .git or core.worktree can point it elsewhere. envAllow is WithEnvAllow's.
-func WorkingDiff(ctx context.Context, root *os.Root, name string, envAllow map[string]struct{}, maxBytes int, hides func(path string) bool, refusesDir func(fd int) bool) (staged, unstaged string, err error) {
+func WorkingDiff(ctx context.Context, root *os.Root, name string, envAllow kirorelease.EnvAllow, maxBytes int, hides func(path string) bool, refusesDir func(fd int) bool) (staged, unstaged string, err error) {
 	if ctx.Err() != nil {
 		return "", "", ErrNotARepo
 	}

@@ -1,0 +1,281 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/marotte/internal/marotte"
+)
+
+type answer struct {
+	Value    map[string]any `json:"value"`
+	Tag      string         `json:"tag"`
+	Code     string         `json:"code"`
+	Reason   string         `json:"reason"`
+	Fields   json.RawMessage
+	Warnings []struct {
+		Code, Field string
+		Count       int
+		OldestAt    time.Time `json:"oldest_at"`
+	}
+	Waits     []settingsapi.Effect
+	Sections  json.RawMessage
+	Confirmed bool
+	Items     []struct {
+		By, Section string
+		Fields      []string
+	}
+}
+
+// call sends one to s, from marotte's page or from a program.
+func call(t *testing.T, s *Store, page bool, method, path, tag, body string) (int, answer, string) {
+	t.Helper()
+	h, err := s.Handler(sealed.New([32]byte{1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), method, "/api/settings/"+path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	if body == "" {
+		r.Header.Del("Content-Type")
+	}
+	if page {
+		r.Header.Set("Origin", "http://marotte.test")
+	}
+	if tag != "" {
+		r.Header.Set("If-Match", `"`+tag+`"`)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	var a answer
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &a); err != nil {
+			t.Fatalf("%s %s = %d %s: %v", method, path, rec.Code, rec.Body, err)
+		}
+	}
+	return rec.Code, a, rec.Body.String()
+}
+
+func tagOf(t *testing.T, s *Store, path string) string {
+	t.Helper()
+	status, a, body := call(t, s, true, http.MethodGet, path, "", "")
+	if status != http.StatusOK || a.Tag == "" {
+		t.Fatalf("GET %s = %d %s", path, status, body)
+	}
+	return a.Tag
+}
+
+func confirm(t *testing.T, s *Store) {
+	t.Helper()
+	if status, _, body := call(t, s, true, http.MethodPost, "confirm", tagOf(t, s, "sections"), ""); status != http.StatusNoContent {
+		t.Fatalf("confirm = %d %s", status, body)
+	}
+}
+
+// A section is saved whole, by its own call or by a PATCH, and both go by the same values at once.
+func TestCalls_SaveWhatAPatchReads(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	for _, sec := range all.Names() {
+		status, a, body := call(t, s, false, http.MethodGet, sec, "", "")
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", sec, status, body)
+		}
+		whole, err := json.Marshal(map[string]any{"value": a.Value})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, _, body := call(t, s, true, http.MethodPut, sec, a.Tag, string(whole)); status != http.StatusOK {
+			t.Errorf("PUT %s with what it answered = %d %s", sec, status, body)
+		}
+	}
+	s.TakeLanded()
+
+	mustPatch(t, s, `{"debug_logs": true}`)
+	_, a, _ := call(t, s, false, http.MethodGet, "app", "", "")
+	a.Value["interrupt_mode"] = "queue"
+	whole, _ := json.Marshal(map[string]any{"value": a.Value})
+	if status, _, body := call(t, s, false, http.MethodPut, "app", a.Tag, string(whole)); status != http.StatusOK {
+		t.Fatalf("PUT app = %d %s", status, body)
+	}
+	if v := s.Now(); !v.DebugLogs || v.InterruptMode != "queue" {
+		t.Errorf("after a PATCH and a PUT: debug_logs %v, interrupt_mode %q", v.DebugLogs, v.InterruptMode)
+	}
+	if changed, saved := s.TakeLanded(); !saved || !slices.Equal(changed, []string{"interrupt_mode"}) {
+		t.Errorf("TakeLanded = %v, %v; want interrupt_mode", changed, saved)
+	}
+	if _, saved := s.TakeLanded(); saved {
+		t.Error("TakeLanded says it twice")
+	}
+	other := strings.Replace(string(whole), `"debug_logs":true`, `"debug_logs":false`, 1)
+	if status, a, _ := call(t, s, false, http.MethodPut, "app", a.Tag, other); status != http.StatusPreconditionFailed || a.Code != "stale_version" {
+		t.Errorf("PUT under an old tag = %d %s", status, a.Code)
+	}
+	_, a, body := call(t, s, false, http.MethodGet, "changes", "", "")
+	if len(a.Items) == 0 || a.Items[0].By != ByProgram || a.Items[0].Section != "app" || !slices.Equal(a.Items[0].Fields, []string{"interrupt_mode"}) {
+		t.Errorf("changes = %s", body)
+	}
+}
+
+// What PATCH refuses a program, these calls refuse as well.
+func TestCalls_WhatTakesAPerson(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
+	_, sec, _ := call(t, s, false, http.MethodGet, "security", "", "")
+	sec.Value["workspace_trust"] = "untrusted"
+	whole, _ := json.Marshal(map[string]any{"value": sec.Value})
+	for name, c := range map[string]struct{ method, path, tag, body string }{
+		"the security settings": {http.MethodPut, "security", sec.Tag, string(whole)},
+		"a yes":                 {http.MethodPost, "confirm", tagOf(t, s, "sections"), ""},
+	} {
+		if status, a, body := call(t, s, false, c.method, c.path, c.tag, c.body); status != http.StatusForbidden {
+			t.Errorf("%s from a program = %d %s (%s)", name, status, a.Code, body)
+		}
+	}
+	if s.Effective().Confirmed || s.Chosen().WorkspaceTrust != "trusted" {
+		t.Errorf("a program's calls did something: confirmed %v, trust %q", s.Effective().Confirmed, s.Chosen().WorkspaceTrust)
+	}
+	if status, _, body := call(t, s, true, http.MethodPut, "security", sec.Tag, string(whole)); status != http.StatusOK || s.Now().WorkspaceTrust != "untrusted" {
+		t.Errorf("a person's save = %d %s", status, body)
+	}
+}
+
+// There is no sign-in yet by which somebody who is not on marotte's page could show that they are a person.
+func TestCalls_NoFileOfSettingsGoesOutOrIn(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	for path, method := range map[string]string{"export": http.MethodGet, "import": http.MethodPost, "import/check": http.MethodPost} {
+		for _, page := range []bool{true, false} {
+			if status, _, body := call(t, s, page, method, path, "", ""); status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+				t.Errorf("%s %s, from the page %v = %d %s, want it not served", method, path, page, status, body)
+			}
+		}
+	}
+}
+
+// At 0 nothing goes by its age: what was closed under "for ever" lies there still.
+func TestShortens_IsWhereMoreGoesByAgeThanBefore(t *testing.T) {
+	for _, tc := range []struct {
+		was, now int
+		want     bool
+	}{
+		{-1, 0, true},
+		{-1, 7, true},
+		{0, 7, true},
+		{30, 7, true},
+		{7, 0, true},
+		{7, 30, false},
+		{7, 7, false},
+		{0, 0, false},
+		{-1, -1, false},
+		{0, -1, false},
+		{7, -1, false},
+	} {
+		if got := len(shortens(marotte.ChatSettings{ChatRetentionDays: tc.was}, marotte.ChatSettings{ChatRetentionDays: tc.now})) > 0; got != tc.want {
+			t.Errorf("%d to %d days = %v, want %v", tc.was, tc.now, got, tc.want)
+		}
+	}
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, s, `{"chat_retention_days": -1}`)
+	mustPatch(t, s, `{"chat_retention_days": 0}`)
+	s.file.(openFile).run(t, "delete from settingsapi_shorter")
+	mustPatch(t, s, `{"chat_retention_days": 7}`)
+	if _, ok := s.DaysKept(t.Context()); ok {
+		t.Error("from 0 to 7 days there is no day to think again")
+	}
+}
+
+// The question says that nothing is deleted before tomorrow, so nothing is.
+func TestMayDelete_NothingGoesForADayAfterAYes(t *testing.T) {
+	f := newFile(t)
+	s := Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+	confirm(t, s)
+	if _, days := s.DaysKept(t.Context()); days || s.PrunesStepLogs(t.Context()) || s.MayDelete(t.Context()) || !s.Now().NightlyBackup {
+		t.Errorf("right after the yes: by days %v, step logs %v, an old backup %v; want none, and a backup made", days, s.PrunesStepLogs(t.Context()), s.MayDelete(t.Context()))
+	}
+	f.run(t, "update settingsapi_shorter set again_at = saved_at - 86400000, saved_at = saved_at - 172800000")
+	if _, days := s.DaysKept(t.Context()); !days || !s.PrunesStepLogs(t.Context()) || !s.MayDelete(t.Context()) {
+		t.Errorf("a day later: by days %v, step logs %v, an old backup %v; want all", days, s.PrunesStepLogs(t.Context()), s.MayDelete(t.Context()))
+	}
+}
+
+// Whoever types a smaller number has a day to set it right, whichever way it was saved.
+func TestDaysKept_ShorterDeletesNothingForADay(t *testing.T) {
+	for name, save := range map[string]func(*Store){
+		"a PATCH": func(s *Store) { mustPatch(t, s, `{"chat_retention_days": 3}`) },
+		"a call": func(s *Store) {
+			_, a, _ := call(t, s, false, http.MethodGet, "chats", "", "")
+			a.Value["chat_retention_days"] = 3
+			whole, _ := json.Marshal(map[string]any{"value": a.Value})
+			if status, _, body := call(t, s, false, http.MethodPut, "chats", a.Tag, string(whole)); status != http.StatusOK {
+				t.Fatalf("PUT chats = %d %s", status, body)
+			}
+		},
+	} {
+		f := newFile(t)
+		s := Open(t.Context(), f, AgentDirs{}, Past{})
+		mustPatch(t, s, `{"chat_retention_days": 30}`)
+		if _, ok := s.DaysKept(t.Context()); !ok {
+			t.Errorf("%s: more days than before spare something", name)
+		}
+		save(s)
+		for when, s := range map[string]*Store{"at once": s, "at the next start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
+			if days, ok := s.DaysKept(t.Context()); ok || days != 3 {
+				t.Errorf("%s, %s: DaysKept = %d, %v; want nothing deleted yet", name, when, days, ok)
+			}
+		}
+		f.run(t, "update settingsapi_shorter set saved_at = saved_at - 86400000")
+		s = Open(t.Context(), f, AgentDirs{}, Past{HasData: true})
+		if days, ok := s.DaysKept(t.Context()); ok {
+			t.Errorf("%s, at a start a day later: DaysKept = %d, %v; want one more day, since marotte can have been off", name, days, ok)
+		}
+		f.run(t, "update settingsapi_shorter set again_at = again_at - 86400000")
+		for when, s := range map[string]*Store{"while marotte runs": s, "at a start": Open(t.Context(), f, AgentDirs{}, Past{HasData: true})} {
+			if days, ok := s.DaysKept(t.Context()); !ok || days != 3 {
+				t.Errorf("%s, a day later %s: DaysKept = %d, %v; want 3 days in force", name, when, days, ok)
+			}
+		}
+	}
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	mustPatch(t, s, `{"chat_retention_days": 0}`)
+	if s.KeepsClosed() {
+		t.Error("a chat that a person closes with 0 days stays")
+	}
+}
+
+func TestCalls_TheCheckSaysWhatFewerDaysDelete(t *testing.T) {
+	s := Open(t.Context(), newFile(t), AgentDirs{}, Past{})
+	oldest := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	s.CountsLosses(func(_ context.Context, days int) (settingsapi.Loss, error) {
+		return settingsapi.Loss{Count: 200 + days, OldestAt: oldest}, nil
+	})
+	_, a, _ := call(t, s, false, http.MethodGet, "chats", "", "")
+	same, _ := json.Marshal(map[string]any{"value": a.Value})
+	if _, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(same)); len(checked.Warnings) != 0 {
+		t.Errorf("the days of now delete something more: %s", body)
+	}
+	waiting := Open(t.Context(), newFile(t), AgentDirs{}, Past{HasData: true})
+	waiting.CountsLosses(s.losses)
+	if _, _, body := call(t, waiting, false, http.MethodGet, "sections", "", ""); !strings.Contains(body, `"deletes":[{"oldest_at":"2026-03-03T00:00:00Z","field":"chat_retention_days","count":207}]`) {
+		t.Errorf("the list before a yes = %s, want what the 7 days of now will delete", body)
+	}
+	waiting.CountsLosses(func(context.Context, int) (settingsapi.Loss, error) {
+		return settingsapi.Loss{}, errors.New("a made-up fault")
+	})
+	if _, _, body := call(t, waiting, false, http.MethodGet, "sections", "", ""); !strings.Contains(body, `"field":"chat_retention_days","count":2147483647}]`) {
+		t.Errorf("the list where nobody could count = %s, want it to say so", body)
+	}
+	confirm(t, waiting) // a person can say yes all the same
+	a.Value["chat_retention_days"] = 3
+	whole, _ := json.Marshal(map[string]any{"value": a.Value})
+	status, checked, body := call(t, s, false, http.MethodPost, "chats/check", "", string(whole))
+	if status != http.StatusOK || len(checked.Warnings) != 1 || checked.Warnings[0].Code != "save_deletes" || checked.Warnings[0].Count != 203 || !checked.Warnings[0].OldestAt.Equal(oldest) {
+		t.Errorf("check = %d %s; want one warning of 203 since March", status, body)
+	}
+}

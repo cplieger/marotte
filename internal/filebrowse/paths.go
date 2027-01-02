@@ -175,39 +175,6 @@ func resolveRealPath(clean string) (string, error) {
 	}
 }
 
-// ParseBrowseRoots normalises a colon-separated MAROTTE_BROWSE_ROOTS list (PATH-style) into
-// cleaned absolute directories, each labelled by its one-based position in raw; a duplicate
-// collapses into its first entry. Each relative entry, "/" and kernel tree is reported in invalid by its
-// position and reason, never its text, so a caller can log it without echoing an operator value.
-func ParseBrowseRoots(raw string) (roots []Root, invalid []string) {
-	seen := make(map[string]bool)
-	for i, entry := range strings.Split(raw, ":") {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			continue
-		}
-		if !filepath.IsAbs(entry) {
-			invalid = append(invalid, fmt.Sprintf("%d (not absolute)", i+1))
-			continue
-		}
-		clean := filepath.Clean(entry)
-		if clean == "/" {
-			invalid = append(invalid, fmt.Sprintf("%d (root grant defeats the allow-list)", i+1))
-			continue
-		}
-		if underKernelTree(clean) {
-			invalid = append(invalid, fmt.Sprintf("%d (%s)", i+1, errKernelTree))
-			continue
-		}
-		if seen[clean] {
-			continue
-		}
-		seen[clean] = true
-		roots = append(roots, Root{Dir: clean, Label: fmt.Sprintf("MAROTTE_BROWSE_ROOTS entry %d", i+1)})
-	}
-	return roots, invalid
-}
-
 const errKernelTree = "kernel trees cannot be browsed"
 
 // underKernelTree reports whether clean is, or resolves to, /proc, /sys, /dev or a path under them: a
@@ -286,6 +253,21 @@ func resolveGrant(r Root) (string, error) {
 		return "", fmt.Errorf("%s: resolves to / or to a path that is not valid UTF-8, which cannot be a root", r.Label)
 	}
 	return resolved, nil
+}
+
+// CheckRoot says why r would show nothing: it cannot be opened as a root, or all of it is on the deny list.
+func (s Sensitive) CheckRoot(r Root) error {
+	mounts, errs := openMounts([]Root{r})
+	for _, m := range mounts {
+		_ = m.root.Close()
+	}
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	if s.Blocks(filepath.Join(mounts[0].dir, "x")) {
+		return fmt.Errorf("%s: marotte keeps this folder out of the file browser, because sign-ins and keys lie there", r.Label)
+	}
+	return nil
 }
 
 // mountResolved runs between a grant's resolution and its open. A var for tests, which swap a

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
@@ -318,6 +319,9 @@ func (p *PRStatusPoller) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-beat.Tick(ctx):
+			beat.Turned(ctx)
+			continue
 		case <-t.C:
 		case <-p.cycles.wake:
 		case <-p.viewers.arrived:
@@ -329,6 +333,7 @@ func (p *PRStatusPoller) Run(ctx context.Context) {
 			}
 		}
 		p.sweep(ctx)
+		beat.Turned(ctx)
 		last = time.Now()
 		t.Reset(p.nextDelay())
 	}

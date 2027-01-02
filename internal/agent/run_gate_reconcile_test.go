@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +12,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 )
@@ -24,7 +22,7 @@ import (
 func TestSignInGate_AGateFlapDuringAReleasesRetryWakesItsOneRelease(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		g := newGateRun(t, signedInDisk(), withReleaseRetryBase(time.Hour))
+		g := newGateRun(t, signedInDB(t), withReleaseRetryBase(time.Hour))
 		g.br.setCallResult(methodKiroWorkflowInspect, heldInspect(t, signInHoldReason))
 		g.br.setCallErr(methodKiroWorkflowResume, errors.New("engine busy"))
 		// The boot's release starts its wait only once the edge's finder claimed the run, so the claim meets the live
@@ -94,7 +92,7 @@ func (g *gateRun) lapseVault(t *testing.T) {
 // new release, which claims a second.
 func TestSignInGate_AReleaseThatMeetsTheClosedGateResumesOnTheNextEdgeOnItsOneHeal(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, signedInDisk(), fastGateRetries())
+	g := newGateRun(t, signedInDB(t), fastGateRetries())
 	g.br.setCallResult(methodKiroWorkflowInspect, heldInspect(t, signInHoldReason))
 	verbs := g.watchVerbs(t)
 	failFirst(g.br, methodKiroWorkflowResume, 1)
@@ -120,19 +118,12 @@ func TestSignInGate_AReleaseThatMeetsTheClosedGateResumesOnTheNextEdgeOnItsOneHe
 	}
 }
 
-// signedInDisk holds a signin.json the vault reads signed in at boot.
-func signedInDisk() *filemodetest.Disk {
-	d := filemodetest.NewDisk()
-	d.WriteFile(filepath.Join(vaultDir, "signin.json"), []byte(signedInAtBoot), 0o600)
-	return d
-}
-
 // A release that spends its tries after it refused a later opening edge's claim serves that edge with fresh tries:
 // the refused claim started no release of its own, so ending there would leave the run held until a further sign-in.
 // The edge's tries lose two writes more, which only fresh tries outlast.
 func TestSignInGate_AReleaseThatSpendsItsTriesServesTheEdgeItRefused(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+	g := newGateRun(t, noSignInDB(t), fastGateRetries())
 	verbs := g.watchVerbs(t)
 	failFirst(g.br, methodKiroWorkflowResume, maxReleaseAttempts+2)
 	// The heal's own read holds it; the release's last try is the read after its others.
@@ -169,7 +160,7 @@ func TestSignInGate_AReleaseThatSpendsItsTriesServesTheEdgeItRefused(t *testing.
 // further sign-in. The new pause is healed on a heal of its own.
 func TestSignInGate_AReleaseThatResumesTheRunServesALaterEdgeItRefused(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, signedInDisk())
+	g := newGateRun(t, signedInDB(t))
 	k := &kasRun{
 		id: gateRunID, parent: parkSession,
 		onWriteFault: func(writeFault) {}, onEntryRead: func() {}, onFlapWrite: func() {},
@@ -443,7 +434,7 @@ func withReleaseRetryBase(d time.Duration) Option {
 // parks a step on a refused ask when a pause was requested first, and fails it permanently otherwise.
 func TestSignInGate_ARefusedAskIsAnsweredOnlyAfterTheRunningRunIsPaused(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.runningNow(t)
 	log := &eventLog{}
@@ -509,7 +500,7 @@ func TestSignInGate_ARefusedAskWaitsUntilTheRunningRunIsPaused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLogs(t)
-			g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+			g := newGateRun(t, noSignInDB(t), fastGateRetries())
 			g.signIn(t)
 			g.runningNow(t)
 			step := newStepAsk(g.watchVerbs(t))
@@ -551,7 +542,7 @@ func TestSignInGate_ARefusedAskWaitsUntilTheRunningRunIsPaused(t *testing.T) {
 // still run, so the refusal waits out the drain rather than failing the asking step.
 func TestSignInGate_ARefusedAskWaitsOutTheEnginesRestart(t *testing.T) {
 	logs := captureLogs(t)
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.runningNow(t)
 	log := &eventLog{}
@@ -593,7 +584,7 @@ func TestSignInGate_ARefusedAskWaitsOutTheEnginesRestart(t *testing.T) {
 // A refused ask waiting between failed sweeps wakes on the sign-in, rather than at its next retry.
 func TestSignInGate_AHeldRefusalWakesOnTheSignIn(t *testing.T) {
 	logs := captureLogs(t)
-	g := newGateRun(t, filemodetest.NewDisk(), withSweepRetryBase(time.Hour))
+	g := newGateRun(t, noSignInDB(t), withSweepRetryBase(time.Hour))
 	g.signIn(t)
 	g.runningNow(t)
 	step := newStepAsk(g.watchVerbs(t))
@@ -621,7 +612,7 @@ func TestSignInGate_AHeldRefusalWakesOnTheSignIn(t *testing.T) {
 // ask would stall the start.
 func TestSignInGate_ARefusedAskWhileTheEngineStartsIsAnsweredAtOnce(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	src := fakeSourceOf(t, g.h)
 	starting := make(chan struct{})
 	hold := make(chan struct{})
@@ -657,7 +648,7 @@ func TestSignInGate_ARefusedAskWhileTheEngineStartsIsAnsweredAtOnce(t *testing.T
 // answered again from the signed-in vault rather than refused.
 func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.br.setCallResult(methodKiroWorkflowList, kasRuns(t,
 		map[string]any{"workflowId": gateRunID, "name": "x", "status": "running", "parentSessionId": parkSession},
@@ -704,7 +695,7 @@ func TestSignInGate_ARefusedAskIsAskedAgainWhenASignInLandsMidSweep(t *testing.T
 // spawned, its answer carries no credential, however late the answering goroutine runs.
 func TestHostCallback_AnAskAdmittedBeforeASpawnGetsNoCredential(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	answer, ok := g.h.hostCallbackNow(gateCallback)
 	if !ok {
@@ -723,7 +714,7 @@ func TestHostCallback_AnAskAdmittedBeforeASpawnGetsNoCredential(t *testing.T) {
 // own ask, and the old one is answered as replaced rather than with the sign-in that landed.
 func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	// The second running run makes the retry certain: its pause finds the gate open and ends the sweep on that edge.
 	g.br.setCallResult(methodKiroWorkflowList, kasRuns(t,
@@ -771,7 +762,7 @@ func TestSignInGate_ARetryAfterASpawnMidSweepGetsNoCredential(t *testing.T) {
 // and it is not asked again.
 func TestSignInGate_AReplacedEnginesRefusalPausesNoRun(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.runningNow(t)
 	log := &eventLog{}
 	g.slowPauses(t, log)
@@ -798,7 +789,7 @@ func TestSignInGate_AReplacedEnginesRefusalPausesNoRun(t *testing.T) {
 // unreachable reason, before the refusal; nothing launches; the next usable renewal resumes it.
 func TestSignInGate_AShortLeaseClosesTheGateUntilAUsableRenewal(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.runningNow(t)
 	log := &eventLog{}
@@ -858,7 +849,7 @@ func TestSignInGate_AVerbCrossingTheClosingEdgeLeavesNoRunRunning(t *testing.T) 
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newGateRun(t, filemodetest.NewDisk())
+			g := newGateRun(t, noSignInDB(t))
 			g.signIn(t)
 			g.br.setCallResult(methodKiroWorkflowNew, json.RawMessage(`{"workflowId":"wf_9"}`))
 			release := make(chan struct{})
@@ -914,7 +905,7 @@ func TestSignInGate_AVerbCrossingTheClosingEdgeLeavesNoRunRunning(t *testing.T) 
 // has no ask cell, whose own ordering (controlSerialized) would hide a missing one.
 func TestSignInGate_TheClosingPauseLandsAfterAnInFlightResume(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	g.h.runs.asks.mu.Lock()
 	delete(g.h.runs.asks.cells, gateRunID)
@@ -962,7 +953,7 @@ func TestSignInGate_TheClosingPauseLandsAfterAnInFlightResume(t *testing.T) {
 // no opening edge resumes it then: the pause, once taken with the gate open, is resumed.
 func TestSignInGate_APauseTakenAfterTheGateOpenedIsResumed(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+	g := newGateRun(t, noSignInDB(t), fastGateRetries())
 	g.signIn(t)
 	g.awaitEdgeFinder(t)
 	g.runningNow(t)
@@ -1015,7 +1006,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 		{name: "the pause fails", method: methodKiroWorkflowPause},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+			g := newGateRun(t, noSignInDB(t), fastGateRetries())
 			g.signIn(t)
 			g.awaitEdgeFinder(t)
 			before := g.br.callCount(tc.method)
@@ -1038,7 +1029,7 @@ func TestSignInGate_TheClosingSweepRetriesUntilTheRunIsPaused(t *testing.T) {
 
 	t.Run("it gives up loudly", func(t *testing.T) {
 		logs := captureLogs(t)
-		g := newGateRun(t, filemodetest.NewDisk(), fastGateRetries())
+		g := newGateRun(t, noSignInDB(t), fastGateRetries())
 		g.signIn(t)
 		g.awaitEdgeFinder(t)
 		before := g.br.callCount(methodKiroWorkflowList)
@@ -1126,7 +1117,7 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 		return n
 	}
 	t.Run("the person's pause landed before the sweep read the run", func(t *testing.T) {
-		g := newGateRun(t, filemodetest.NewDisk())
+		g := newGateRun(t, noSignInDB(t))
 		g.signIn(t)
 		g.runningNow(t)
 		verbs := g.kasPauses(t, 0)
@@ -1143,7 +1134,7 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 		awaitResumes(t, &verbs.resumes, 0)
 	})
 	t.Run("the person's pause in flight when the sweep reached the run", func(t *testing.T) {
-		g := newGateRun(t, filemodetest.NewDisk())
+		g := newGateRun(t, noSignInDB(t))
 		g.signIn(t)
 		g.runningNow(t)
 		verbs := g.kasPauses(t, 100*time.Millisecond)
@@ -1163,7 +1154,7 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 		awaitResumes(t, &verbs.resumes, 0)
 	})
 	t.Run("the person's pause pending on a step still running", func(t *testing.T) {
-		g := newGateRun(t, filemodetest.NewDisk())
+		g := newGateRun(t, noSignInDB(t))
 		g.signIn(t)
 		g.runningNow(t)
 		verbs := g.kasPauses(t, 0)
@@ -1178,7 +1169,7 @@ func TestSignInGate_APersonsPauseOutlivesTheGatesSweep(t *testing.T) {
 		}
 	})
 	t.Run("the gate's pause landed first", func(t *testing.T) {
-		g := newGateRun(t, filemodetest.NewDisk())
+		g := newGateRun(t, noSignInDB(t))
 		g.signIn(t)
 		g.runningNow(t)
 		verbs := g.kasPauses(t, 0)
@@ -1235,7 +1226,7 @@ func TestSignInGate_TheSweepPausesOnlyARunItReadRunning(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			g := newGateRun(t, filemodetest.NewDisk())
+			g := newGateRun(t, noSignInDB(t))
 			g.listed(marotte.RunStatusRunning)
 			tc.set(g)
 			pauses := g.br.callCount(methodKiroWorkflowPause)
@@ -1255,7 +1246,7 @@ func TestSignInGate_TheSweepPausesOnlyARunItReadRunning(t *testing.T) {
 // that successor's lane attached, it is answered as replaced, and the successor's own ask gets the credential.
 func TestHostCallback_AnAskQueuedAcrossASpawnIsReplaced(t *testing.T) {
 	t.Parallel()
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	g.signIn(t)
 	_, gen := g.h.engine.current()
 	g.h.signin.engineAttached(gen)

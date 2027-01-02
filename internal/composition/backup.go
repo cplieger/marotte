@@ -10,19 +10,31 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+	_ "time/tzdata" // for the time zone in the settings, whatever the image has
 
 	"github.com/cplieger/go/core/envx"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storecmd"
+	"github.com/cplieger/go/storewire/settingsapi"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/push"
+	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/specapproval"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
+
+// setupParts are the tables in marotte.db.
+var setupParts = slices.Concat(settings.Parts, []sqlitestore.Part{forges.Part, specapproval.Part, agePart, signin.Part, secretstore.Part, push.Part})
 
 // StoreCommand is the subcommand a person uses on the server while marotte is stopped: it checks the chats, makes a
 // backup and brings one back.
@@ -33,7 +45,7 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 	slog.SetLogLoggerLevel(slog.LevelWarn) // a person reads this
 	configDir := resolveBootPaths(envx.Source{}).configDir
 	if len(args) > 0 && slices.Contains([]string{"backup", "restore", "back", "reset"}, args[0]) {
-		keepMemoriesOfToday(ctx, configDir)
+		beforeStoreCommand(ctx, configDir)
 	}
 	if len(args) > 0 && slices.Contains([]string{"restore", "back", "reset"}, args[0]) {
 		if err := store.Remade(ctx, configDir); err != nil {
@@ -41,23 +53,28 @@ func RunStore(ctx context.Context, args []string, out, errs io.Writer) int {
 			return 1
 		}
 	}
-	return storecmd.Run(ctx, store.BackupConfig(configDir, version.Build, forges.Part), args, out, errs)
+	c := store.BackupConfig(configDir, version.Build, setupParts...)
+	c.Settings = settings.ByFile()
+	return storecmd.Run(ctx, c, args, out, errs)
 }
 
-// keepMemoriesOfToday puts what the Bots remember into the database before the command copies it or sets it aside, so
+// beforeStoreCommand puts what the Bots remember into the database before the command copies it or sets it aside, so
 // the backup, or going back, brings that too. One this version would update first is left alone, or the version from
 // before could not go back to it. One that does not open is set aside as it is: then the files alone hold the memories,
 // and a restore keeps those beside its own.
-func keepMemoriesOfToday(ctx context.Context, configDir string) {
-	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, forges.Part).Store)
+func beforeStoreCommand(ctx context.Context, configDir string) {
+	all, err := sqlitestore.Examine(ctx, store.BackupConfig(configDir, version.Build, setupParts...).Store)
 	if err != nil || slices.ContainsFunc(all, func(x sqlitestore.Examined) bool { return x.Err != nil || x.Behind }) {
 		return // the command says what is wrong
 	}
-	db, err := store.Open(ctx, configDir, version.Build, forges.Part)
+	db, err := store.Open(ctx, configDir, version.Build, setupParts...)
 	if err != nil {
 		return
 	}
 	defer func() { _ = db.Close(ctx) }()
+	if db.Lost() {
+		return // it is empty
+	}
 	if err = db.Err(); err == nil {
 		var chats *chat.Store
 		if chats, err = chat.NewStore(db, chatsDir(configDir)); err == nil {
@@ -97,18 +114,17 @@ func keepMemories(ctx context.Context, db *store.DB, chats *chat.Store) error {
 	return db.PutMemories(ctx, all, unread)
 }
 
-// backupHour is when the nightly backup is due, by the clock of the container.
-const backupHour = 2
-
 // chatBackups are the backups of the chats while marotte runs.
 type chatBackups struct {
 	*backup.Backups
-	// on reads the switch in Settings.
-	on func(context.Context) bool
+	// kept is settings.Store.Backups.
+	kept func(context.Context) (hour, nightly, byHand int)
+	// zone is the time zone of the hour, nil for the clock of the container.
+	zone func() *time.Location
 }
 
-func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bool, keyID func() string) (*chatBackups, error) {
-	c := &chatBackups{on: on}
+func newChatBackups(db *store.DB, chats *chat.Store, kept func(context.Context) (hour, nightly, byHand int), zone func() *time.Location, keyID func() string) (*chatBackups, error) {
+	c := &chatBackups{kept: kept, zone: zone}
 	var err error
 	c.Backups, err = db.Backups(func(ctx context.Context) error { return keepMemories(ctx, db, chats) }, keyID)
 	return c, err
@@ -116,26 +132,44 @@ func newChatBackups(db *store.DB, chats *chat.Store, on func(context.Context) bo
 
 // run makes the nightly ones until ctx ends.
 func (c *chatBackups) run(ctx context.Context) {
-	c.Nights(ctx, func() (int, *time.Location) { return c.hour(ctx), nil })
+	c.Nights(ctx, func() (int, *time.Location) {
+		beat.Turned(ctx)
+		return c.hour(ctx), c.zone()
+	})
 }
 
-// hour is when the nightly one is due. run asks at least once an hour, and that alone takes the switch over.
+// wrong is what is wrong with them.
+func (c *chatBackups) wrong(ctx context.Context) ([]health.Condition, []string, error) {
+	return c.stands(ctx).Conditions, nil, nil
+}
+
+// hour is when the nightly one is due. run asks at least once an hour, and that alone takes the settings over.
 func (c *chatBackups) hour(ctx context.Context) int {
-	if err := c.SetKeep(store.BackupsKept(c.on(ctx))); err != nil {
-		slog.Error("backup: the switch for the nightly one was not taken over", "error", err)
+	hour, nightly, byHand := c.kept(ctx)
+	if err := c.SetKeep(store.BackupsKept(nightly, byHand)); err != nil {
+		slog.Error("backup: the settings were not taken over", "error", err)
 	}
-	return backupHour
+	return hour
 }
 
-// failing reports that the last night has no good backup.
-func (c *chatBackups) failing() bool {
-	return slices.ContainsFunc(c.stands(context.Background()).Conditions, func(code string) bool { return code != backup.CondOldStay })
+// tooMany counts the backups of the chats of a kind that go when keep stay.
+func (c *chatBackups) tooMany(ctx context.Context, kind string, keep int) (lost settingsapi.Loss, err error) {
+	folder, err := c.List(ctx)
+	if err != nil {
+		return lost, err
+	}
+	of := slices.DeleteFunc(folder.Backups, func(b backup.Backup) bool { return b.File != store.ChatsFile || string(b.Why) != kind })
+	slices.SortFunc(of, func(a, b backup.Backup) int { return b.Made.Compare(a.Made) })
+	for _, b := range of[min(keep, len(of)):] {
+		lose(&lost, b.Made)
+	}
+	return lost, nil
 }
 
 // stands is how the backups stand. Nothing is wrong once the switch is off, also before run has taken it over.
 func (c *chatBackups) stands(ctx context.Context) backup.State {
 	s := c.State(time.Now())
-	if len(s.Conditions) > 0 && !c.on(ctx) {
+	if _, nightly, _ := c.kept(ctx); nightly == 0 {
 		s.Conditions = nil
 	}
 	return s
@@ -146,7 +180,7 @@ func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
 	state := c.stands(ctx)
 	out := marotte.ChatBackups{Running: state.Running != nil}
 	if len(state.Conditions) > 0 {
-		out.Problem = state.Conditions[0]
+		out.Problem = state.Conditions[0].Code
 	}
 	folder, err := c.List(ctx)
 	if err != nil {
@@ -155,7 +189,7 @@ func (c *chatBackups) page(ctx context.Context) marotte.ChatBackups {
 		return out
 	}
 	out.Folder = folder.Dir
-	good := func(x backup.Backup) bool { return x.File == store.ChatsFile && x.Fits != backup.StoreDamaged }
+	good := func(x backup.Backup) bool { return x.File == store.ChatsFile && x.Fits == "" }
 	if i := slices.IndexFunc(folder.Backups, good); i >= 0 {
 		out.Last = &marotte.ChatBackup{MadeAt: folder.Backups[i].Made.UnixMilli(), Bytes: folder.Backups[i].Bytes}
 	}

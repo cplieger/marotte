@@ -20,7 +20,9 @@ export function ensurePageLine(): void {
   text.id = "page-line-text";
   const button = document.createElement("button");
   button.id = "page-line-btn";
-  made.append(text, button);
+  const second = document.createElement("button");
+  second.id = "page-line-second";
+  made.append(text, button, second);
   document.body.appendChild(made);
 }
 

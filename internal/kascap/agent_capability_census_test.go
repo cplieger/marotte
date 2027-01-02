@@ -70,6 +70,17 @@ var (
 	languageLabelRe   = shortRe(`(?m)^  \["([a-z-]+)", "[^"]+"\],$`)
 )
 
+// takes reports whether marotte saves value as key.
+func takes(t *testing.T, key string, value any) bool {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = settings.InMemory(settings.AgentDirs{}).Patch(t.Context(), settings.ByPage, map[string]json.RawMessage{key: raw})
+	return err == nil
+}
+
 // TestSessionToolSwitchesMatchTheBundle pins sessionTools' five members: KAS's SessionToolSwitch rows named
 // messaging, awareness, cloud, local and conductor, settings sessionToolsMessaging, sessionToolsAwareness,
 // sessionToolsCloud, sessionToolsLocal and sessionToolsConductor, all default off, as the Messages between chats, Search
@@ -80,9 +91,9 @@ func TestSessionToolSwitchesMatchTheBundle(t *testing.T) {
 		"cloud": "sessionToolsCloud", "local": "sessionToolsLocal", "conductor": "sessionToolsConductor",
 	}
 	defaults := map[string]bool{
-		"messaging": settings.EffectiveDefaults().ChatMessaging,
-		"awareness": settings.EffectiveDefaults().ChatAwareness,
-		"local":     settings.EffectiveDefaults().ChatLocalSessions,
+		"messaging": settings.InMemory(settings.AgentDirs{}).Now().ChatMessaging,
+		"awareness": settings.InMemory(settings.AgentDirs{}).Now().ChatAwareness,
+		"local":     settings.InMemory(settings.AgentDirs{}).Now().ChatLocalSessions,
 	}
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		classes := map[string]bool{}
@@ -155,8 +166,8 @@ func TestDeliveryLimitMatchesTheBundle(t *testing.T) {
 			}
 		}
 		for _, n := range []int{0, 1, 500, 501} {
-			if settings.ValidChatMessageDeliveryLimit(n) != (n >= 1 && n <= 500) {
-				t.Errorf("settings.ValidChatMessageDeliveryLimit(%d) disagrees with the bundle's 1..500", n)
+			if takes(t, settings.KeyChatMessageDeliveryLimit, n) != (n >= 1 && n <= 500) {
+				t.Errorf("whether chat_message_delivery_limit takes %d disagrees with the bundle's 1..500", n)
 			}
 		}
 	})
@@ -172,7 +183,7 @@ func TestCreatorEffortVocabularyMatchesTheBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, l := range levels {
-			if !settings.ValidWorkflowCreatorEffort(l) {
+			if !takes(t, settings.KeyWorkflowCreatorEffort, l) {
 				t.Errorf("kiro-cli's creator effort %q is not a value workflow_creator_effort accepts", l)
 			}
 		}
@@ -191,6 +202,7 @@ func TestCreatorEffortVocabularyMatchesTheBundle(t *testing.T) {
 // against the bundle's own list, since KAS ignores a value outside it and the session keeps its own, and the one
 // wire reader of settings.codeReview.launch the session doors send.
 func TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle(t *testing.T) {
+	defaults := settings.InMemory(settings.AgentDirs{}).Now()
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		ms := findAround(codeReviewLaunchRe, `="codeReviewLaunch",`, b.src)
 		if len(ms) != 1 {
@@ -203,8 +215,8 @@ func TestCensus_CodeReviewLaunchVocabularyMatchesTheBundle(t *testing.T) {
 		if got := settings.CodeReviewLaunches(); !slices.Equal(got, values) {
 			t.Errorf("code_review_launch accepts %v, kiro-cli's codeReviewLaunch offers %v", got, values)
 		}
-		if def := b.src[ms[0][4]:ms[0][5]]; def != settings.DefaultCodeReviewLaunch {
-			t.Errorf("kiro-cli's codeReviewLaunch default is %q, settings.DefaultCodeReviewLaunch %q", def, settings.DefaultCodeReviewLaunch)
+		if def := b.src[ms[0][4]:ms[0][5]]; def != defaults.CodeReviewLaunch {
+			t.Errorf("kiro-cli's codeReviewLaunch default is %q, marotte's %q", def, defaults.CodeReviewLaunch)
 		}
 		if len(findAround(codeReviewLaunchWireRe, `("codeReview","launch")`, b.src)) != 1 {
 			t.Error(`the bundle has no one wire reader <f>("codeReview","launch"); launch would ride a member KAS does not read`)
@@ -234,7 +246,7 @@ func TestBackgroundJobsAutoMoveMatchesTheBundle(t *testing.T) {
 			t.Errorf("found %d `autoMoveToBackground:<s>.autoMoveToBackgroundSetting!==!1` job shells, want 1 (kiro-cli's default on)", n)
 		}
 	})
-	if !settings.EffectiveDefaults().BackgroundJobsAutoMove {
+	if !settings.InMemory(settings.AgentDirs{}).Now().BackgroundJobsAutoMove {
 		t.Error("background_jobs_auto_move defaults off; kiro-cli's default is on")
 	}
 }
@@ -279,7 +291,7 @@ func TestInfraSafetyEnforceMatchesTheBundle(t *testing.T) {
 // members settings.knowledge carries on the initialize table, each default marotte withholds, the two index types
 // (accurate is best), and the empty include list KAS reads as including nothing, which is why marotte withholds one.
 func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
-	defaults := settings.EffectiveDefaults()
+	defaults := settings.InMemory(settings.AgentDirs{}).Now()
 	forEachBundle(t, func(t *testing.T, b bundle) {
 		members := map[string]string{}
 		for _, m := range findAround(knowledgeWireRe, `("knowledge","`, b.src) {
@@ -321,7 +333,7 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 			`\.overlap<` + jsIdent + `\.size\)`)
 		if len(findAround(schemaRe, schema+"=", b.src)) == 0 {
 			t.Errorf("the knowledgeChunking schema %s is no longer {size >= 64, overlap >= 0, overlap < size}, which "+
-				"settings.validKnowledgeChunking mirrors", schema)
+				"the rule of knowledge_chunking mirrors", schema)
 		}
 
 		ident := discoverOneAround(t, "knowledgeIndexType registry row", knowledgeIndexRowRe, `"knowledgeIndexType",`, b.src)
@@ -333,9 +345,8 @@ func TestKnowledgeTuningMatchesTheBundle(t *testing.T) {
 			t.Errorf("kiro-cli's knowledge index types are %v, want [fast best accurate]", types)
 		}
 		for _, v := range types {
-			if settings.ValidKnowledgeIndexType(v) == (v == "accurate") {
-				t.Errorf("settings.ValidKnowledgeIndexType(%q) = %v; marotte offers fast and best, never the legacy alias",
-					v, settings.ValidKnowledgeIndexType(v))
+			if takes(t, settings.KeyKnowledgeIndexType, v) == (v == "accurate") {
+				t.Errorf("knowledge_index_type is wrong about %q; marotte offers fast and best, never the legacy alias", v)
 			}
 		}
 		normalized := false

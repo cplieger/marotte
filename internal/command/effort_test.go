@@ -6,14 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/cplieger/go/core/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 func effortReq(t *testing.T, chatID marotte.ChatID, level string) *marotte.ClientCommand {
@@ -63,13 +60,6 @@ func seedChatOnModel(t *testing.T, store chatStore, id marotte.ChatID, model str
 		return true
 	}); err != nil {
 		t.Fatalf("seed %s: %v", id, err)
-	}
-}
-
-func writeConfig(t *testing.T, dir, body string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, settings.Filename), []byte(body), 0o600); err != nil {
-		t.Fatalf("seed config.json: %v", err)
 	}
 }
 

@@ -13,7 +13,7 @@ import type { SignInHealth } from "./wire/types.gen.js";
 export type IdentityVerdict = (
   | ({ state: "signed_in" } & SignedInAccount)
   | { state: "signed_out" }
-  | { state: "unavailable"; reason: string }
+  | { state: "unavailable"; reason: string; apiKey?: boolean }
 ) & {
   /** The sign-in's health as whoami reported it; null when it named none, absent on a verdict built locally. */
   health?: SignInHealth | null;
@@ -27,7 +27,7 @@ export interface SignedInAccount {
   region: string;
   /** The account's Kiro profile; empty for an account with none of its own. */
   profile: string;
-  /** KIRO_API_KEY signs the engine in, so marotte can neither sign in nor sign out. */
+  /** A saved API key signs in, not an account. */
   apiKey: boolean;
 }
 
@@ -59,7 +59,12 @@ export async function resolveIdentity(): Promise<IdentityVerdict> {
     case "signed_out":
       return { state: "signed_out", health };
     case "unavailable":
-      return { state: "unavailable", reason: d.reason ?? REASON_UNREACHABLE, health };
+      return {
+        state: "unavailable",
+        reason: d.reason ?? REASON_UNREACHABLE,
+        health,
+        ...(d.apiKey === true ? { apiKey: true } : {}),
+      };
   }
 }
 

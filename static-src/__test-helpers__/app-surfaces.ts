@@ -2115,7 +2115,6 @@ export const SURFACES: readonly Surface[] = [
       '[data-settings-panel="general"] label.toggle',
       "#diagnostics-run",
       "#engine-restart",
-      "#settings-open-config",
     ],
     rows: [
       '[data-settings-panel="general"] .rf-select',

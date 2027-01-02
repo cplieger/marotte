@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/kasnode"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -401,4 +402,41 @@ func TestEngine_TheLauncherFallbackLineTurnsTheOptimizationsOff(t *testing.T) {
 				len(reason), strings.ContainsRune(reason, '\x1b'), logsafe.MaxFieldBytes)
 		}
 	})
+}
+
+// The launcher is what keeps the key from the agent's commands, so an engine with a key never starts without it.
+func TestProcessEnv_AnAPIKeyAlwaysRunsOnTheLauncher(t *testing.T) {
+	cli, _ := kasNodeFixture(t, kasnode.ValidatedNodeVersion)
+	key := kirorelease.KiroAPIKeyVar + "=made-up-key"
+	stock := []string{kasnode.NodePathVar + "=" + fakeLauncher, kasnode.LaunchVar + "=" + kasnode.Stock}
+	unreadable := filepath.Join(t.TempDir(), "kiro-cli")
+	for name, tc := range map[string]struct {
+		cli  string
+		on   bool
+		set  string
+		want []string
+	}{
+		"optimizations off":             {cli: cli, want: stock},
+		"a kiro-cli that names no node": {cli: unreadable, on: true, want: stock},
+		"a node of the container":       {cli: cli, on: true, set: kasnode.NodePathVar},
+		"a server of the container":     {cli: cli, set: serverPathVar},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if tc.set != "" {
+				t.Setenv(tc.set, "/elsewhere")
+			}
+			e := kasNodeEngine(t, tc.cli, tc.on)
+			e.extraEnv = []string{key}
+			env, err := e.processEnv()
+			if tc.want == nil {
+				if !errors.Is(err, errKeyUnguarded) {
+					t.Errorf("processEnv = %v, want the refusal", err)
+				}
+				return
+			}
+			if got := launcherEnv(env); err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("launcher variables = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
 }

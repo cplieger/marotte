@@ -44,7 +44,7 @@ func (c *countingTransport) count() int {
 // is a maps.Copy merge, so it patches this one kind and leaves the rest.
 func newCountingService(t *testing.T) (*Service, *countingTransport) {
 	t.Helper()
-	s := New(t.Context(), t.TempDir(), "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	t.Cleanup(s.Close)
 	rt := &countingTransport{}
 	s.client = &http.Client{Transport: rt, Timeout: 5 * time.Second}
@@ -125,7 +125,7 @@ func TestDebounceKey_GlobalSubjectIsExplicit(t *testing.T) {
 // TestPruneDebounce_DropsOnlyExpiredEntries keeps the map bounded without changing a
 // decision: an entry inside its window still suppresses, an expired one is gone.
 func TestPruneDebounce_DropsOnlyExpiredEntries(t *testing.T) {
-	s := New(t.Context(), t.TempDir(), "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	defer s.Close()
 
 	live := debounceKey(marotte.PushKindPRStatus, marotte.PRSubject("github:github.com", "a/b", 999))
@@ -158,7 +158,7 @@ func TestPruneDebounce_DropsOnlyExpiredEntries(t *testing.T) {
 // something the map is always allowed to exceed, which is not a bound anyone can
 // reason about in a process that runs for weeks.
 func TestPruneDebounce_EngagesAtTheHighWaterMark(t *testing.T) {
-	s := New(t.Context(), t.TempDir(), "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	defer s.Close()
 
 	s.mu.Lock()

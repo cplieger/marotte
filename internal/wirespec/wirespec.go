@@ -249,6 +249,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[marotte.CodeReferencesPayload](),
 	wiregen.TypeRef[marotte.ChatBackup](),
 	wiregen.TypeRef[marotte.ChatBackups](),
+	wiregen.TypeRef[marotte.Conditions](),
+	wiregen.TypeRef[marotte.KeyFile](),
 	wiregen.TypeRef[marotte.AccountUsageBreakdown](),
 	wiregen.TypeRef[marotte.AccountExtra](),
 	wiregen.TypeRef[marotte.AccountUsage](),
@@ -440,6 +442,8 @@ var wireTypes = []wiregen.Type{
 	wiregen.TypeRef[auth.LoginResponse](),
 	// POST /api/login/choice's body: the pick for one of whoami's loginChoices.
 	wiregen.TypeRef[auth.LoginChoiceRequest](),
+	// PUT /api/login/key's body: the API key that signs in.
+	wiregen.TypeRef[auth.APIKeyRequest](),
 	wiregen.TypeRef[auth.LoginOptions](),
 	// The search replies embed textsearch.Tally, which wiregen flattens, so
 	// `scanned`/`matched`/`truncated` are REQUIRED on every one.
@@ -495,6 +499,8 @@ var wireTypes = []wiregen.Type{
 // wording table must cover TOTALLY, so one generated union makes a missing arm a compile error in
 // both languages.
 var wireEnums = []wiregen.EnumRef{
+	wiregen.StringEnum[marotte.SettingsFault](),
+	wiregen.StringEnum[marotte.KeyFault](),
 	wiregen.StringEnum[marotte.ToolKind](),
 	wiregen.StringEnum[marotte.ToolStatus](),
 	// The load card's glyph is picked by it, so the icon table must be total.

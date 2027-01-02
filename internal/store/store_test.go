@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -85,7 +86,7 @@ where log = ? and turn in (select value from json_each(?)) and seq >= ? and id <
 func TestOpen_EveryChatOfTheFirstVersionCountsAsUsedAtTheUpdate(t *testing.T) {
 	dir := t.TempDir()
 	first := chatsPart
-	first.Steps, first.NoBackup = first.Steps[:1], nil
+	first.Steps, first.NoBackup, first.NotBack = first.Steps[:1], nil, nil
 	set, err := sqlitestore.Create(t.Context(), sqlitestore.Config{
 		Dir: filepath.Join(dir, DirName), Version: "test", Files: []sqlitestore.File{{Name: ChatsFile, Parts: []sqlitestore.Part{first}}},
 	})
@@ -442,6 +443,9 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 	d := open(t, dir)
 	chat(t, d, "c-1")
 	storetest.LoseTrack(t, d.chats.db, storetest.Stored)
+	if err := d.chats.db.Save(t.Context(), func(context.Context, *sqlitestore.Tx) error { return nil }); !errors.Is(err, sqlitestore.ErrUnknown) {
+		t.Fatalf("the save before = %v, want ErrUnknown", err)
+	}
 	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
 		t.Fatal(err)
 	}
@@ -450,6 +454,9 @@ func TestSave_ALostSaveThatCannotBeLookedUpShutsTheStore(t *testing.T) {
 
 	if !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
 		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable from both", err, d.Err())
+	}
+	if _, err := os.Stat(filepath.Join(dir, DirName)); !os.IsNotExist(err) {
+		t.Errorf("an empty store lies in the place of the one that is away (%v)", err)
 	}
 }
 
@@ -598,32 +605,88 @@ func TestMadeAt_StaysAcrossOpenings(t *testing.T) {
 	}
 }
 
-func TestOpen_ChatsThatAreMissingAreNotNew(t *testing.T) {
+// Chats that are gone must not read as an empty list, which would be every chat deleted: not at the first start after
+// the loss, and not at the next one, which finds the empty files of the one before.
+func TestOpen_ChatsThatAreGoneAreNotNew(t *testing.T) {
+	for _, sign := range []string{madeFile, keyPath, filepath.Join(BackupDir, "marotte-chats-20270101T000000Z.db")} {
+		t.Run(filepath.Base(sign), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := errors.Join(os.MkdirAll(filepath.Dir(filepath.Join(dir, sign)), 0o700), os.WriteFile(filepath.Join(dir, sign), []byte("SQLite format 3\x00"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				d := open(t, dir)
+				if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) || !d.Lost() {
+					t.Errorf("Heads = %v, Err = %v, lost %v; want the chats shut and the loss known", err, d.Err(), d.Lost())
+				}
+				if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
+					t.Errorf("PutHead = %v, want ErrUnavailable", err)
+				}
+				_ = d.Close(t.Context())
+			}
+
+			d, before := open(t, dir), time.Now().Add(-time.Second)
+			if text, left := d.LostText(t.Context()); !strings.Contains(text, "store restore") || len(left) != 1 || !strings.HasPrefix(filepath.Join(dir, sign), left[0]) {
+				t.Errorf("LostText = %q, left %q; want the command, and the place of %s", text, left, sign)
+			}
+			if err := d.StartFresh(t.Context()); err != nil || d.Lost() {
+				t.Fatalf("StartFresh = %v, still lost %v", err, d.Lost())
+			}
+			if err := d.StartFresh(t.Context()); !errors.Is(err, ErrNotLost) {
+				t.Errorf("a second StartFresh = %v, want ErrNotLost", err)
+			}
+			_ = d.Close(t.Context())
+			d = open(t, dir)
+			if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 0 || d.Lost() {
+				t.Errorf("after the choice: Heads = %v, %v, lost %v", heads, err, d.Lost())
+			}
+			if at, err := d.MadeAt(); err != nil || at.Before(before) {
+				t.Errorf("MadeAt = %v, %v; want the moment of the choice, since Kiro's sessions from before can be of the lost chats", at, err)
+			}
+		})
+	}
+}
+
+func TestOpen_WhatIsNoLoss(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600); err != nil { // of a version before the store
+		t.Fatal(err)
+	}
+	d := open(t, dir)
+	if err := d.Err(); err != nil || d.Lost() || !d.Created() {
+		t.Errorf("Err = %v, lost %v, created %v; want a new store", err, d.Lost(), d.Created())
+	}
+}
+
+// The disk was not mounted when marotte began, and is when a person presses "Start fresh" on the page from before.
+func TestStartFresh_LeavesDataThatIsBack(t *testing.T) {
 	dir := t.TempDir()
 	d := open(t, dir)
-	chat(t, d, "c-1")
-	if err := d.Close(t.Context()); err != nil {
+	if err := errors.Join(d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)), d.Close(t.Context())); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(dir, DirName)); err != nil {
+	live, away := filepath.Join(dir, DirName), filepath.Join(dir, "away")
+	if err := os.Rename(live, away); err != nil {
 		t.Fatal(err)
 	}
-
 	d = open(t, dir)
-	if _, err := d.Heads(t.Context()); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("Heads = %v, want ErrUnavailable: an empty list would read as every chat deleted", err)
+	made, err := os.ReadFile(filepath.Join(dir, madeFile))
+	if err != nil || !d.Lost() {
+		t.Fatalf("lost %v, %v; want a loss", d.Lost(), err)
 	}
-	if err := d.PutHead(t.Context(), "c-2", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) || !errors.Is(d.Err(), ErrUnavailable) {
-		t.Errorf("PutHead = %v, Err = %v; want ErrUnavailable", err, d.Err())
+	if err := errors.Join(os.Rename(live, filepath.Join(dir, "empty")), os.Rename(away, live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.StartFresh(t.Context()); !errors.Is(err, ErrBack) {
+		t.Errorf("StartFresh = %v, want ErrBack", err)
+	}
+	if now, err := os.ReadFile(filepath.Join(dir, madeFile)); err != nil || !bytes.Equal(now, made) {
+		t.Errorf("%s = %q, %v; want %q as before", madeFile, now, err, made)
 	}
 	_ = d.Close(t.Context())
-
-	if err := os.Remove(filepath.Join(dir, madeFile)); err != nil {
-		t.Fatal(err)
-	}
 	d = open(t, dir)
-	if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 0 {
-		t.Errorf("after the person's word to begin anew: Heads = %v, %v", heads, err)
+	if heads, err := d.Heads(t.Context()); err != nil || len(heads) != 1 || d.Lost() {
+		t.Errorf("after a restart: %d chats, %v, lost %v; want the one from before", len(heads), err, d.Lost())
 	}
 }
 
@@ -632,5 +695,37 @@ func TestOpen_ASecondProcessIsRefused(t *testing.T) {
 	open(t, dir)
 	if _, err := Open(t.Context(), dir, "test"); !errors.Is(err, sqlitestore.ErrLocked) {
 		t.Errorf("a second Open = %v, want ErrLocked", err)
+	}
+}
+
+func TestUnasked(t *testing.T) {
+	for name, row := range map[string]string{
+		"a chat":                  `insert into chats(id, head, updated_at) values('c-1', '{}', 1)`,
+		"a workflow's log, alone": `insert into logs(kind, owner) values('run', 'w-1')`,
+	} {
+		d := open(t, t.TempDir())
+		unasked := func() bool {
+			t.Helper()
+			is, err := d.Unasked(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return is
+		}
+		if unasked() {
+			t.Errorf("%s: an empty store has something to ask about", name)
+		}
+		if err := d.save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+			_, err := tx.ExecContext(ctx, row)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !unasked() {
+			t.Errorf("%s asks for nothing", name)
+		}
+		if err := d.Asked(t.Context()); err != nil || unasked() {
+			t.Errorf("%s: still not asked after Asked = %v", name, err)
+		}
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/translate"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
@@ -176,6 +176,25 @@ func TestRunList_TheContinuePassesTheModelGate(t *testing.T) {
 	w.at(75 * time.Second)
 	if e.state != marotte.RunStarting || !slices.Contains(checked, e.id) || !slices.Contains(started, e.id) {
 		t.Errorf("once the gate opened: %s, checked %v, started %v; want starting through the gate", e.state, checked, started)
+	}
+}
+
+// A continue waits for a person's yes to what marotte starts by itself, and goes on after it.
+func TestRunList_TheContinueWaitsForTheConfirmation(t *testing.T) {
+	t.Parallel()
+	w := throttledHead(t)
+	e := w.mustContinue(t)
+	held := true
+	w.continueHeld = func() bool { return held }
+	w.l.takeEffects()
+	w.at(time.Minute)
+	if e.state != marotte.RunPending || !w.l.fx.gateAt.Equal(contEpoch.Add(time.Minute+heldContinue)) {
+		t.Fatalf("before the yes: %s, taker armed for %v; want pending and a look %v later", e.state, w.l.fx.gateAt, heldContinue)
+	}
+	held = false
+	w.at(time.Minute + heldContinue)
+	if e.state != marotte.RunStarting {
+		t.Errorf("after it: %s, want starting", e.state)
 	}
 }
 
@@ -662,17 +681,17 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		}
 	})
 	t.Run("the switch is off", func(t *testing.T) {
-		dir := t.TempDir()
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed = %d, want 0", n)
 		}
 	})
 	t.Run("the switch is turned off while it waits", func(t *testing.T) {
-		dir := t.TempDir()
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		ids := listed(h)
 		if len(ids) != 1 {
@@ -692,7 +711,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 			return lc.kas.may().admit
 		})
 		joinInflight(h)
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
 		h.ReconcileSessionSettings(t.Context())
 		if n := continues(h); n != 0 {
 			t.Errorf("continues listed after the switch went off = %d, want 0", n)
@@ -705,8 +724,8 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		}
 	})
 	t.Run("the switch is turned off while a messaging push hangs", func(t *testing.T) {
-		dir := t.TempDir()
-		h, _, _ := newTestHub(t, WithConfigDir(dir))
+		set := testsupport.Settings(t, `{}`)
+		h, _, _ := newTestHub(t, WithSettings(set))
 		throttle(t, h, nil)
 		sb, err := h.coord.openReleased(t.Context(), "c1", "")
 		if err != nil {
@@ -726,7 +745,7 @@ func TestThrottledChatTurn_QueuesTheContinueUntilTheEngineEnds(t *testing.T) {
 		br.messagingHang = true
 		before := len(br.messagingEnsures)
 		br.mu.Unlock()
-		writeSetting(t, dir, settings.KeyRateLimitRetry, false)
+		writeSetting(t, set, "rate_limit_retry_enabled", false)
 		h.reconcileSessionSettings(t.Context(), "session settings", time.Now().Add(100*time.Millisecond))
 		br.mu.Lock()
 		br.messagingHang = false

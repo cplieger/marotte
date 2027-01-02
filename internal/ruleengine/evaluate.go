@@ -338,7 +338,7 @@ func evaluateNew(r *rule.Rule, evs []rule.QueuedEvent, bs botState, now time.Tim
 // own write.
 func (e *Engine) RunNow(ctx context.Context, chatID marotte.ChatID, ruleID, opID string) (command.RunNowAnswer, error) {
 	p := runNowPress{
-		rule: ruleID, op: opID, now: time.Now(),
+		rule: ruleID, op: opID, now: rule.Now(),
 		live: e.deps.TurnLive(chatID), waiting: e.deps.Waiting(chatID),
 	}
 	if _, err := e.deps.Store.Mutate(ctx, chatID, p.apply); err != nil {

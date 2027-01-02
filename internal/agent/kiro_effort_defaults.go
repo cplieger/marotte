@@ -16,7 +16,6 @@ import (
 	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 // kiroModelDefaultsKey is kiro-cli's saved per-model reasoning defaults: model id to an entry holding the effort
@@ -324,7 +323,7 @@ func (bc *bridgeCoordinator) RememberEffort(ctx context.Context, chatID marotte.
 	var message string
 	switch bc.lifecycle.effortDefaults.remember(ctx, bc.lifecycle.kiroModelDefaults, pick) {
 	case effortSaveWritten:
-		settings.Announce(ctx, bc.lifecycle.configDir, bc.broadcast)
+		bc.lifecycle.settings.Announce(ctx)
 		return
 	case effortSaveChatOnly:
 		message = "This chat uses " + string(level) + ". Kiro has no saved default for " + model +

@@ -4,21 +4,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
 	"github.com/cplieger/marotte/internal/steering"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The way an agent goes, with the guide's own examples: a rule tried, the Bot saved and started, and its first message
 // from the agent.
 func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, marotte.BotRoleID)
-	h, cs := botRuntimeWith(t, []Option{WithConfigDir(t.TempDir())}, br)
+	set := testsupport.Settings(t, `{"bots_by_agents_enabled": true}`)
+	h, cs := botRuntimeWith(t, []Option{WithSettings(set)}, br)
 	seedBotDraft(t, cs, "c-bot")
 	if _, err := cs.Mutate(t.Context(), "c-own", func(c *marotte.Chat, _ bool) bool {
 		c.Name, c.SecurityProfile = "Plan", policyfile.ProfileGuarded
@@ -26,20 +26,13 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	guide := steering.New(steering.Config{ConfigDir: h.lifecycle.configDir})
-	allow := func(on string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(h.lifecycle.configDir, "config.json"), []byte(`{"bots_by_agents_enabled":`+on+`}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	allow("true")
-	_, rest, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), "<<'JSON'\n")
+	guide := steering.New(steering.Config{BotsByAgents: func() bool { return set.Now().BotsByAgents }})
+	_, rest, _ := strings.Cut(guide.BotGuide("c-own"), "<<'JSON'\n")
 	try, rest, _ := strings.Cut(rest, "\nJSON\n")
 	_, rest, _ = strings.Cut(rest, "<<'JSON'\n")
 	save, _, _ := strings.Cut(rest, "\nJSON\n")
 	save = strings.ReplaceAll(save, "BOT_ID", "c-bot")
-	_, event, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), "such as an issue that opens:\n\n")
+	_, event, _ := strings.Cut(guide.BotGuide("c-own"), "such as an issue that opens:\n\n")
 	event, _, _ = strings.Cut(event, "\n")
 	save = strings.Replace(save, `}],"start"`, `},{"rule_id":"r2","spec":`+event+`}],"start"`, 1)
 	send := func() *httptest.ResponseRecorder {
@@ -50,11 +43,11 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 		h.handleCommand(rec, r)
 		return rec
 	}
-	allow("false")
+	testsupport.Set(t, set, `{"bots_by_agents_enabled": false}`)
 	if rec := send(); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "owner_only") {
 		t.Fatalf("with the switch off = %d %s, want 403 owner_only", rec.Code, rec.Body)
 	}
-	allow("true")
+	testsupport.Set(t, set, `{"bots_by_agents_enabled": true}`)
 	if rec := postJSONRoute(t, h, "/api/bots/c-bot/rules/test", json.RawMessage(try)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"fire"`) {
 		t.Fatalf("the rule tried = %d %s", rec.Code, rec.Body)
 	}
@@ -74,7 +67,7 @@ func TestBotSave_AnAgentStartsABotOnceThePersonAllowsIt(t *testing.T) {
 	}
 	c, _, _ := cs.Lookup(t.Context(), "c-bot")
 	for _, line := range []string{`{"type":"bot_set_paused"`, `{"type":"delete_chat"`} {
-		_, rest, _ := strings.Cut(guide.BotGuide(t.Context(), "c-own"), line)
+		_, rest, _ := strings.Cut(guide.BotGuide("c-own"), line)
 		rest, _, _ = strings.Cut(rest, "\n")
 		save = strings.NewReplacer("BOT_ID", "c-bot", "RECORD", string(c.Record)).Replace(line + rest)
 		if rec := send(); rec.Code != http.StatusOK {

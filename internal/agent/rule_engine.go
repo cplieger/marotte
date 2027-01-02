@@ -32,6 +32,7 @@ type ruleEngine interface {
 	ruleTaps
 	command.RuleEngine
 	Status(chatID marotte.ChatID) ruleengine.Status
+	ZoneMoved()
 }
 
 var _ ruleEngine = (*ruleengine.Engine)(nil)

@@ -363,7 +363,7 @@ func (s *BotSummary) schedule(r *rule.Rule, lastTurnEndedAt int64) {
 		if st.ArmedAt == 0 {
 			continue
 		}
-		if due, ok := rule.DueAt(t, &st, lastTurnEndedAt, time.Local); ok {
+		if due, ok := rule.DueAt(t, &st, lastTurnEndedAt, rule.Zone()); ok {
 			s.fold(t, due.UnixMilli(), r.Spec.Name)
 		}
 	}

@@ -833,6 +833,9 @@ type SubjectChangedPayload struct{}
 // MCPConfigChangedPayload is the payload for type="mcp_config_changed".
 type MCPConfigChangedPayload struct{}
 
+// ConditionsChangedPayload is the payload for type="conditions_changed".
+type ConditionsChangedPayload struct{}
+
 // MCPPoolChangedPayload is the payload for type="mcp_pool_changed".
 type MCPPoolChangedPayload struct{}
 
@@ -903,10 +906,9 @@ type ToolJobOutputPayload struct {
 	Lines []string `json:"lines"`
 }
 
-// SettingsUpdatedPayload is the payload for type="settings_updated": config.json's version
+// SettingsUpdatedPayload is the payload for type="settings_updated": the settings' version
 // (EffectiveSettings.SettingsEpoch and SettingsRevision) once the change it announces is stored.
-// settings.Update's events leave in version order; settings.Announce reports the version stored
-// now, which a config.json restored from outside can lower, so a client refuses a lower one.
+// The events leave in version order. An announcement of a change beside the settings carries the version there is.
 type SettingsUpdatedPayload struct {
 	SettingsEpoch    uint64 `json:"settings_epoch"`
 	SettingsRevision uint64 `json:"settings_revision"`

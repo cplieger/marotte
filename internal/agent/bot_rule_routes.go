@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
-	"time"
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/marotte/internal/command"
@@ -32,18 +31,8 @@ const (
 // handleRuleCatalog serves GET /api/bots/rule-catalog: what the editor offers, from the tables validation reads.
 func handleRuleCatalog(w http.ResponseWriter, _ *http.Request) {
 	c := rule.NewCatalog()
-	c.Zone = serverZone(time.Now())
+	c.Zone = rule.ZoneName(rule.Now())
 	httpserver.WriteJSON(w, c)
-}
-
-// serverZone names now's zone as an editor shows it: its IANA name, or its abbreviation when the process read
-// /etc/localtime and Go names the zone only "Local".
-func serverZone(now time.Time) string {
-	if name := now.Location().String(); name != "Local" {
-		return name
-	}
-	abbr, _ := now.Zone()
-	return abbr
 }
 
 // ruleTestRequest is POST /api/bots/{id}/rules/test's body. Spec is raw so rule.Decode names a mistyped field by its
@@ -77,7 +66,7 @@ func (rt *Runtime) handleRuleTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := marotte.ChatID(c.ID)
-	d.Now, d.Live, d.Waiting, d.Ready = time.Now(), rt.turnLive(id), rt.bus.chatStatus.waiting(id), rt.engine.isReady()
+	d.Now, d.Live, d.Waiting, d.Ready = rule.Now(), rt.turnLive(id), rt.bus.chatStatus.waiting(id), rt.engine.isReady()
 	d.Blocked = rt.coord.turnsBlocked()
 	answer, err := ruleengine.Test(&d)
 	if err != nil {

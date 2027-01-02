@@ -47,7 +47,8 @@ type WhoamiResponse struct {
 	// LoginChoices is what a pending attempt waits for the user to pick, through POST /api/login/choice.
 	LoginChoices []LoginChoice `json:"loginChoices,omitempty"`
 	LoginAttempt uint64        `json:"loginAttempt,omitempty"`
-	// APIKey is true while KIRO_API_KEY signs the engine in: sign-in and sign-out answer 409, so the UI offers neither.
+	// APIKey is true while an API key is saved, which signs the engine in: sign-in and sign-out answer 409, so the UI
+	// offers neither.
 	APIKey bool `json:"apiKey,omitempty"`
 }
 
@@ -59,8 +60,8 @@ type LoginChoice struct {
 	Detail string `json:"detail,omitempty"`
 }
 
-// textAPIKeyAuth is the signed_in arm's method while KIRO_API_KEY signs the engine in.
-const textAPIKeyAuth = "API key (KIRO_API_KEY)" //nolint:gosec // G101: a display label naming the variable, not a credential
+// textAPIKeyAuth is the signed_in arm's method while an API key signs the engine in.
+const textAPIKeyAuth = "API key"
 
 // handleWhoami answers from the vault's memory; always 200, all three states are answers.
 func (h *Handler) handleWhoami(w http.ResponseWriter, r *http.Request) {
@@ -69,9 +70,12 @@ func (h *Handler) handleWhoami(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out WhoamiResponse
-	if h.apiKey {
+	switch saved, unusable := h.vault.APIKey(h.backend); {
+	case saved && unusable != "":
+		out = WhoamiResponse{State: whoamiUnavailable, Reason: unusable, APIKey: true}
+	case saved:
 		out = WhoamiResponse{State: whoamiSignedIn, Auth: textAPIKeyAuth, APIKey: true}
-	} else {
+	default:
 		st := h.vault.Status(h.backend)
 		out = whoamiFrom(&st)
 	}

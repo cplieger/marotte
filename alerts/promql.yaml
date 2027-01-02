@@ -134,19 +134,6 @@ groups:
             account cannot use and a refused request. The prompt failed log
             lines carry each failure's class.
 
-      - alert: MarotteSignInStagedCopyLeft
-        expr: increase(marotte_signin_save_failures_total{reason="staged_copy_left"}[15m]) >= 1
-        for: 0m
-        labels:
-          severity: warning
-        annotations:
-          summary: "marotte refused to save a sign-in"
-          description: >
-            A file an earlier sign-in save left is still on disk, so every
-            sign-in change fails until it goes. marotte retries the cleanup.
-            The log line names the file, which you can delete inside the
-            container.
-
       # The state reads failing only after 2 minutes of failed renewals, so a
       # normal renewal blip never fires it.
       - alert: MarotteSignInFailing
@@ -172,8 +159,8 @@ groups:
           description: >
             Kiro refused marotte's sign-in or its renewal, so every chat and
             workflow step fails. Sign in again from the account menu in
-            marotte. When marotte signs in with KIRO_API_KEY, Kiro refused the
-            key: replace it in marotte's environment, then restart marotte.
+            marotte. When marotte signs in with an API key, Kiro refused the
+            key: enter another one there.
 
       # A Bot's rule opens a turn nobody watches; a tool request in it waits
       # 3 minutes, then marotte answers it for the absent user.
@@ -325,7 +312,7 @@ groups:
             down. A kiro-cli upgrade that changed its log line is the likely
             cause; check marotte's known upstream issues for that version.
 
-      # A failed backup is tried again every hour, so three hours are three
+      # A failed backup is tried again every 15 minutes, so three hours are many
       # failures and not a disk that was full for a moment.
       - alert: MarotteChatBackupFailing
         expr: marotte_chat_backup_failing == 1
@@ -335,5 +322,195 @@ groups:
         annotations:
           summary: "marotte could not make last night's backup of the chats"
           description: >
-            marotte tries again every hour, and its log says why. Most often the
+            marotte tries again every 15 minutes, and its log says why. Most often the
             disk of /config has no room for two more copies of the database.
+
+      # Nothing runs until a person has chosen, so this does not wait long.
+      - alert: MarotteDataGone
+        expr: marotte_condition{code="store_lost"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte's data is gone"
+          description: >
+            A backup or the key file is still there. marotte starts no agent, makes
+            no backup and deletes nothing. Look whether the disk with the data is
+            mounted. When it is, choose on marotte's page between a backup and a
+            fresh start.
+
+      - alert: MarotteDatabaseUnreadable
+        expr: marotte_condition{code="store_unreadable"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte cannot open one of its databases"
+          description: >
+            marotte runs without what it holds, and no chat can start. It deletes
+            nothing. Its log says why, and its page what helps. Restart marotte
+            once the cause is gone. The label id names the database.
+
+      - alert: MarotteDatabaseGone
+        expr: marotte_condition{code="store_gone"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a database of marotte went away while it runs"
+          description: >
+            The file was moved, deleted or replaced, or its disk is gone, so marotte
+            saves nothing in it. Bring it back. When this stays then, restart
+            marotte. The label id names the database.
+
+      - alert: MarotteSaveUnknown
+        expr: marotte_condition{code="store_end_unknown"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte does not know whether its last save arrived"
+          description: >
+            marotte saves nothing more in this database until it is restarted. Look
+            at the disk first. The label id names the database.
+
+      # The condition itself begins only after two minutes without a save.
+      - alert: MarotteSavesFailing
+        expr: marotte_condition{code="store_saves_failing"} == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte cannot save"
+          description: >
+            The disk has taken no save for two minutes or more. Look at its free
+            space, its permissions, and whether it is mounted read-only. The label
+            id names the database.
+
+      # The nightly backup looks for damage, and the finding stays over a
+      # restart.
+      - alert: MarotteDatabaseDamaged
+        expr: marotte_condition{code="store_damaged"} == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "a database of marotte is damaged"
+          description: >
+            The last check has found damage. Stop marotte and bring a backup back
+            with its command store restore. The label id names the database.
+
+      - alert: MarotteDiskLow
+        expr: marotte_condition{code="store_disk_low"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the disk of marotte's databases has little room left"
+          description: >
+            An update of marotte or a backup may not fit any more. Make room on the
+            disk.
+
+      - alert: MarotteDatabaseLogLong
+        expr: marotte_condition{code="store_log_long"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "the log of a marotte database keeps growing"
+          description: >
+            A read stays open or the disk is slow. Restart marotte. The label id
+            names the database.
+
+      - alert: MarotteFolderRefuses
+        expr: marotte_condition{code="folder_takes_nothing"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte can write nothing in a mounted folder"
+          description: >
+            Look at the free space of the disk, the permissions of the folder, and
+            whether it is mounted read-only. The label id names the folder.
+
+      - alert: MarotteKeyFileFault
+        expr: marotte_condition{code=~"key_file_missing|key_file_foreign|key_file_older|key_file_unusable"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte cannot use its key file"
+          description: >
+            No saved sign-in or secret can be used, and none can be saved. Put the
+            right key file back, or begin with a new key in the banner on marotte's
+            page. The label code says what is wrong.
+
+      # marotte still has the key in memory, so whoever gets this must not
+      # restart it.
+      - alert: MarotteKeyFileGone
+        expr: marotte_condition{code="key_file_gone"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "marotte's key file went away while it runs"
+          description: >
+            Do not restart marotte: it still has the key, and a restart loses it.
+            Put your copy of the key file back first, also when another file lies in
+            its place.
+
+      # A person gets an hour to look after an update or a restore.
+      - alert: MarotteSettingsUnconfirmed
+        expr: marotte_condition{code="settings_unconfirmed"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "nobody has confirmed marotte's settings"
+          description: >
+            marotte deletes nothing by age and starts nothing by itself until a
+            person has confirmed the settings on its page, as after an update or a
+            restore.
+
+      - alert: MarotteOldBackupsStay
+        expr: marotte_condition{code="backup_old_stay"} == 1
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte cannot delete an old backup"
+          description: >
+            The folder of the backups grows until the disk is full. Look at its
+            permissions.
+
+      # The leases already leave room for a slow disk and a git site that does
+      # not answer.
+      - alert: MarotteJobStalled
+        expr: marotte_condition{code="loop_stalled"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "one of marotte's own jobs hangs"
+          description: >
+            What the job does is not done until marotte is restarted. The label id
+            names it, and /healthz says what it is for.
+
+      # One rule for every line at ERROR. What stands as a condition has a rule
+      # of its own, so its lines are left out, and those of the store and the
+      # backup that come before it. The second and the third arm
+      # see the first line of a kind, and the first ones after a start.
+      - alert: MarotteErrorLogged
+        expr: |
+          increase(marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"}[15m]) > 0
+          or (marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} unless marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} offset 15m) > 0 and on (job, instance) marotte_errors_logged_total{event="other"} offset 15m
+          or marotte_errors_logged_total{event!="backup.failed",event!="condition.state.began",event!="condition.state.changed",event!="condition.state.ended",event!="sqlitestore.damage.found",event!="sqlitestore.file.not_in_place"} > 0 and on (job, instance) process_start_time_seconds > time() - 900
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "marotte logged an error"
+          description: >
+            marotte wrote a line at ERROR in the last 15 minutes. Read its log for
+            level=ERROR. The label event names the line, or is other. What a rule of
+            its own covers can fire beside this one.

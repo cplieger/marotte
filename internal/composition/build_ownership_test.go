@@ -52,7 +52,6 @@ func TestBuild_RefusesAKiroHomeAnotherInstanceHolds(t *testing.T) {
 		WorkDir:         mkdir(t, root, "work"),
 		Tools:           toolsRoot{dir: filepath.Join(root, "tools")},
 		ToolCatalogPath: filepath.Join(root, "absent-catalog.json"),
-		ToolCatalogURL:  "http://127.0.0.1:1/",
 	}
 	// The live instance's folders keep their modes too: a refused boot sets none.
 	if err := os.Chmod(cfg.ConfigDir, 0o775); err != nil {

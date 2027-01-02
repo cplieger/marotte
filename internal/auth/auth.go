@@ -33,9 +33,6 @@ type Handler struct {
 	managedSettingsPath string
 	// trusted answers the reverse-proxy set for clientIP. Nil logs the socket peer.
 	trusted func() []netip.Prefix
-	// apiKey: the engine is signed in by KIRO_API_KEY, which kiro-cli prefers to marotte's answer, so sign-in and
-	// sign-out here would change nothing the engine uses.
-	apiKey bool
 }
 
 // Option configures a Handler at construction time.
@@ -56,12 +53,6 @@ func (h *Handler) clientIP(r *http.Request) string {
 	return httpserver.ClientIP(r, trusted...)
 }
 
-// WithAPIKey reports that the agent engine inherits KIRO_API_KEY: whoami names it, and login and logout are refused
-// while it does, keeping the vault's stored account for when the key is removed.
-func WithAPIKey(active bool) Option {
-	return func(h *Handler) { h.apiKey = active }
-}
-
 // WithSignInHealth wires the sign-in's state, which whoami reports on every arm.
 func WithSignInHealth(health func() marotte.SignInHealth) Option {
 	return func(h *Handler) { h.health = health }
@@ -76,12 +67,13 @@ func NewHandler(vault *signin.Vault, backend signin.BackendID, opts ...Option) *
 	return h
 }
 
-// RegisterRoutes wires GET /api/whoami, POST /api/login, POST /api/login/choice, GET /api/login/options and POST
-// /api/logout onto mux.
+// RegisterRoutes wires GET /api/whoami, POST /api/login, POST /api/login/choice, GET /api/login/options, PUT and
+// DELETE /api/login/key and POST /api/logout onto mux.
 func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/whoami", h.handleWhoami)
 	mux.HandleFunc("/api/login", h.handleLogin)
 	mux.HandleFunc("/api/login/choice", h.handleLoginChoice)
 	mux.HandleFunc("/api/login/options", h.handleLoginOptions)
+	mux.HandleFunc("/api/login/key", h.handleAPIKey)
 	mux.HandleFunc("/api/logout", h.handleLogout)
 }

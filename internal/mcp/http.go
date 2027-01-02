@@ -291,12 +291,11 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 		httpreply.Conflict(w, kasRefusalHint(err))
 	case errors.Is(err, ErrGrantStoreUnopened):
 		// resetGrantLocked logged the cause.
-		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON(errGrantStoreUnopenedText))
+		httpreply.RetryAway(w)
+		httpserver.WriteJSONStatus(w, http.StatusServiceUnavailable, httpreply.ErrorJSONWithCode(errGrantStoreUnopenedText, codeGrantStoreUnopened))
 	case errors.Is(err, errSessionReset):
 		// resetGrantLocked or the engine's sign-out logged the cause.
-		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSONWithCode(
-			"the previous organization sign-in could not be deleted, so the provider was not changed", codeSignInNotReset,
-		))
+		httpreply.WriteNotSaved(w, "the previous organization sign-in could not be deleted, so the provider was not changed", codeSignInNotReset, err)
 	case errors.Is(err, errPersist):
 		if errors.Is(err, errPersistMarshal) {
 			slog.Error("mcp: http persist marshal failure (programmer bug)", "error", err)
@@ -312,8 +311,10 @@ func (*Store) writeErr(w http.ResponseWriter, err error) {
 }
 
 // errGrantStoreUnopenedText is the answer to a provider change refused with ErrGrantStoreUnopened.
-const errGrantStoreUnopenedText = "MCP sign-ins could not be opened at start, so the organization provider cannot be " +
-	"set up, changed or removed until a start opens them"
+const errGrantStoreUnopenedText = "MCP sign-ins could not be opened, so the organization provider cannot be " +
+	"set up, changed or removed until they open. Look at the key file and the database first"
+
+const codeGrantStoreUnopened = "mcp_sign_ins_unopened"
 
 // validationErrorBody is the 400 a failed validate produces.
 //

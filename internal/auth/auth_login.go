@@ -72,9 +72,6 @@ type LoginResponse struct {
 	Attempt uint64 `json:"attempt"`
 }
 
-// textAPIKeyActive refuses login and logout while KIRO_API_KEY signs the engine in.
-const textAPIKeyActive = "marotte signs in with the KIRO_API_KEY environment variable. Remove it from marotte's environment to sign in here."
-
 // handleLogin starts a device sign-in and answers its URL and code; the vault polls under its own lifetime, so the
 // client may leave. One sign-in at a time; a concurrent POST gets 409.
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -86,8 +83,8 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	slog.Info("login: request received",
 		"client_ip", h.clientIP(r),
 		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
-	if h.apiKey {
-		httpreply.Conflict(w, textAPIKeyActive)
+	if h.keyed() {
+		httpreply.Conflict(w, textKeySignsIn)
 		return
 	}
 	provider, region, ok := parseLoginRequest(w, r)
@@ -138,8 +135,8 @@ func (h *Handler) handleLoginChoice(w http.ResponseWriter, r *http.Request) {
 	slog.Info("login: choice received",
 		"client_ip", h.clientIP(r),
 		"user_agent", logsafe.Field(r.Header.Get("User-Agent")))
-	if h.apiKey {
-		httpreply.Conflict(w, textAPIKeyActive)
+	if h.keyed() {
+		httpreply.Conflict(w, textKeySignsIn)
 		return
 	}
 	var body LoginChoiceRequest

@@ -24,6 +24,8 @@ type tableWorld struct {
 	mode marotte.InterruptMode
 	// gate is the model gate's answer for a marotte-started entry's take; nil admits every take.
 	gate func(e *runEntry) (bool, time.Time)
+	// continueHeld holds each continue that is due.
+	continueHeld func() bool
 	// gateStart is the gate's answer when the take starts; nil starts every take.
 	gateStart func(e *runEntry) (bool, time.Time)
 	// now is the model gate's clock a continue is due by.
@@ -46,7 +48,7 @@ func (w *tableWorld) facts() *orderFacts {
 		},
 		newOffer: func() uint64 { w.offers++; return w.offers },
 		nextSeq:  w.nextSeq, stopSeq: w.stopSeq, admit: !w.kasRunning, gate: w.gate, gateStart: w.gateStart,
-		now: w.now, queueContinue: w.release,
+		now: w.now, queueContinue: w.release, continueHeld: w.continueHeld,
 	}
 }
 

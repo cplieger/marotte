@@ -5,6 +5,36 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbAPIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeAPIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
+        "name": "APIKeyRequest"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "APIKeyRequest"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/auth",
         "name": "LoginChoice"
       },
       "ts": {
@@ -4495,6 +4525,66 @@
     {
       "go": {
         "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbCondition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeCondition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Condition"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Condition"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbConditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeConditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "Conditions"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "Conditions"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
         "name": "ConfigStanding"
       },
       "ts": {
@@ -7840,6 +7930,106 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "InterruptMode"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFault"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbKeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFault"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbKeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "decoders.gen.ts",
+        "export": "decodeKeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFile"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFile"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyFine"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyForeign"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyMissing"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyOlder"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "KeyUnusable"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "KeyFault"
       }
     },
     {
@@ -13600,6 +13790,66 @@
       "ts": {
         "file": "types.gen.ts",
         "export": "SettingLock"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFault"
+      },
+      "ts": {
+        "file": "arbitraries.gen.ts",
+        "export": "arbSettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFault"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsFine"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsShut"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsUnread"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
+      }
+    },
+    {
+      "go": {
+        "package": "github.com/cplieger/marotte/internal/marotte",
+        "name": "SettingsUnsaved"
+      },
+      "ts": {
+        "file": "types.gen.ts",
+        "export": "SettingsFault"
       }
     },
     {

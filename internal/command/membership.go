@@ -1270,13 +1270,8 @@ var errRunPurgeKept = errors.New("the run is shown in a tab or its launching cha
 func (m *Membership) AdmitRunPurge(_ context.Context, workflowID, parentSessionID string) (done func(), refused error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.tabs != nil {
-		if err := m.tabs.Err(); err != nil {
-			return nil, fmt.Errorf("the open tabs could not be read, so no run is removed: %w", err)
-		}
-	}
-	if m.runTabOpen(workflowID) || (parentSessionID != "" && m.chats.SessionInTeardown(parentSessionID)) {
-		return nil, errRunPurgeKept
+	if err := m.runKept(workflowID, parentSessionID); err != nil {
+		return nil, err
 	}
 	m.purgingRuns[workflowID] = struct{}{}
 	return func() {
@@ -1284,6 +1279,26 @@ func (m *Membership) AdmitRunPurge(_ context.Context, workflowID, parentSessionI
 		defer m.mu.Unlock()
 		delete(m.purgingRuns, workflowID)
 	}, nil
+}
+
+// RunPurgeKept is AdmitRunPurge's refusal now, nil for none, without admitting anything.
+func (m *Membership) RunPurgeKept(workflowID, parentSessionID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.runKept(workflowID, parentSessionID)
+}
+
+// runKept runs under mu.
+func (m *Membership) runKept(workflowID, parentSessionID string) error {
+	if m.tabs != nil {
+		if err := m.tabs.Err(); err != nil {
+			return fmt.Errorf("the open tabs could not be read, so no run is removed: %w", err)
+		}
+	}
+	if m.runTabOpen(workflowID) || (parentSessionID != "" && m.chats.SessionInTeardown(parentSessionID)) {
+		return errRunPurgeKept
+	}
+	return nil
 }
 
 // requireRecord is a fresh create's precondition: 404 when the record is gone, 503 when it could

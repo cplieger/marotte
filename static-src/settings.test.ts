@@ -8,8 +8,10 @@
 import { vi, describe, it, expect, beforeEach } from "vitest";
 import { settingsPayload } from "./__test-helpers__/settings.js";
 import type { SettingsSwitch } from "./persist.js";
+import type * as SaveOne from "./settings-save-one.js";
 
 const H = vi.hoisted(() => ({
+  saveOne: vi.fn(() => Promise.resolve(true)),
   mockRun: vi.fn(),
   mockBind: vi.fn(),
   mockCleanup: vi.fn(),
@@ -24,7 +26,6 @@ const H = vi.hoisted(() => ({
     >(),
   mockInitGitBadge: vi.fn(),
   mockInitGitPanel: vi.fn(),
-  mockOpenConfigFile: vi.fn(() => Promise.resolve()),
   mockHeapDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
   mockAgentMemoryDispatch: vi.fn<(args: { mib: number }) => Promise<unknown>>(),
   /** Whether persist.adoptWriteAnswer takes a write's answer: false for one the page does not adopt. */
@@ -91,6 +92,10 @@ vi.mock("./persist.js", () => ({
 }));
 // Feature modules settings.ts wires in initUI — inert stubs so the import graph loads without side
 // effects (initUI is never called here).
+vi.mock("./settings-save-one.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof SaveOne>()),
+  saveOne: H.saveOne,
+}));
 vi.mock("./modals.js", () => ({
   initAllModals: undefined,
 }));
@@ -108,7 +113,6 @@ vi.mock("./versions.js", () => ({
   loadVersions: vi.fn(),
   getVersions: () => ({ marotte: "", kiroCli: "" }),
 }));
-vi.mock("./editor-openers.js", () => ({ openConfigFile: H.mockOpenConfigFile }));
 vi.mock("./editor-core.js", () => ({
   restoreEditorTabs: undefined,
 }));
@@ -414,13 +418,15 @@ describe("the chat-retention row", () => {
     return document.getElementById("chat-retention-forever") as HTMLInputElement;
   }
 
-  function toggleForever(checked: boolean): void {
+  async function toggleForever(checked: boolean): Promise<void> {
     foreverInput().checked = checked;
     foreverInput().dispatchEvent(new Event("change"));
+    await Promise.resolve();
   }
 
   beforeEach(() => {
     seedRetentionDom();
+    H.saveOne.mockClear();
   });
 
   it("shows the Days-kept row for a day count", () => {
@@ -444,19 +450,17 @@ describe("the chat-retention row", () => {
   // The seed half runs again on every `settings_updated`, which is what makes a retention window
   // chosen on another device reach THIS screen's controls rather than only its behaviour.
   it("follows a remote change and still writes once per click", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 14 }));
 
     applyGeneralPanel(settingsPayload({ chat_retention_days: -1 }));
     expect(foreverInput().checked).toBe(true);
     expect(daysRow().classList.contains("hidden")).toBe(true);
 
-    toggleForever(false);
-    expect(patchSettings).toHaveBeenCalledTimes(1);
+    await toggleForever(false);
+    expect(H.saveOne).toHaveBeenCalledTimes(1);
   });
 
   it("paints the settings as shown and falls back to the number the server holds", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 14 }));
     daysInput().value = "";
 
@@ -466,8 +470,13 @@ describe("the chat-retention row", () => {
     );
     expect(foreverInput().checked, "the write not yet committed").toBe(true);
 
-    toggleForever(false);
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 14 }, expect.anything());
+    await toggleForever(false);
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      14,
+      expect.anything(),
+    );
   });
 
   it("does not rewrite the day box while the reader is in it", () => {
@@ -481,25 +490,35 @@ describe("the chat-retention row", () => {
   });
 
   it("hides the row on check and restores it, with its number, on uncheck", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 30 }));
 
-    toggleForever(true);
+    await toggleForever(true);
     expect(daysRow().classList.contains("hidden")).toBe(true);
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: -1 }, expect.anything());
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      -1,
+      expect.anything(),
+    );
 
-    toggleForever(false);
+    await toggleForever(false);
     expect(daysRow().classList.contains("hidden")).toBe(false);
     expect(daysInput().value).toBe("30");
-    expect(patchSettings).toHaveBeenLastCalledWith({ chat_retention_days: 30 }, expect.anything());
+    expect(H.saveOne).toHaveBeenLastCalledWith(
+      "chats",
+      "chat_retention_days",
+      30,
+      expect.anything(),
+    );
   });
 
   it("shows the Days-kept row again when the write that hid it fails", async () => {
-    const { patchSettings } = await import("./persist.js");
     initRetention(settingsPayload({ chat_retention_days: 30 }));
-    vi.mocked(patchSettings).mockImplementationOnce(failAndRollBack);
+    const { settingsAsShown } = await import("./persist.js");
+    vi.mocked(settingsAsShown).mockReturnValueOnce(settingsPayload({ chat_retention_days: 30 }));
+    H.saveOne.mockResolvedValueOnce(false);
 
-    toggleForever(true);
+    await toggleForever(true);
 
     await vi.waitFor(() => {
       expect(daysRow().classList.contains("hidden")).toBe(false);
@@ -677,22 +696,11 @@ describe("the Move long commands automatically row", () => {
   });
 });
 
-describe("the config.json door in Settings > General", () => {
-  it("opens config.json from the config directory", () => {
-    document.body.innerHTML = `<button type="button" id="settings-open-config">config.json</button>`;
-    initGeneralPanelControls();
-
-    document.getElementById("settings-open-config")?.click();
-
-    expect(H.mockOpenConfigFile.mock.calls).toEqual([["config.json"]]);
-  });
-});
-
-// The theme's authority is a config.json key; the localStorage blob holds a pre-paint CACHE of it.
+// The theme's authority is the server; the localStorage blob holds a pre-paint CACHE of it.
 // This is the policy joining the two, and each case here is a way that policy can be wrong in a
 // manner a reader would notice:
 
-describe("the theme, between config.json and its paint cache", () => {
+describe("the theme, between the server and its paint cache", () => {
   beforeEach(async () => {
     localStorage.clear();
     _resetThemeForTest();

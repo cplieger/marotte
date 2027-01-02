@@ -4,9 +4,7 @@
 import { signal, subscribe } from "@cplieger/reactive";
 import type { EffectiveSettings } from "./persist.js";
 
-// It mirrored settings.DefaultChatRetentionDays with nothing holding the two together, applying to
-// a config.json that exists WITHOUT the key — which is every install that never touched the
-// setting.
+// What the server answers until a person has chosen. It counts only before the first answer.
 const retentionDays = signal(7);
 
 /** Whether closing a tab KEEPS the chat. True for a positive day count

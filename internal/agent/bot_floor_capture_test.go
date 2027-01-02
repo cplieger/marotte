@@ -6,7 +6,6 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 // capturedTurnReview is the supervised_refused capture's turn review params.
@@ -47,7 +46,7 @@ func TestBotFloor_TheCapturedTurnReviewIsAnsweredLikeAnyAsk(t *testing.T) {
 		withNote bool
 	}{
 		{name: "switch_off", keys: map[string]any{}, option: "reject", withNote: true},
-		{name: "switch_on", keys: map[string]any{settings.KeyBotAutoApprove: true}, option: "accept"},
+		{name: "switch_on", keys: map[string]any{"bot_auto_approve": true}, option: "accept"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, br := floorHub(t, tc.keys)

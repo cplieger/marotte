@@ -15,12 +15,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
-	"github.com/cplieger/marotte/internal/forges"
+	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -28,7 +30,7 @@ import (
 // openChatsOf is what a start does with the chats of a config folder.
 func openChatsOf(t *testing.T, configDir string) (*store.DB, *chat.Store) {
 	t.Helper()
-	db, err := store.Open(t.Context(), configDir, "test", forges.Part)
+	db, err := store.Open(t.Context(), configDir, "test", setupParts...)
 	if err == nil {
 		err = db.Err()
 	}
@@ -120,6 +122,32 @@ func storeCommand(t *testing.T, configDir string, args ...string) string {
 		t.Fatalf("store %v = %d: %s%s", args, code, out.String(), errs.String())
 	}
 	return out.String()
+}
+
+// The running marotte alone still has a key whose file went away, so no command may send anybody to stop it.
+func TestStoreCommand_NeverStopsAMarotteThatAloneHasTheKey(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	t.Setenv(configDirVar, configDir)
+	db, _ := openChatsOf(t, configDir)
+	if _, err := db.Keys().Sealer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	says := func() string {
+		var errs strings.Builder
+		if code := RunStore(t.Context(), []string{"check"}, io.Discard, &errs); code == 0 {
+			t.Error("store check beside a running marotte = 0, want a refusal")
+		}
+		return errs.String()
+	}
+	if text := says(); !strings.Contains(text, "Stop it first") {
+		t.Errorf("with the key file in its place it says %q", text)
+	}
+	if err := os.Remove(db.Keys().Path()); err != nil {
+		t.Fatal(err)
+	}
+	if text := says(); !strings.Contains(text, "a stop would lose it") {
+		t.Errorf("without the key file it says %q", text)
+	}
 }
 
 // A backup brings back every chat and what each Bot remembers, a search finds the words again, and store back leads to
@@ -368,9 +396,66 @@ func TestChatBackups_SaysWhatThereIs(t *testing.T) {
 	}
 }
 
+// The command removes no backup, so the night after takes those of it that are beyond the number.
+func TestNightlyBackup_ThinsThoseMadeWithTheCommand(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	say(t, chats, plain, "quokka")
+	if err := db.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		storeCommand(t, configDir, "backup")
+		time.Sleep(time.Second) // a backup is named by its second
+	}
+	db, chats = openChatsOf(t, configDir)
+	b := backupsOf(t, db, chats, true)
+	count := func() (n int) {
+		t.Helper()
+		list, err := b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list.Backups {
+			if x.File == store.ChatsFile && x.Why == backup.ByHand {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(); n != 4 {
+		t.Fatalf("%d backups after four commands", n)
+	}
+	b.kept = func(context.Context) (int, int, int) { return 2, 2, 3 }
+	b.hour(t.Context())
+	if _, err := b.Run(t.Context(), backup.Nightly, ""); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(); n != 3 {
+		t.Errorf("%d made with the command stay after the night, want 3", n)
+	}
+}
+
+func TestChatBackups_TheHourIsTheOneChosen(t *testing.T) {
+	db, chats := openChatsOf(t, mkdir(t, t.TempDir(), "config"))
+	b := backupsOf(t, db, chats, true)
+	b.kept = func(context.Context) (int, int, int) { return 5, 2, 2 }
+	if got := b.hour(t.Context()); got != 5 {
+		t.Errorf("due at %d, want 5", got)
+	}
+}
+
+func keeps(nightly int) func(context.Context) (hour, nightly, byHand int) {
+	return func(context.Context) (int, int, int) { return 2, nightly, 2 }
+}
+
 func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *chatBackups {
 	t.Helper()
-	b, err := newChatBackups(db, chats, func(context.Context) bool { return nightly }, func() string { return "" })
+	n := 0
+	if nightly {
+		n = 2
+	}
+	b, err := newChatBackups(db, chats, keeps(n), nil, func() string { return "" })
 	if err != nil {
 		t.Fatalf("newChatBackups: %v", err)
 	}
@@ -379,6 +464,97 @@ func backupsOf(t *testing.T, db *store.DB, chats *chat.Store, nightly bool) *cha
 
 // The nightly backup holds what the Bots remember at that moment, and the switch turns it off without a complaint about
 // a missing one.
+func TestNightlyBackup_WaitsForTheConfirmation(t *testing.T) {
+	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{HasData: true})
+	if _, nightly, _ := set.Backups(t.Context()); nightly != 0 {
+		t.Error("a nightly backup takes the place of an old one before a person confirmed the settings")
+	}
+	testsupport.Confirm(t, set)
+	if _, nightly, _ := set.Backups(t.Context()); nightly == 0 {
+		t.Error("none is made after it")
+	}
+}
+
+func TestZone_IsTheOneInTheSettings(t *testing.T) {
+	set := settings.Open(t.Context(), testsupport.SetupFile(t, settings.Parts...), settings.AgentDirs{}, settings.Past{})
+	if got := set.Now().Zone(); got != time.Local {
+		t.Errorf("without one = %v, want the clock of the container", got)
+	}
+	save := func(zone string) int {
+		_, sec := testsupport.CallSettings(t, set, false, http.MethodGet, "general", "", "")
+		tag, _ := sec["tag"].(string)
+		status, _ := testsupport.CallSettings(t, set, false, http.MethodPut, "general", tag, `{"value": {"time_zone": "`+zone+`"}}`)
+		return status
+	}
+	if status := save("Europe/Atlantis"); status < 400 || set.Now().Zone() != time.Local {
+		t.Errorf("a zone that does not exist = %d, %v", status, set.Now().Zone())
+	}
+	if status := save("Asia/Tokyo"); status != http.StatusOK || set.Now().Zone().String() != "Asia/Tokyo" {
+		t.Errorf("Tokyo = %d, %v", status, set.Now().Zone())
+	}
+}
+
+// In the day after a yes a backup is made, and none goes for it.
+func TestChatBackups_NoneGoesInTheDayToThinkAgain(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	db, chats := openChatsOf(t, configDir)
+	b := backupsOf(t, db, chats, true)
+	run := func(text string) backup.Backup {
+		say(t, chats, robot, text)
+		b.hour(t.Context())
+		made, err := b.Run(t.Context(), backup.Nightly, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return made[0]
+	}
+	count := func() (n int) {
+		list, err := b.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list.Backups {
+			if x.File == store.ChatsFile {
+				n++
+			}
+		}
+		return n
+	}
+	one := run("one")
+	whole, err := os.ReadFile(filepath.Join(configDir, store.BackupDir, one.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for days := 1; days <= 3; days++ { // the nights before
+		before := one.Made.UTC().AddDate(0, 0, -days)
+		name := strings.Replace(one.Name, one.Made.UTC().Format("20060102"), before.Format("20060102"), 1)
+		// The file says itself when it was made.
+		text := strings.ReplaceAll(string(whole), one.Made.UTC().Format(time.RFC3339), before.Format(time.RFC3339))
+		if name == one.Name || text == string(whole) {
+			t.Fatalf("no day in %q", one.Name)
+		}
+		if err := os.WriteFile(filepath.Join(configDir, store.BackupDir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.kept = keeps(settings.AllBackups)
+	run("two")
+	if n := count(); n != 4 {
+		t.Errorf("%d backups of the chats after a night in it, want all four", n)
+	}
+	b.kept = keeps(2)
+	if lost, err := b.tooMany(t.Context(), string(backup.Nightly), 2); err != nil || lost.Count != 2 || !lost.OldestAt.Equal(one.Made.AddDate(0, 0, -3)) {
+		t.Errorf("too many = %+v (%v), want the two oldest", lost, err)
+	}
+	if lost, err := b.tooMany(t.Context(), string(backup.ByHand), 1); err != nil || lost.Count != 0 {
+		t.Errorf("too many by hand = %+v (%v), want none", lost, err)
+	}
+	run("three")
+	if n := count(); n != 2 {
+		t.Errorf("%d after it, want the last two", n)
+	}
+}
+
 func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)
@@ -403,13 +579,32 @@ func TestChatBackups_TheNightlyOneFollowsTheSwitch(t *testing.T) {
 	}
 }
 
-// The metric behind the alert says that the last try failed, and is quiet after a good one.
+// The metric behind the alert says that the last try failed, and is quiet after a good one. A scrape asks only the last
+// look, so a disk that hangs holds none up.
 func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	configDir := mkdir(t, t.TempDir(), "config")
 	db, chats := openChatsOf(t, configDir)
 	say(t, chats, plain, "quokka")
 	b := backupsOf(t, db, chats, true)
-	obs.ReadChatBackup(b.failing)
+	w := conditions.NewWatch(nil, b.wrong)
+	obs.ReadConditions(func(context.Context) ([]health.Condition, map[string][]string, error) {
+		all, _ := w.Now()
+		return all, nil, nil
+	})
+	t.Cleanup(func() {
+		obs.ReadConditions(func(context.Context) ([]health.Condition, map[string][]string, error) { return nil, nil, nil })
+	})
+	looked := func() string {
+		t.Helper()
+		w.Again(t.Context())
+		kept := b.kept
+		b.kept = func(context.Context) (hour, nightly, byHand int) {
+			t.Error("a scrape reads the settings")
+			return 0, 0, 0
+		}
+		defer func() { b.kept = kept }()
+		return backupMetric(t)
+	}
 	folder := filepath.Join(configDir, store.BackupDir)
 	if err := os.WriteFile(folder, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -418,21 +613,21 @@ func TestChatBackups_TheMetricFollowsTheLastTry(t *testing.T) {
 	if _, err := b.Run(t.Context(), backup.Nightly, ""); err == nil {
 		t.Fatal("Run with a file in the folder's place: no error")
 	}
-	if got := backupMetric(t); got != "1" {
+	if got := looked(); got != "1" {
 		t.Errorf("after a failed try the metric = %s, want 1", got)
 	}
-	b.on = func(context.Context) bool { return false }
-	if got := backupMetric(t); got != "0" {
-		t.Errorf("once switched off the metric = %s, want 0 at once", got)
+	b.kept = keeps(0)
+	if got := looked(); got != "0" {
+		t.Errorf("once switched off the metric = %s, want 0", got)
 	}
-	b.on = func(context.Context) bool { return true }
+	b.kept = keeps(2)
 	if err := os.Remove(folder); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.Run(t.Context(), backup.Nightly, ""); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if got := backupMetric(t); got != "0" {
+	if got := looked(); got != "0" {
 		t.Errorf("after a good one the metric = %s, want 0", got)
 	}
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -22,7 +23,7 @@ const headerIfNoneMatch = "If-None-Match"
 // specApprovalReader is the approval record as this endpoint uses it: stored approvals with
 // Stale unset.
 type specApprovalReader interface {
-	For(dir string) map[string]marotte.SpecApproval
+	For(ctx context.Context, dir string) (map[string]marotte.SpecApproval, error)
 }
 
 // handleSpec answers GET /api/specs?dir=<dir>, dir a workspace-relative spec directory.
@@ -58,7 +59,11 @@ func (s *Server) handleSpec(w http.ResponseWriter, r *http.Request) {
 	// Stale is DERIVED per read against this load's hashes, never stored, so a doc rewritten
 	// after sign-off reports itself changed. A nil reader carries no approvals.
 	if s.specApprovals != nil {
-		sp.Approvals = specapproval.Derive(s.specApprovals.For(sp.Dir), sp.Docs)
+		approvals, err := s.specApprovals.For(r.Context(), sp.Dir)
+		if err != nil {
+			slog.Warn("spec: the approvals could not be read, so none shows", "error", err)
+		}
+		sp.Approvals = specapproval.Derive(approvals, sp.Docs)
 	}
 	etag := specETag(sp.Docs, sp.Approvals)
 	w.Header().Set(headerETag, etag)

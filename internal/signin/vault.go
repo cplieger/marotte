@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/obs"
 )
@@ -100,12 +98,12 @@ type slot struct {
 	// failingSince is the first transient or short renewal of effective since its last usable one; replacing
 	// effective, a usable renewal or a rejection zeroes it.
 	failingSince time.Time
-	// unavailable is the user text for a file refused or unreadable at Open, until a write
-	// replaces that file.
+	// unavailable is the user text for a saved sign-in that could not be used at Open, until a save replaces it.
 	unavailable  string
 	attemptState AttemptState
 	attemptErr   string
 	decl         Declaration
+	key          slotKey
 	mu           sync.Mutex
 	attempt      uint64
 	// spawns counts EngineSpawned calls, so an answer to a replaced engine never sets basis.
@@ -156,6 +154,9 @@ func (s *slot) signOutPendingLocked() bool { return s.desired == nil && s.basis 
 
 func (s *slot) answerabilityLocked() Answerability {
 	switch {
+	case s.key.running != "":
+		// The engine never asks.
+		return Answerable
 	case s.effective == nil || s.effective.lapsed:
 		return NeedsSignIn
 	case s.unreachable:
@@ -169,23 +170,18 @@ func (s *slot) answerabilityLocked() Answerability {
 // under the lifetime Open was given and end with it; Wait joins them.
 type Vault struct {
 	lifetime   context.Context
-	disk       filemode.Disk
+	file       file
+	keys       keys
 	now        func() time.Time
 	slots      map[BackendID]*slot
 	byCallback map[string]BackendID
-	// heldBack are the dirty backends whose save a staged copy refused since the last write was
-	// tried; only the worker touches it.
-	heldBack map[BackendID]bool
-	wake     chan struct{}
+	wake       chan struct{}
 	// stopped is closed when the persistence worker has returned.
-	stopped    chan struct{}
-	notifyCond *sync.Cond
-	path       string
-	listeners  []func(Change)
-	answerFns  []func(BackendID, Answerability)
-	queue      []*job
-	// leftovers are the staged files failed writes could not remove; only the worker touches them.
-	leftovers    []*filemode.LeftoverError
+	stopped      chan struct{}
+	notifyCond   *sync.Cond
+	listeners    []func(Change)
+	answerFns    []func(BackendID, Answerability)
+	queue        []*job
 	wg           sync.WaitGroup
 	retryBase    time.Duration
 	renewBudget  time.Duration
@@ -200,10 +196,12 @@ type Vault struct {
 	queueMu      sync.Mutex
 	listenMu     sync.Mutex
 	notifyMu     sync.Mutex
+	// keyMu is held while a key is saved or read, so the file and the slot change in one order.
+	keyMu   sync.Mutex
+	keyBack func() bool
 }
 
 type config struct {
-	disk         filemode.Disk
 	now          func() time.Time
 	retryBase    time.Duration
 	renewBudget  time.Duration
@@ -214,12 +212,11 @@ type config struct {
 	choiceWait   time.Duration
 }
 
-// Open reads <configDir>/signin.json on disk and returns the vault. It never fails on the file: a refused,
-// unreadable or malformed file is an unavailable Status, and the file is kept. It panics when two
-// backends share an id or a non-empty HostCallback, a programming error in the compiled set.
-func Open(lifetime context.Context, configDir string, disk filemode.Disk, backends ...Backend) *Vault {
-	return open(lifetime, configDir, &config{
-		disk:         disk,
+// Open reads the saved sign-ins and returns the vault. It never fails on them: one that cannot be read or opened is an
+// unavailable Status, and what is saved is kept. f stays open until Wait has returned. It panics when two backends share an
+// id or a non-empty HostCallback, a programming error in the compiled set.
+func Open(lifetime context.Context, f file, k keys, backends ...Backend) *Vault {
+	return open(lifetime, f, k, &config{
 		now:          time.Now,
 		retryBase:    time.Second,
 		renewBudget:  renewBudget,
@@ -231,15 +228,14 @@ func Open(lifetime context.Context, configDir string, disk filemode.Disk, backen
 	}, backends...)
 }
 
-func open(lifetime context.Context, configDir string, cfg *config, backends ...Backend) *Vault {
+func open(lifetime context.Context, f file, k keys, cfg *config, backends ...Backend) *Vault {
 	v := &Vault{
 		lifetime:     lifetime,
-		disk:         cfg.disk,
+		file:         f,
+		keys:         k,
 		now:          cfg.now,
-		path:         filepath.Join(configDir, fileName),
 		slots:        make(map[BackendID]*slot, len(backends)),
 		byCallback:   map[string]BackendID{},
-		heldBack:     map[BackendID]bool{},
 		wake:         make(chan struct{}, 1),
 		stopped:      make(chan struct{}),
 		retryBase:    cfg.retryBase,
@@ -265,7 +261,12 @@ func open(lifetime context.Context, configDir string, cfg *config, backends ...B
 		v.slots[d.Backend] = &slot{b: b, decl: d}
 		obs.SignInBackend(string(d.Backend))
 	}
-	v.load()
+	if err := v.load(lifetime); err != nil {
+		slog.Error("sign-in: the saved sign-in cannot be read", "error", err)
+	}
+	if err := v.loadKeys(lifetime); err != nil {
+		slog.Error("sign-in: the saved API key cannot be read", "error", err)
+	}
 	for _, s := range v.slots {
 		s.answer = s.answerabilityLocked()
 	}
@@ -375,7 +376,7 @@ func (v *Vault) ReadingAccount(id BackendID) (gen uint64, ok bool) {
 	return held.gen, true
 }
 
-// EngineSpawned promotes the desired record to effective and clears basis, because a new engine
+// EngineSpawned promotes the desired record to effective and the saved API key to the running one, and clears basis, because a new engine
 // holds no cached credential. The engine owner calls it at each spawn before it computes the
 // fingerprint it records; it fires neither OnChange nor OnAnswerability.
 func (v *Vault) EngineSpawned(id BackendID) {
@@ -389,6 +390,7 @@ func (v *Vault) EngineSpawned(id BackendID) {
 		s.unreachable, s.failingSince = false, time.Time{}
 	}
 	s.effective = s.desired
+	s.key.running, s.key.runningID = v.wantedKeyLocked(s), s.key.id
 	s.basis = nil
 	s.spawns++
 	s.answer = s.answerabilityLocked()
@@ -636,10 +638,9 @@ func failureText(ctx context.Context, err error) string {
 
 // SignOut cancels a running sign-in (its attempt reads attemptCancelled), then hands the removal to
 // the worker, which removes the backend's record from the file and only then from memory, after
-// every sign-in submitted before it. A failed write, or a rewrite refused while a failed save's
-// staged copy is still on disk, returns an error wrapping errNotSaved, and the account stays
-// answered. With no record by its turn it changes nothing, so a file refused at
-// Open is kept. Past verdictWait it returns an error wrapping ErrInDoubt while the worker goes on.
+// every sign-in submitted before it. A failed save returns an error wrapping errNotSaved, and the account stays
+// answered. With no record by its turn it changes nothing, so a sign-in that could not be used at Open is kept. Past
+// verdictWait it returns an error wrapping ErrInDoubt while the worker goes on.
 func (v *Vault) SignOut(id BackendID) error {
 	s := v.slots[id]
 	if s == nil {
@@ -1035,6 +1036,18 @@ func (v *Vault) renew(s *slot, f *flight) {
 		v.deliver(t, c)
 	}
 	v.deliverAnswer(at, s.decl.Backend, a)
+	v.saveLate()
+}
+
+// saveLate saves what a renewal that ended after the lifetime left, since the worker may have made its last save already.
+// One still under way can hold the record of before, so this waits for it. Call it after the renewal's deliveries: the
+// worker may be waiting for them.
+func (v *Vault) saveLate() {
+	if v.lifetime.Err() == nil {
+		return
+	}
+	<-v.stopped
+	v.flushOnStop()
 }
 
 // failingFrom is a renewal's next failingSince: kept while failing, set at now on the first failure, zero after a

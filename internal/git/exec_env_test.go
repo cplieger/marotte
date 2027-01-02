@@ -13,12 +13,12 @@ import (
 
 // setCredentials puts one credential of each kind marotte withholds into the environment, and one
 // KEPT_TOKEN the allow list names.
-func setCredentials(t *testing.T) (allow map[string]struct{}) {
+func setCredentials(t *testing.T) (allow kirorelease.EnvAllow) {
 	t.Helper()
 	for _, name := range []string{"X_TOKEN", "X_SECRET", kirorelease.KiroAPIKeyVar, "KEPT_TOKEN"} {
 		t.Setenv(name, "test-value")
 	}
-	return kirorelease.ParseEnvAllowlist("KEPT_TOKEN")
+	return func(name string) bool { return name == "KEPT_TOKEN" }
 }
 
 // assertScreened checks an `env` listing written by a program git started.

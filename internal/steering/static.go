@@ -80,8 +80,8 @@ func writeRuntime(b *strings.Builder, configDir, toolsDir, kiroCLI string) {
 	if len(rest) > 0 {
 		b.WriteString("- " + strings.Join(rest, ", ") + "\n")
 	}
-	b.WriteString("- `" + configDir + "` is the persistent volume: `sqlite-live/` (the database of the chats, which you never open or copy: ask marotte's API), `chats/` (a folder for each Bot), ")
-	b.WriteString("`config.json` (marotte's settings), `tools.json` (tool manifest: what should be installed), ")
+	b.WriteString("- `" + configDir + "` is the persistent volume: `sqlite-live/` (the databases of the chats and of the settings, which you never open or copy: ask marotte's API), `chats/` (a folder for each Bot), ")
+	b.WriteString("`tools.json` (tool manifest: what should be installed), ")
 	b.WriteString("`tools-state.json` (what is installed)")
 	if home != "" {
 		v, _ := lookupEnv("HOME")
@@ -307,7 +307,7 @@ func writeUIGuide(b *strings.Builder, workDir, configDir string) {
 	b.WriteString("\"AWS CloudFormation safety check\", \"Workflows\", \"Output style\", \"Shell command timeout\"), ")
 	b.WriteString("\"Data sharing\" (\"Share content with AWS for service improvement\", \"kiro-cli telemetry\"), ")
 	b.WriteString("\"Experimental features\" (\"Show hook status in chat\", \"Exclude ")
-	b.WriteString("default resources from custom agents\", \"Debug logs\"), \"Advanced\" (\"config.json\" opens every setting as one file in the editor)\n")
+	b.WriteString("default resources from custom agents\", \"Debug logs\")\n")
 	b.WriteString("- Settings → Tools: \"Tools & runtimes\" (a switch per row: off uninstalls and keeps the entry as a template; ")
 	b.WriteString("\"Add tool\", a search over the tools catalog and Debian packages; \"Update all\"; \"Refresh catalog\"), ")
 	b.WriteString("\"Advanced configuration\" (\"tools.json\") and \"MCP integrations\" ")

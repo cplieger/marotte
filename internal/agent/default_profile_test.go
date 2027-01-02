@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/policyfile"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A chat on an instance that never saved a profile starts on Approve for me; a saved profile, Trusted included,
@@ -18,9 +19,9 @@ func TestChatDoor_StartsOnApproveForMeUnlessAProfileIsSaved(t *testing.T) {
 		{"an_unknown_saved_value", "no-such-profile", policyfile.ProfileDelegated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configDir := t.TempDir()
-			writeProfileSetting(t, configDir, tc.saved)
-			h := reopenFixtureIn(t, configDir, nil)
+			set := testsupport.Settings(t, `{}`)
+			writeProfileSetting(t, set, tc.saved)
+			h := reopenFixtureIn(t, set, nil)
 
 			sb, err := h.coord.openReleased(t.Context(), "c1", "")
 			if err != nil {
@@ -38,20 +39,20 @@ func TestChatDoor_StartsOnApproveForMeUnlessAProfileIsSaved(t *testing.T) {
 
 func profileHub(t *testing.T, saved string) *Runtime {
 	t.Helper()
-	configDir := t.TempDir()
-	writeProfileSetting(t, configDir, saved)
+	set := testsupport.Settings(t, `{}`)
+	writeProfileSetting(t, set, saved)
 	br := newFakeBridge()
 	cs := newTestChatStore(t)
-	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, br), cs, WithConfigDir(configDir))
+	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, br), cs, WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	awaitBoot(h)
 	return h
 }
 
-// The choice is saved only while config.json names a profile, so a picker can tell the default it shows from a saved
+// The choice is saved only while a known profile is chosen, so a picker can tell the default it shows from a saved
 // pick of the same profile.
-func TestSecurityProfileChoice_IsSavedOnlyWhileConfigNamesAProfile(t *testing.T) {
+func TestSecurityProfileChoice_IsSavedOnlyWhileAProfileIsChosen(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, stored, want string
@@ -65,32 +66,9 @@ func TestSecurityProfileChoice_IsSavedOnlyWhileConfigNamesAProfile(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := profileHub(t, tc.stored)
-			if got, saved := h.SecurityProfileChoice(t.Context()); got != tc.want || saved != tc.saved {
+			if got, saved := h.SecurityProfileChoice(); got != tc.want || saved != tc.saved {
 				t.Errorf("SecurityProfileChoice = (%q, %v), want (%q, %v)", got, saved, tc.want, tc.saved)
 			}
 		})
-	}
-}
-
-// While config.json cannot be read, the choice Settings shows is the profile a new chat is pinned to: the last
-// readable one, still saved.
-func TestSecurityProfileChoice_IsTheChatDoorsProfileWhileConfigIsUnreadable(t *testing.T) {
-	t.Parallel()
-	configDir := t.TempDir()
-	writeProfileSetting(t, configDir, policyfile.ProfileTrusted)
-	h := reopenFixtureIn(t, configDir, nil)
-	if id, saved := h.SecurityProfileChoice(t.Context()); id != policyfile.ProfileTrusted || !saved {
-		t.Fatalf("Setup: SecurityProfileChoice = (%q, %v), want saved trusted", id, saved)
-	}
-	rewriteConfigByHand(t, configDir, `{"security_profile":`)
-
-	if id, saved := h.SecurityProfileChoice(t.Context()); id != policyfile.ProfileTrusted || !saved {
-		t.Errorf("SecurityProfileChoice on an unreadable config = (%q, %v), want the last readable (trusted, true)", id, saved)
-	}
-	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-	if rec, _, _ := h.chatStore.Lookup(t.Context(), "c1"); rec.SecurityProfile != policyfile.ProfileTrusted {
-		t.Errorf("the new chat was pinned to %q, want trusted", rec.SecurityProfile)
 	}
 }

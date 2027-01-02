@@ -108,7 +108,7 @@ func TestChatSessionOpts_AStartedBotSendsMemoryOff(t *testing.T) {
 	t.Run("a Bot draft", func(t *testing.T) {
 		h, _, _ := draftDoorRuntime(t, func(*marotte.Chat) {})
 		draft := &marotte.Chat{Bot: &marotte.Bot{Goal: "Not started yet."}}
-		if opts := h.chatSessionOpts(t.Context(), draft, &sessionAsk{}, nil); !opts.MemoryFromDevice {
+		if opts := h.chatSessionOpts(draft, &sessionAsk{}, nil); !opts.MemoryFromDevice {
 			t.Error("a draft's door options send memory off, want the device choice")
 		}
 	})
@@ -258,7 +258,7 @@ func TestChatSessionOpts_AStartedBotWithMemoryListsItsDirectory(t *testing.T) {
 		for _, door := range doors {
 			t.Run(tc.name+" on "+door.name, func(t *testing.T) {
 				f := newAgentRootsFixture(t)
-				opts, chatsDir := botDoorOpts(t, door.resumed, func(c *marotte.Chat) { c.Bot = tc.bot }, WithConfigDir(f.config))
+				opts, chatsDir := botDoorOpts(t, door.resumed, func(c *marotte.Chat) { c.Bot = tc.bot }, WithConfigDir(f.config), WithSettings(f.set))
 				want := []string{f.extra}
 				if tc.withDir {
 					want = append(want, filepath.Join(chatsDir, "c1", "memory"))
@@ -286,12 +286,12 @@ func TestChatSessionOpts_ABotsShellGrantsFollowItsDoorsProfile(t *testing.T) {
 		{"no profile of its own under Trusted Settings", policyfile.ProfileTrusted, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			config := t.TempDir()
+			config := testsupport.Settings(t, `{}`)
 			writeSetting(t, config, settings.KeySecurityProfile, tc.settings)
 			opts, _ := botDoorOpts(t, false, func(c *marotte.Chat) {
 				c.SecurityProfile = tc.own
 				c.Bot = &marotte.Bot{Goal: "Answer the weekly questions.", StartedAt: 1}
-			}, WithConfigDir(config))
+			}, WithSettings(config))
 			if len(opts.CustomAgents) != 1 {
 				t.Fatalf("CustomAgents = %+v, want the role", opts.CustomAgents)
 			}

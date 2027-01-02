@@ -7,8 +7,8 @@
 // 4. A click is dropped only when it equals the shown value and the newest write in flight of its key.
 // 5. A click sends only keys it names.
 
-/** A settings version, ordered epoch first: config.json counts its writes within an epoch, and
- *  only a later epoch counts again from 1. */
+/** A settings version, ordered epoch first: a start of the server begins an epoch, and its saves
+ *  count within it. */
 export interface Stamp {
   readonly settings_epoch: number;
   readonly settings_revision: number;
@@ -85,8 +85,8 @@ export function isCurrent(state: SettingsState, at: Stamp): boolean {
 
 /** Whether a payload at `at` from `from` is adopted: one not older than held, except a write's answer
  *  at the version already adopted. One version can answer two payloads, because each also resolves
- *  what config.json does not hold (kiro-cli's defaults, each directory's verdict), and the server
- *  resolves a write's answer before it announces the write, so a read at that version is no older. */
+ *  what no save holds (kiro-cli's defaults, each directory's verdict). A change of those is announced
+ *  at the version there is, so the read it asks for is the newest. */
 export function accepts(state: SettingsState, at: Stamp, from: Source): boolean {
   if (below(at, state.held)) {
     return false;

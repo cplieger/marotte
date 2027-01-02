@@ -80,7 +80,7 @@ const worker = setupWorker(
       since: "2026-12-09T00:00:00Z",
       state: "ready",
       busy: { turns: [{ chat_id: "c-1", name: "Notes" }], runs: [], jobs: [] },
-      restart: { pending: false, reasons: [], config_unreadable: false },
+      restart: { pending: false, reasons: [] },
       unavailable: false,
       untrusted: false,
     }),

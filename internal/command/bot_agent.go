@@ -13,13 +13,14 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notice"
 	"github.com/cplieger/marotte/internal/policyfile"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 // agentBots is what a save of a Bot by an agent asks beside the chats.
 type agentBots interface {
-	// NewChatProfile is the security profile a new chat begins with.
-	NewChatProfile(ctx context.Context) string
+	// Allowed reports whether the person lets agents set up Bots.
+	Allowed() bool
+	// NewChat is the security profile a new chat begins with, and whether it is supervised.
+	NewChat() (profile string, supervised bool)
 	// Tell shows the person n about the Bot chatID.
 	Tell(ctx context.Context, chatID marotte.ChatID, n *marotte.NotificationPayload)
 }
@@ -48,7 +49,7 @@ func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, i
 	if cmd.From == nil {
 		return nil, nil
 	}
-	if roles.agents == nil || !settings.BotsByAgents(ctx, roles.configDir) {
+	if roles.agents == nil || !roles.agents.Allowed() {
 		slog.Warn(msgOwnerOnlyRefused, "type", cmd.Type)
 		return nil, StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly, errAgentBotsOff)
 	}
@@ -74,16 +75,16 @@ func agentOf(ctx context.Context, roles *botRoles, cmd *marotte.ClientCommand, i
 // limitAgent holds an agent's save to the rights it may give. A Bot not yet started gets the narrowest security profile
 // of a new chat, the agent's own chat and its own, and is supervised when one of them is; a started one that may do more
 // than the agent's chat is the person's to change; Supervised is never turned off.
-func limitAgent(ctx context.Context, roles *botRoles, cur *marotte.Chat, s *botSave) error {
+func limitAgent(roles *botRoles, cur *marotte.Chat, s *botSave) error {
 	if s.maker == nil {
 		return nil
 	}
-	profile := roles.agents.NewChatProfile(ctx)
+	profile, newSupervised := roles.agents.NewChat()
 	own, bot := cmp.Or(s.maker.profile, profile), cmp.Or(cur.SecurityProfile, profile)
 	supervised := cur.SupervisedMode
 	switch {
 	case cur.Bot.StartedAt == 0:
-		supervised = supervised || s.maker.supervised || supervisedDefaultSetting(ctx, roles.configDir)
+		supervised = supervised || s.maker.supervised || newSupervised
 		s.profile = policyfile.Narrower(policyfile.Narrower(profile, own), bot)
 	case policyfile.Narrower(bot, own) != bot:
 		return StatusErrorReason(http.StatusForbidden, apicaller.ReasonOwnerOnly,

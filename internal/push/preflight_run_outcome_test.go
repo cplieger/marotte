@@ -20,7 +20,7 @@ func TestPreflightSend_HonoursTheRunOutcomePreference(t *testing.T) {
 		"on":  {enabled: true, wantSend: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := New(t.Context(), t.TempDir(), testSubject)
+			s := newService(t.Context(), t)
 			t.Cleanup(s.Close)
 			s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindRunOutcome: tc.enabled})
 
@@ -31,24 +31,5 @@ func TestPreflightSend_HonoursTheRunOutcomePreference(t *testing.T) {
 					got, tc.enabled, tc.wantSend)
 			}
 		})
-	}
-}
-
-// The kind is registered, which is the other half: preflightSend drops a kind its
-// prefs map has no entry for, so a registry row missing while the pushKinds entry
-// exists fails SILENTLY rather than at boot.
-func TestNew_SeedsTheRunOutcomePreference(t *testing.T) {
-	s := New(t.Context(), t.TempDir(), testSubject)
-	t.Cleanup(s.Close)
-
-	s.mu.Lock()
-	on, known := s.prefs[marotte.PushKindRunOutcome]
-	s.mu.Unlock()
-
-	if !known {
-		t.Fatal("run_outcome has no preference entry, so every send of it is dropped before the wire")
-	}
-	if !on {
-		t.Error("run_outcome defaults off; the registry row is DefaultOn like agent_finished")
 	}
 }

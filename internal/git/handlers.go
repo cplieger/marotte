@@ -13,6 +13,7 @@ import (
 
 	"github.com/cplieger/go/core/pathinside"
 	"github.com/cplieger/marotte/internal/httpreply"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -31,7 +32,7 @@ type Handler struct {
 	statusCache statusCache
 	// locks orders marotte's own writes to one repository (claims.go).
 	locks    repoLocks
-	envAllow map[string]struct{}
+	envAllow kirorelease.EnvAllow
 	workDir  string
 	work     sync.WaitGroup
 	timeouts gitTimeouts
@@ -95,8 +96,8 @@ func (h *Handler) detach(ctx context.Context, limit time.Duration) (own context.
 }
 
 // WithEnvAllow lets the named variables through to git, its hooks and ssh although they look like
-// credentials (kirorelease.EnvAllowVar).
-func WithEnvAllow(allow map[string]struct{}) Option {
+// credentials (settings.KeyBridgeEnv).
+func WithEnvAllow(allow kirorelease.EnvAllow) Option {
 	return func(h *Handler) { h.envAllow = allow }
 }
 

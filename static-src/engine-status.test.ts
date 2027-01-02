@@ -60,7 +60,7 @@ function status(over: Partial<EngineStatus> = {}): EngineStatus {
     since: "2026-10-16T00:00:00Z",
     state: "ready",
     busy: { turns: [], runs: [], jobs: [] },
-    restart: { pending: false, reasons: [], config_unreadable: false },
+    restart: { pending: false, reasons: [] },
     unavailable: false,
     untrusted: false,
     ...over,
@@ -125,7 +125,7 @@ describe("engine banner", () => {
   it("shows the pending banner with Restart now only while a restart is pending", () => {
     adoptEngineStatus(
       status({
-        restart: { pending: true, reasons: ["knowledge_enabled"], config_unreadable: false },
+        restart: { pending: true, reasons: ["knowledge_enabled"] },
       }),
     );
     expect(shownCodes()).toEqual(["engine_restart_pending"]);
@@ -143,25 +143,12 @@ describe("engine banner", () => {
     expect(mockedClear).toHaveBeenCalledWith("*", ["engine_restart_pending"]);
   });
 
-  it("keeps the pending banner and its Restart now while config.json cannot be read", () => {
-    adoptEngineStatus(
-      status({
-        restart: { pending: true, reasons: ["knowledge_enabled"], config_unreadable: true },
-      }),
-    );
-    expect(shownCodes()).toEqual(["engine_restart_pending"]);
-    const [, , message, , , link] = mockedShow.mock.calls[0]!;
-    expect(message).toContain("config.json cannot be read, so the restart waits.");
-    expect(message).toContain("Knowledge base search");
-    expect(link?.label).toBe("Restart now");
-  });
-
   for (const state of ["restarting", "down"] as const) {
     it(`says the engine is restarting, with no button, while ${state} with no last exit`, () => {
       adoptEngineStatus(
         status({
           state,
-          restart: { pending: true, reasons: ["auto_routing"], config_unreadable: false },
+          restart: { pending: true, reasons: ["auto_routing"] },
         }),
       );
       expect(mockedShow).toHaveBeenCalledTimes(1);
@@ -261,7 +248,7 @@ describe("engine banner", () => {
       }),
     );
     expect(mockedShow.mock.calls[0]![2]).toBe(
-      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+      "The agent engine could not start. marotte cannot tell which Workspace trust you chose: what is saved is neither Trusted nor Untrusted. Choose Workspace trust in Settings again.",
     );
   });
 
@@ -355,7 +342,7 @@ describe("high throughput banner", () => {
 });
 
 describe("status ordering", () => {
-  const pending = { pending: true, reasons: ["knowledge_enabled"], config_unreadable: false };
+  const pending = { pending: true, reasons: ["knowledge_enabled"] };
 
   it("keeps a pending banner when an older GET answer lands after the event", () => {
     const olderGet = status();
@@ -515,16 +502,6 @@ describe("Settings Restart now", () => {
     });
   }
 
-  it("stays offered while ready with config.json unreadable: the click is what re-reads it", () => {
-    adoptEngineStatus(
-      status({
-        state: "ready",
-        restart: { pending: true, reasons: ["engine_heap_mib"], config_unreadable: true },
-      }),
-    );
-    expect(btn.disabled).toBe(false);
-  });
-
   it("opens the confirmation when pressed", async () => {
     mockGet.mockResolvedValue(status());
     mockConfirm.mockResolvedValueOnce(false);
@@ -590,6 +567,9 @@ describe("restart reasons", () => {
   });
 
   it("render a sign-out as the sign-out sentence alone", () => {
+    expect(restartPendingText(["api_key", "acp_args"])).toBe(
+      "Some settings apply after the agent engine restarts: Flags for kiro-cli. The change of the API key applies after the agent engine restarts. It restarts by itself when nothing is running.",
+    );
     expect(restartPendingText(["sign_out"])).toBe(
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the " +
         "account. It restarts by itself when nothing is running.",
@@ -624,17 +604,6 @@ describe("restart reasons", () => {
     expect(restartPendingText(["workspace_trust"])).toBe(
       "Some settings apply after the agent engine restarts: Workspace trust. " +
         "It restarts by itself when nothing is running.",
-    );
-  });
-
-  it("say the restart waits while config.json cannot be read, keeping the reason sentences", () => {
-    expect(restartPendingText(["account_switch"], true)).toBe(
-      "The new Kiro account applies after the agent engine restarts. config.json cannot be read, so the restart " +
-        "waits. After you fix the file, choose Restart now, or send a message or change a setting and it restarts by " +
-        "itself when nothing is running.",
-    );
-    expect(restartPendingText(["account_switch"], false)).toBe(
-      restartPendingText(["account_switch"]),
     );
   });
 
@@ -824,9 +793,7 @@ describe("engine-wide Settings rows", () => {
   });
 
   it("shows the inline Restart now only on the rows whose change is pending", () => {
-    paintEngineRows(
-      status({ restart: { pending: true, reasons: ["auto_routing"], config_unreadable: false } }),
-    );
+    paintEngineRows(status({ restart: { pending: true, reasons: ["auto_routing"] } }));
     const visible = (id: string): boolean =>
       document
         .querySelector(`#${id}-engine-hint .engine-restart-now`)
@@ -837,7 +804,7 @@ describe("engine-wide Settings rows", () => {
     paintEngineRows(
       status({
         state: "restarting",
-        restart: { pending: true, reasons: ["auto_routing"], config_unreadable: false },
+        restart: { pending: true, reasons: ["auto_routing"] },
       }),
     );
     expect(visible("auto-routing"), "no button while a restart is under way").toBe(false);
@@ -847,9 +814,7 @@ describe("engine-wide Settings rows", () => {
   });
 
   it("confirms before restarting from a row", async () => {
-    paintEngineRows(
-      status({ restart: { pending: true, reasons: ["auto_routing"], config_unreadable: false } }),
-    );
+    paintEngineRows(status({ restart: { pending: true, reasons: ["auto_routing"] } }));
     mockGet.mockResolvedValueOnce(status());
     mockConfirm.mockResolvedValueOnce(true);
     document

@@ -13,7 +13,7 @@ marotte puts Kiro in your browser as a self-hosted agentic IDE. Chat with the Ki
 
 ## ⚠️ Alpha software
 
-marotte is in alpha. Any update can change how it works, or how chats and settings are stored, without converting yours. Pin an image tag from the [releases](https://github.com/cplieger/marotte/releases) instead of `latest`, and read the release notes before you upgrade.
+marotte is in alpha. Any update can change how it works, or how chats and settings are stored, without converting yours. Pin an image tag from the [releases](https://github.com/cplieger/marotte/releases) instead of `latest`, and read the release notes before you upgrade. [Going back to the version before](docs/configuration.md#going-back-to-the-version-before) is possible for up to 30 days.
 
 ## What it does
 
@@ -38,7 +38,7 @@ marotte is free software under the AGPL-3.0-or-later license.
 
 ## Quick start
 
-The image is on GitHub Container Registry and on Docker Hub as `cplieger/marotte`, for `amd64` and `arm64`. This is the [`compose.yaml`](compose.yaml) in this repository.
+The image is on GitHub Container Registry and on Docker Hub as `cplieger/marotte`, for `amd64` and `arm64`. Save the [`compose.yaml`](compose.yaml) of this repository on your server, for example in `/opt/appdata/marotte`, and run the commands below in that folder.
 
 ```yaml
 services:
@@ -87,10 +87,7 @@ Settings in the compose `environment:` block are read at start, so recreate the 
 | --- | --- | --- |
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
 | `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and `localhost` need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost` only)_ |
-| `TRUSTED_PROXIES` | Addresses of your reverse proxy, one per entry, so the logs record the real client address. | _(unset)_ |
-| `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
-| `MAROTTE_ALLOW_BRIDGE_ENV` | Variable names that look like credentials but should still reach kiro-cli, the agent's commands, git and ssh, comma-separated. | _(unset)_ |
-| `MAROTTE_KIRO_ACP_ARGS` | Extra `kiro-cli acp` flags for the agent engine. | _(unset)_ |
+| `TRUSTED_PROXIES` | Addresses or networks of your reverse proxy, comma-separated, so the logs record the real client address. | _(unset)_ |
 
 Every setting, with what each one checks, is in [Configuration](docs/configuration.md).
 
@@ -122,16 +119,18 @@ marotte sends no telemetry. kiro-cli's own telemetry is on by default, as in kir
 
 ## Troubleshooting
 
-Docker checks `/healthz` every 30 seconds. The container shows healthy once marotte is up and kiro-cli is installed and working, and the first start gets five minutes for the download. While it shows unhealthy the page still works and only chats wait. Docker does not restart a container because it is unhealthy, and its health status notifies nobody: point an uptime prober at `/healthz` to hear about it, as [Monitoring and alerts](docs/monitoring.md#knowing-the-app-is-alive) describes.
+Docker checks `/healthz` every 30 seconds. The container shows healthy once marotte is up and kiro-cli is installed and working, and the first start gets five minutes for the download. While it shows unhealthy the page still opens, and a banner says what is wrong. Open `http://<server>:9847/healthz` to read the reasons. Docker does not restart a container because it is unhealthy, and its health status notifies nobody: point an uptime prober at `/healthz` to hear about it, as [Monitoring and alerts](docs/monitoring.md#knowing-the-app-is-alive) describes.
 
 - The container restarts in a loop with `failed to create required directories`. The host folders are missing or belong to another user. Repeat steps 1 and 2 of the quick start.
+- After an update no agent starts, or every chat fails. When a line below the title bar says "Nobody has confirmed marotte's settings since an update or a restore", press **Look at them**, and then **These are right**. [Confirming the settings](docs/configuration.md#confirming-the-settings) explains it. A notice at the top of **Settings** names the variables in your `compose.yaml` that do nothing any more, such as `KIRO_API_KEY`, and [where their values go now](docs/configuration.md#what-was-a-variable-before).
 - Health stays at `kiro-cli install retrying` or `kiro-cli unavailable`. The download failed. marotte tries four times, then waits for a container restart.
 - The logs warn that another account can write to `/config` or the tools folder. marotte starts all the same and changes no rights, because who may use your storage is your decision. What the container runs is installed there, so take the write access away on the host when you do not know that account.
-- Health shows `chats cannot be opened`, and a banner on the page says the same. The database of the chats did not open. The container log gives the reason, for example a full disk, a network filesystem or a file that is damaged. marotte deletes nothing meanwhile. Repair the cause, then restart the container.
-- Health shows `sign-in required`. A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. Sign in from the account menu, or replace `KIRO_API_KEY` and restart marotte when it signs in with the key. The next chat turn that succeeds clears it.
+- Health shows `store_unreadable`, and a banner on the page says which database did not open. The container log gives the reason, for example a full disk, a network filesystem or a file that is damaged. marotte deletes nothing meanwhile. Repair the cause, then restart the container.
+- Health shows `store_lost`, and a banner says that marotte's data is gone. The databases are missing, and a backup or the key is still there. When their disk is not mounted, mount it and restart marotte. Otherwise choose on the banner between a backup and a fresh start, as [When the data is gone](docs/configuration.md#when-the-data-is-gone) describes.
+- Health shows `sign-in required`. A chat's last turn or a workflow step failed because marotte is not signed in to Kiro, or Kiro refused the sign-in. Sign in from the account menu, or enter another key when it signs in with an API key. The next chat turn that succeeds clears it.
 - A banner says "marotte can't renew your Kiro sign-in". Kiro's sign-in service has not answered for 2 minutes, which is usually an outage on Kiro's side. Chats and workflows fail until it answers. marotte keeps trying and resumes held workflows by itself, so there is nothing to do but wait. **Sign in again** does no harm. A message sent meanwhile fails at once and goes back to the message box, so you can send it again once the banner is gone.
 - A banner says "Your Kiro sign-in ended". Kiro refused the sign-in or its renewal. Press **Sign in again** on the banner, or sign in from the account menu.
-- A banner says "Kiro refused the KIRO_API_KEY marotte signs in with". The key is wrong, revoked or expired. Replace it in marotte's environment, then restart marotte.
+- A banner says "Kiro refused the API key marotte signs in with". The key is wrong, revoked or expired. Press **Enter another key** on the banner, or log out in the account menu to use an account.
 - The page answers `403`. The hostname you typed is not in `ALLOWED_HOSTS`. Add it, or open marotte at its IP address or `localhost`.
 - The container restarts in a loop with `another marotte instance holds this folder`. Two marotte containers share a volume, a `KIRO_HOME` or a tools folder. The log line names the folder. Give each container its own, or stop the other one.
 - A tool installed from **Settings** answers `command not found` in `docker exec marotte bash -l`. That shell searches the default tools folder, `/config/tools/bin`, so it misses a folder `MAROTTE_TOOLS_DIR` moved. Run the tool by its full path, under `bin/` in that folder, or use the **Shell** panel, which searches it. [How kiro-cli is installed](docs/how-it-works.md#how-kiro-cli-is-installed) has the details.
@@ -144,6 +143,7 @@ marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTE
 
 - [Features](docs/features.md) describes every part of the page, knowledge bases included.
 - [Configuration](docs/configuration.md) lists every setting and what it checks.
+- [Bot files](docs/bot-file.md) describes the file that carries a Bot to another marotte.
 - [Security](docs/hardening.md) covers a read-only root, tool installs, MCP app views, the image and the kiro-cli install.
 - [Monitoring and alerts](docs/monitoring.md) covers metrics and alerts.
 - [How marotte works](docs/how-it-works.md) explains syncing across devices, the agent engine, and how kiro-cli is installed and repaired.

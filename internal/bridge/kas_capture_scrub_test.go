@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/store"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // catalogLine is one recorded frame offering the model select with the given option objects.
@@ -226,18 +232,50 @@ func vaultRecord(access string, expiresIn time.Duration) map[string]string {
 	}
 }
 
-// writeVault writes record as marotte's signin.json under dir, owner-only as the vault requires.
-func writeVault(t *testing.T, dir string, record map[string]string) string {
+// savedMarotte is the config folder of a running marotte that is signed in with record, and its store.
+func savedMarotte(t *testing.T, record map[string]string) (string, *store.DB) {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{"backends": map[string]any{"kiro": map[string]any{"data": record}}})
+	dir := t.TempDir()
+	db, err := store.Open(t.Context(), dir, "test", signin.Part)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, signInFile)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	saveRecord(t, db, record)
+	return dir, db
+}
+
+func saveRecord(t *testing.T, db *store.DB, record map[string]string) {
+	t.Helper()
+	raw, err := json.Marshal(record)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return path
+	testsupport.SaveSignIn(t, db, "kiro", string(raw), false)
+}
+
+// folderState is every file of dir with its mode and what it holds.
+func folderState(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	state := map[string]string{}
+	if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		var data []byte
+		if !d.IsDir() {
+			data, err = os.ReadFile(path)
+		}
+		state[path] = fi.Mode().String() + " " + string(data)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return state
 }
 
 func answeredAccess(t *testing.T, result json.RawMessage) string {
@@ -251,53 +289,36 @@ func answeredAccess(t *testing.T, result json.RawMessage) string {
 	return a.AccessToken
 }
 
-// The capture answers from the file as it is at each ask, so a renewal the running marotte saved reaches the next
-// ask, and the file and its directory are as they were after every answer.
-func TestCaptureSignIn_AnswersFromTheFileAtEachAsk(t *testing.T) {
-	dir := t.TempDir()
-	path := writeVault(t, dir, vaultRecord("dddd-first-access-dddd", time.Hour))
-	s, err := openCaptureSignIn(path)
+// The capture answers from what is saved at each ask, so a renewal the running marotte saved reaches the next one, and
+// that marotte's folder is as it was after every answer.
+func TestCaptureSignIn_AnswersWhatIsSavedAtEachAsk(t *testing.T) {
+	const first, renewed = "dddd-first-access-dddd", "eeee-renewed-access-eeee"
+	dir, db := savedMarotte(t, vaultRecord(first, time.Hour))
+	s, err := openCaptureSignIn(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, access := range []string{"dddd-first-access-dddd", "eeee-renewed-access-eeee"} {
-		if access != "dddd-first-access-dddd" {
-			writeVault(t, dir, vaultRecord(access, time.Hour))
-		}
-		before, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+	for _, access := range []string{first, renewed} {
+		saveRecord(t, db, vaultRecord(access, time.Hour))
+		before := folderState(t, dir)
 		result, rpcErr := s.answer(t.Context())
 		if rpcErr != nil {
 			t.Fatalf("answer refused: %s", rpcErr.Message)
 		}
 		if answeredAccess(t, result) != access {
-			t.Errorf("the answer does not carry the access value the file held at the ask")
+			t.Errorf("the answer does not carry the access value saved at the ask")
 		}
-		after, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(before, after) {
-			t.Errorf("answering changed %s", signInFile)
-		}
-		ents, err := os.ReadDir(dir)
-		if err != nil || len(ents) != 1 {
-			t.Errorf("the vault directory holds %d entries (%v), want %s alone", len(ents), err, signInFile)
+		if !maps.Equal(folderState(t, dir), before) {
+			t.Error("answering changed marotte's folder")
 		}
 	}
 }
 
 // An expired record is refused with the backend's own refusal, never renewed and never served.
 func TestCaptureSignIn_RefusesAnExpiredRecord(t *testing.T) {
-	dir := t.TempDir()
-	path := writeVault(t, dir, vaultRecord("ffff-expired-access-ffff", -time.Minute))
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := openCaptureSignIn(path)
+	dir, _ := savedMarotte(t, vaultRecord("ffff-expired-access-ffff", -time.Minute))
+	before := folderState(t, dir)
+	s, err := openCaptureSignIn(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,13 +328,15 @@ func TestCaptureSignIn_RefusesAnExpiredRecord(t *testing.T) {
 	if rpcErr == nil || rpcErr.Code != -32000 || result != nil {
 		t.Errorf("answer = %d result bytes, error %v; want no result and the -32000 refusal", len(result), rpcErr)
 	}
-	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(before, after) {
-		t.Errorf("refusing changed %s (%v)", signInFile, err)
+	if !maps.Equal(folderState(t, dir), before) {
+		t.Error("refusing changed marotte's folder")
 	}
 }
 
-func TestOpenCaptureSignIn_RefusesAnotherFile(t *testing.T) {
-	for _, path := range []string{"signin.json", "/config/mcp-secrets.json", "/config/"} {
+func TestOpenCaptureSignIn_RefusesAnotherFolder(t *testing.T) {
+	dir, _ := savedMarotte(t, vaultRecord("jjjj-access-jjjj", time.Hour))
+	t.Chdir(filepath.Dir(dir))
+	for _, path := range []string{filepath.Base(dir), filepath.Join(dir, setupDB), t.TempDir()} {
 		if _, err := openCaptureSignIn(path); err == nil {
 			t.Errorf("openCaptureSignIn(%q) = nil error, want a refusal", path)
 		}
@@ -330,11 +353,14 @@ func TestPublishable_RefusesEverySignInValue(t *testing.T) {
 		"long region, short profile": long,
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, err := openCaptureSignIn(writeVault(t, t.TempDir(), record))
+			dir, _ := savedMarotte(t, record)
+			s, err := openCaptureSignIn(dir)
+			if err == nil {
+				err = s.read()
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.read()
 			values := s.heldValues()
 			for _, field := range []string{"accessToken", "refreshToken", "clientId", "clientSecret", "profileArn", "profileName", "startUrl", "email"} {
 				v := record[field]
@@ -353,30 +379,6 @@ func TestPublishable_RefusesEverySignInValue(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// A vault others can change is refused, and the capture leaves its mode as it found it: the file is marotte's.
-func TestCaptureSignIn_LeavesAWiderModeAlone(t *testing.T) {
-	path := writeVault(t, t.TempDir(), vaultRecord("jjjj-wide-access-jjjj", time.Hour))
-	if err := os.Chmod(path, 0o660); err != nil {
-		t.Fatal(err)
-	}
-	s, err := openCaptureSignIn(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-	defer cancel()
-	if result, rpcErr := s.answer(ctx); rpcErr == nil || result != nil {
-		t.Errorf("answer = %d result bytes, error %v; want a refusal", len(result), rpcErr)
-	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o660 {
-		t.Errorf("the vault's mode after the capture read it = %v, want 0660 unchanged", fi.Mode().Perm())
 	}
 }
 
@@ -404,15 +406,17 @@ func TestPublishable_CredentialMarkerQuotesNothing(t *testing.T) {
 // TestCaptureCorpus_HoldsNoSignInValue checks every committed capture against the vault MAROTTE_CAPTURE_SIGNIN names:
 // none holds a value of its record. It needs that vault, so it skips without it.
 func TestCaptureCorpus_HoldsNoSignInValue(t *testing.T) {
-	path := os.Getenv(captureSignInEnv)
-	if path == "" {
+	dir := os.Getenv(captureSignInEnv)
+	if dir == "" {
 		t.Skip(captureSignInEnv + " names no marotte sign-in vault to check the committed captures against")
 	}
-	s, err := openCaptureSignIn(path)
+	s, err := openCaptureSignIn(dir)
+	if err == nil {
+		err = s.read()
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.read()
 	values := s.heldValues()
 	if len(values) == 0 {
 		t.Fatalf("the vault %s names holds no kiro record", captureSignInEnv)

@@ -25,7 +25,7 @@ import (
 // Shutdown stops before it joins the lanes.
 func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	// Before the engine can ask: its sign-in state in memory dies with the previous engine, as KAS's own does.
-	rt.inbound.secrets.BeginGeneration(gen)
+	rt.inbound.secrets.Load().BeginGeneration(gen)
 	rt.signin.engineAttached(gen)
 	rt.hookTriggers.newGeneration()
 	rt.subagents.endGeneration(rt.lifecycle.shutdownCtx)
@@ -573,7 +573,7 @@ func (rt *Runtime) observe(ctx context.Context, fn func(ctx context.Context, s e
 func (rt *Runtime) observeFoldersAttached(
 	ctx context.Context, extra []string, attach func(engineSession) error, fn func(ctx context.Context, s engineSession) error,
 ) error {
-	s := rt.readSessionSettings(ctx)
+	s := rt.readSessionSettings()
 	dirs := slices.Clone(s.AdditionalDirectories)
 	work := filepath.Clean(rt.lifecycle.workDir)
 	for _, d := range extra {

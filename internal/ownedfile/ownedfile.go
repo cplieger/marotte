@@ -1,9 +1,7 @@
 // Package ownedfile is the one rule for a file marotte owns that is read absent or unreadable:
-// what one read found (Classify), when a polling owner may act on it (Gate), and what a reader
-// or a merge write builds on meanwhile (Reading, Merging). An absent or unreadable read is held
-// until two consecutive polls agree, because an editor's rename-away save or a partial write
-// looks like a removal or a broken file for a moment; while held, readers keep the owner's
-// applied document.
+// what one read found (Classify), and when a polling owner may act on it (Gate). An absent or
+// unreadable read is held until two consecutive polls agree, because an editor's rename-away save
+// or a partial write looks like a removal or a broken file for a moment.
 package ownedfile
 
 import (
@@ -190,47 +188,3 @@ func (g *Gate) Observe(r Read) bool {
 
 // Reset ends a hold. Every in-process write of the file calls it.
 func (g *Gate) Reset() { g.have = false }
-
-// Source is what a reader or a merge write builds on.
-type Source uint8
-
-// The sources Reading and Merging answer.
-const (
-	Disk    Source = iota + 1 // the bytes just read
-	Applied                   // the owner's applied document
-	Seed                      // the owner's seed
-	Refused                   // the read's error
-)
-
-// Reading answers a reader's source for r, given the read the owner last applied (have is false
-// before any): Disk for a valid read; Seed or Refused, by r's kind, for a read equal to applied or
-// with nothing applied; otherwise (a held read) applied's own answer: Applied when it was valid,
-// Seed when an absence, Refused when unreadable.
-func Reading(r, applied Read, have bool) Source {
-	switch {
-	case r.Kind == Valid:
-		return Disk
-	case !have || r == applied:
-		return byKind(r.Kind)
-	case applied.Kind == Valid:
-		return Applied
-	default:
-		return byKind(applied.Kind)
-	}
-}
-
-// Merging is Reading, except that an unreadable r is always Refused: a merge over it would
-// destroy the person's bytes.
-func Merging(r, applied Read, have bool) Source {
-	if r.Kind == Unreadable {
-		return Refused
-	}
-	return Reading(r, applied, have)
-}
-
-func byKind(k Kind) Source {
-	if k == Absent {
-		return Seed
-	}
-	return Refused
-}

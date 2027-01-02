@@ -49,11 +49,11 @@ describe("resolveIdentity", () => {
   });
 
   it("marks an API-key sign-in, which names no account", async () => {
-    answer({ state: "signed_in", auth: "API key (KIRO_API_KEY)", apiKey: true });
+    answer({ state: "signed_in", auth: "API key", apiKey: true });
     expect(await resolveIdentity()).toEqual({
       state: "signed_in",
       email: "",
-      method: "API key (KIRO_API_KEY)",
+      method: "API key",
       startUrl: "",
       region: "",
       profile: "",

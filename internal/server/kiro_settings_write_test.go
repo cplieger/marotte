@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // kiro-cli, or an unmanaged launcher on PATH, can quote an inherited option it refuses, so a refused write answers in
@@ -18,7 +20,7 @@ func TestWriteKiroSetting_ARefusalAnswersWithoutKiroCLIText(t *testing.T) {
 	}
 	logs := captureLogs(t)
 	runner := &fakeCLIRunner{stdout: "error: invalid option review-marker\n", runErr: exitErr}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 	rec := putKiroSetting(t, s, `{"key":"chat.enableKnowledge","value":"true"}`)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d, want 502", rec.Code)

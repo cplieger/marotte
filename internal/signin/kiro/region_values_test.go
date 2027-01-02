@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/cplieger/go/core/slogx/capture"
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/signin"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // logText flattens every captured record, message and attributes, into one string.
@@ -34,17 +32,11 @@ func TestVaultLoad_ASavedRecordWithARefusedRegionIsLoggedWithoutIt(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := json.Marshal(map[string]any{"backends": map[string]any{string(ID): map[string]any{"data": json.RawMessage(data)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "signin.json"), doc, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	db := testsupport.SetupDB(t, signin.Part)
+	testsupport.SaveSignIn(t, db, string(ID), string(data), false)
 	logs := capture.Default(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	v := signin.Open(ctx, dir, filemode.OS(), New())
+	v := signin.Open(ctx, db.Setup(), db.Keys(), New())
 	t.Cleanup(func() {
 		cancel()
 		v.Wait()

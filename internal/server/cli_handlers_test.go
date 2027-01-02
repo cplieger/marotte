@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type fakeCLIRunner struct {
@@ -48,7 +50,7 @@ func (f *fakeCLIRunner) RunStdoutCapped(_ context.Context, limit int, args ...st
 
 func postDiagnostics(t *testing.T, runner cliRunner) *httptest.ResponseRecorder {
 	t.Helper()
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 	req := httptest.NewRequest(http.MethodPost, "/api/diagnostics", nil)
 	rec := httptest.NewRecorder()
 	s.handleDiagnostics(rec, req)
@@ -173,7 +175,7 @@ func TestHandleDiagnostics_ExecError(t *testing.T) {
 // before the runner is invoked.
 func TestHandleDiagnostics_MethodNotAllowed(t *testing.T) {
 	f := &fakeCLIRunner{stdout: "x"}
-	s := &Server{cliRunner: f, cliTimeouts: defaultCLITimeouts()}
+	s := &Server{cliRunner: f, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 	req := httptest.NewRequest(http.MethodGet, "/api/diagnostics", nil)
 	rec := httptest.NewRecorder()
 	s.handleDiagnostics(rec, req)
@@ -277,7 +279,7 @@ func TestWriteKiroSetting_DefaultModel(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			cli := &modelSettingCLI{list: tc.list}
-			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), defaultModels: tc.models}
 			body := strings.NewReader(fmt.Sprintf(`{"key":"chat.defaultModel","value":%q}`, tc.value))
 			rec := httptest.NewRecorder()
 			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", body))
@@ -303,7 +305,7 @@ func TestWriteKiroSetting_AMissingValueIsRefused(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-served"}`}
-			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 			rec := httptest.NewRecorder()
 			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
 			if rec.Code != http.StatusBadRequest || len(cli.runs) != 0 {
@@ -324,7 +326,7 @@ func TestWriteKiroSetting_ARefusalKeepsKiroCLIsOutput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			logs := captureLogs(t)
 			cli := &modelSettingCLI{runOut: marker, runErr: errors.New("exit status 1: " + marker)}
-			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts()}
+			s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`)}
 			rec := httptest.NewRecorder()
 			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodPut, "/api/kiro-settings", strings.NewReader(body)))
 			if rec.Code != http.StatusBadGateway {
@@ -355,7 +357,7 @@ func TestReadKiroSettings_AnUnofferedDefaultIsReported(t *testing.T) {
 		"Kiro default":       {fakeDefaultModels{served: []string{"m-served"}, known: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := &Server{cliRunner: &modelSettingCLI{list: `{}`}, cliTimeouts: defaultCLITimeouts(), defaultModels: tc.models}
+			s := &Server{cliRunner: &modelSettingCLI{list: `{}`}, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), defaultModels: tc.models}
 			rec := httptest.NewRecorder()
 			s.handleKiroSettings(rec, httptest.NewRequest(http.MethodGet, "/api/kiro-settings?keys=chat.defaultModel", nil))
 			var body struct {
@@ -374,7 +376,7 @@ func TestReadKiroSettings_AnUnofferedDefaultIsReported(t *testing.T) {
 func TestReadKiroSettings_AWorkspacePinIsReported(t *testing.T) {
 	cli := &modelSettingCLI{list: `{"chat.defaultModel":"m-global"}`}
 	s := &Server{
-		cliRunner: cli, cliTimeouts: defaultCLITimeouts(),
+		cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`),
 		defaultModels: fakeDefaultModels{pinModel: "m-ws", pinFile: ".kiro/settings/cli.json"},
 	}
 	rec := httptest.NewRecorder()

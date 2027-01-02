@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestValidatePromptPayload(t *testing.T) {
@@ -187,7 +188,7 @@ func TestOpenPromptTurn_HeaderFallbackSeedsKiroDefaultModel(t *testing.T) {
 			rec := &initRecorder{}
 			roles := &promptRoles{
 				turnOutcome: rec,
-				workspace:   Workspace{ConfigDir: t.TempDir()},
+				workspace:   Workspace{Settings: testsupport.Settings(t, `{}`)},
 				newModel:    func() string { return "claude-default" },
 			}
 			p := &marotte.PromptCommand{Text: "hi", MessageID: "msg-1", Model: tc.named}

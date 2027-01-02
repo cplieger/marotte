@@ -23,7 +23,7 @@ func TestEngineDoors_WithNoEngineAnswerEngineDown(t *testing.T) {
 	t.Cleanup(func() { shutdownHub(t, h) })
 	reportMCP(t, h, sessionOf("everything"), failedMCP("everything", marotte.MCPSource{}, "boom"))
 	reportMCP(t, h, sessionOf("linear"), awaitingSignIn("linear", marotte.MCPSource{}))
-	h.mcpRegistry.clientSecrets = true
+	h.mcpRegistry.clientSecrets = func() bool { return true }
 	h.SetMCPOAuthClients(fakeOAuthClients{"linear": {URL: "https://mcp.linear.example/mcp", ClientID: "marotte-client"}})
 	h.config.SetGovernance(t.Context(), marotte.GovernanceStatePayload{
 		Known: true, IsEnterprise: true,

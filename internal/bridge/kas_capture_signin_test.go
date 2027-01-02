@@ -3,6 +3,7 @@ package bridge_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,47 +15,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/bridge"
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/signin/kiro"
+	"github.com/cplieger/marotte/internal/store"
 )
 
 const (
-	// captureSignInEnv names the marotte sign-in vault file a capture answers kiro-cli's credential ask from.
+	// captureSignInEnv names the config folder of the marotte whose sign-in a capture answers kiro-cli's credential ask
+	// from.
 	captureSignInEnv = "MAROTTE_CAPTURE_SIGNIN"
-	signInFile       = "signin.json"
+	setupDB          = store.DirName + "/marotte.db"
+	keyFile          = "keys/marotte.key"
 	signInPrecheck   = 5 * time.Second
 )
 
 // signInWords are the record's keys whose values a capture carries as ordinary words, so it may hold them.
 var signInWords = []string{"region", "provider"}
-
-var errVaultReadOnly = errors.New("the capture opens the sign-in vault read-only")
-
-// readOnlyDisk refuses every write, so no vault the capture opens can change the file the running marotte owns.
-type readOnlyDisk struct{ filemode.Disk }
-
-func (readOnlyDisk) Remove(string) error  { return errVaultReadOnly }
-func (readOnlyDisk) SyncDir(string) error { return errVaultReadOnly }
-
-func (readOnlyDisk) Stage(context.Context, string) (filemode.Staged, error) {
-	return nil, errVaultReadOnly
-}
-
-// OpenNoFollow refuses a chmod on the handle too: the vault's read narrows a wider-than-private file to 0600 on it.
-func (d readOnlyDisk) OpenNoFollow(path string) (filemode.Handle, error) {
-	h, err := d.Disk.OpenNoFollow(path)
-	if err != nil {
-		return nil, err
-	}
-	return readOnlyHandle{h}, nil
-}
-
-type readOnlyHandle struct{ filemode.Handle }
-
-func (readOnlyHandle) Chmod(fs.FileMode) error { return errVaultReadOnly }
 
 // captureBackend is marotte's kiro backend with renewal refused: marotte is the account's one refresher, and a
 // second refresher of its rotating refresh token would invalidate marotte's. Validate hands every record the
@@ -76,9 +55,9 @@ func (b captureBackend) Validate(c signin.Credential) error {
 	return nil
 }
 
-// captureSignIn answers kiro-cli's host callback through marotte's own vault, opened on the file at each ask so the
-// renewals the running marotte saves reach the capture. values are every record value it read, which no capture
-// may hold.
+// captureSignIn answers kiro-cli's host callback through marotte's own vault, opened at each ask on a copy of what the
+// running marotte has saved, so its renewals reach the capture and nothing is written in its folder. values are every
+// record value it read, which no capture may hold.
 type captureSignIn struct {
 	values map[string]struct{}
 	decl   signin.Declaration
@@ -86,18 +65,19 @@ type captureSignIn struct {
 	mu     sync.Mutex
 }
 
-// liveSignIn is the vault MAROTTE_CAPTURE_SIGNIN names, checked to answer now. It skips when the variable is unset.
+// liveSignIn is the sign-in of the marotte MAROTTE_CAPTURE_SIGNIN names, checked to answer now. It skips when the
+// variable is unset.
 func liveSignIn(t *testing.T) *captureSignIn {
 	t.Helper()
-	path := os.Getenv(captureSignInEnv)
-	if path == "" {
-		t.Skip(captureSignInEnv + " names no marotte sign-in vault (" + signInFile + ") to answer kiro-cli's credential ask from")
+	dir := os.Getenv(captureSignInEnv)
+	if dir == "" {
+		t.Skip(captureSignInEnv + " names no config folder of a signed-in marotte to answer kiro-cli's credential ask from")
 	}
 	// An inherited KIRO_API_KEY outranks the host callback's answer inside KAS.
 	if os.Getenv("KIRO_API_KEY") != "" {
 		t.Fatal("KIRO_API_KEY is set, and it outranks the vault's answer inside KAS: unset it for the capture")
 	}
-	s, err := openCaptureSignIn(path)
+	s, err := openCaptureSignIn(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,35 +89,111 @@ func liveSignIn(t *testing.T) *captureSignIn {
 	return s
 }
 
-func openCaptureSignIn(path string) (*captureSignIn, error) {
-	if !filepath.IsAbs(path) || filepath.Base(path) != signInFile {
-		return nil, fmt.Errorf("%s is %q, want the absolute path of marotte's %s", captureSignInEnv, path, signInFile)
+func openCaptureSignIn(dir string) (*captureSignIn, error) {
+	if _, err := os.Stat(filepath.Join(dir, setupDB)); err != nil || !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%s is %q, want the absolute path of marotte's config folder, which holds %s", captureSignInEnv, dir, setupDB)
 	}
-	return &captureSignIn{values: map[string]struct{}{}, decl: kiro.New().Declaration(), dir: filepath.Dir(path)}, nil
+	return &captureSignIn{values: map[string]struct{}{}, decl: kiro.New().Declaration(), dir: dir}, nil
 }
 
-// open opens the vault on the file under lifetime.
-func (s *captureSignIn) open(lifetime context.Context) *signin.Vault {
-	return signin.Open(lifetime, s.dir, readOnlyDisk{filemode.OS()}, captureBackend{Backend: kiro.New(), note: s.note})
+// withVault runs fn on a vault over the sign-ins as they are saved now.
+func (s *captureSignIn) withVault(fn func(*signin.Vault)) (err error) {
+	tmp, err := os.MkdirTemp("", "marotte-capture-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	lifetime, stop := context.WithCancel(context.Background())
+	defer stop()
+	db, err := s.copyInto(lifetime, tmp)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, db.Close(context.Background())) }()
+	v := signin.Open(lifetime, db.Setup(), db.Keys(), captureBackend{Backend: kiro.New(), note: s.note})
+	fn(v)
+	stop()
+	v.Wait()
+	return nil
+}
+
+// copyInto makes a store in tmp with the sign-ins of the running marotte and its key. The store of marotte refuses a copy
+// of a file in use, so the rows are read with SQLite alone.
+func (s *captureSignIn) copyInto(ctx context.Context, tmp string) (*store.DB, error) {
+	raw := filepath.Join(tmp, "raw.db")
+	data, wal, err := s.savedFiles()
+	if err == nil {
+		err = errors.Join(os.WriteFile(raw, data, 0o600), os.WriteFile(raw+"-wal", wal, 0o600))
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, err := os.ReadFile(filepath.Join(s.dir, keyFile))
+	if err != nil {
+		return nil, err
+	}
+	from, err := sql.Open("sqlite", "file:"+raw)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = from.Close() }()
+	var lapsed bool
+	var credential sql.NullString
+	err = from.QueryRowContext(ctx, `select lapsed, credential from kiro_sign_ins where backend = ?`, s.decl.Backend).Scan(&lapsed, &credential)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	db, err := store.Open(ctx, tmp, "capture", signin.Part)
+	if err != nil {
+		return nil, err
+	}
+	// After the store: a key with no store beside it says that one is gone.
+	if err := errors.Join(os.Mkdir(filepath.Join(tmp, filepath.Dir(keyFile)), 0o700), os.WriteFile(filepath.Join(tmp, keyFile), key, 0o600)); err != nil {
+		return nil, errors.Join(err, db.Close(context.Background()))
+	}
+	if err := db.Setup().Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert into kiro_sign_ins(backend, lapsed, credential) values(?, ?, ?)`, s.decl.Backend, lapsed, credential)
+		return err
+	}); err != nil {
+		return nil, errors.Join(err, db.Close(context.Background()))
+	}
+	return db, nil
+}
+
+// savedFiles reads the file and the log beside it until neither changed in between: a save in the middle would leave a
+// file and a log that do not belong together.
+func (s *captureSignIn) savedFiles() (data, wal []byte, err error) {
+	path := filepath.Join(s.dir, setupDB)
+	for range 20 {
+		again, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		log, err := os.ReadFile(path + "-wal")
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, err
+		}
+		if data != nil && bytes.Equal(again, data) && bytes.Equal(log, wal) {
+			return data, wal, nil
+		}
+		data, wal = again, log
+	}
+	return nil, nil, fmt.Errorf("%s changed at every look", setupDB)
 }
 
 // answer is the vault's answer to one host callback, as marotte answers it.
-func (s *captureSignIn) answer(ctx context.Context) (json.RawMessage, *marotte.RPCError) {
-	lifetime, stop := context.WithCancel(context.Background())
-	v := s.open(lifetime)
-	rep := v.Answer(ctx, v.Admit(s.decl.Backend))
-	stop()
-	v.Wait()
-	return rep.Result, rep.Err
+func (s *captureSignIn) answer(ctx context.Context) (result json.RawMessage, rpcErr *marotte.RPCError) {
+	if err := s.withVault(func(v *signin.Vault) {
+		rep := v.Answer(ctx, v.Admit(s.decl.Backend))
+		result, rpcErr = rep.Result, rep.Err
+	}); err != nil {
+		return nil, &marotte.RPCError{Code: -32603, Message: err.Error()}
+	}
+	return result, rpcErr
 }
 
-// read reads the file's record into values without answering.
-func (s *captureSignIn) read() {
-	lifetime, stop := context.WithCancel(context.Background())
-	v := s.open(lifetime)
-	stop()
-	v.Wait()
-}
+// read reads the saved record into values without answering.
+func (s *captureSignIn) read() error { return s.withVault(func(*signin.Vault) {}) }
 
 func (s *captureSignIn) note(c signin.Credential) {
 	var record any

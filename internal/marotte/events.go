@@ -111,6 +111,9 @@ const (
 	EventChatStatus        EventType = "chat_status"
 	EventCodeReferences    EventType = "code_references"
 	EventCompactionStarted EventType = "compaction_started"
+	// EventConditionsChanged is an empty refetch signal for GET /api/conditions: something that is wrong with marotte
+	// itself began or ended.
+	EventConditionsChanged EventType = "conditions_changed"
 	EventConnected         EventType = "connected"
 	// EventDecisionSettled retires an ask on every surface that did NOT answer it: the *_needed
 	// events reach every tab and a watching run tab, only the first answer is accepted, and it

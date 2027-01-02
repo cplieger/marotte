@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // promptTag reads params' _meta.kiro.userMessageTag, "" when absent.
@@ -17,11 +18,9 @@ func promptTag(params any) string {
 }
 
 func TestBuildPromptParams_TagsThePromptWithItsTurnID(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{}`)
 	p := &marotte.PromptCommand{Text: "hi", MessageID: "m-1"}
 
-	params, _ := buildPromptParams(t.Context(), Workspace{ConfigDir: dir}, fixedSession("s"), p, "t-abc", 0)
+	params, _ := buildPromptParams(t.Context(), Workspace{Settings: testsupport.Settings(t, `{}`)}, fixedSession("s"), p, "t-abc", 0)
 
 	if got := promptTag(params); got != "t-abc" {
 		t.Errorf("params[_meta].kiro.userMessageTag = %q, want the turn id %q", got, "t-abc")
@@ -61,15 +60,13 @@ func (b *tagRetryBridge) CallAt(_ context.Context, method string, params any) (*
 // The retry re-sends the empty turn's params under a turn of its own, so its prompt must carry
 // the retry's id: with the empty turn's, the retry's turn_start would never bind it.
 func TestRetryEmptyTurnPrompt_TagsTheRetryWithItsOwnTurnID(t *testing.T) {
-	dir := t.TempDir()
-	writeConfig(t, dir, `{}`)
 	p := &marotte.PromptCommand{Text: "q", MessageID: "m1"}
-	params, _ := buildPromptParams(t.Context(), Workspace{ConfigDir: dir}, fixedSession("s0"), p, "t-empty", 0)
+	params, _ := buildPromptParams(t.Context(), Workspace{Settings: testsupport.Settings(t, `{}`)}, fixedSession("s0"), p, "t-empty", 0)
 	outcome := &recoveryOutcome{}
 	bridges := &tagRetryBridges{recoveryBridges: &recoveryBridges{benchDeps: newBenchDeps()}, bridge: &tagRetryBridge{}}
 	roles := promptRolesOf(bridges)
 	roles.admission, roles.turnOutcome = outcome, outcome
-	roles.workspace = Workspace{ConfigDir: dir}
+	roles.workspace = Workspace{Settings: testsupport.Settings(t, `{}`)}
 
 	retryEmptyTurnPrompt(t.Context(), roles, testReservation("c1", true), "t-empty", p, params)
 

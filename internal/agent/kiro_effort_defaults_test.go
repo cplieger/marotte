@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -314,7 +313,7 @@ func countSettingsUpdated(h *Runtime, since uint64) int {
 
 func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 	t.Parallel()
-	h, configDir, workspaceFile := rememberFixture(t)
+	h, _, workspaceFile := rememberFixture(t)
 	fake := fakeKiroSettingsOf(t, h)
 	workspaceBefore, err := os.ReadFile(workspaceFile)
 	if err != nil {
@@ -340,9 +339,6 @@ func TestRememberEffort_WritesKiroCLIModelDefaults(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(workspaceFile); string(after) != string(workspaceBefore) {
 		t.Errorf("the workspace file changed to %s; a pick writes only the global file", after)
-	}
-	if data, err := os.ReadFile(filepath.Join(configDir, "config.json")); err == nil && strings.Contains(string(data), "effort") {
-		t.Errorf("config.json = %s, want no effort memory of marotte's own", data)
 	}
 
 	since = h.bus.fanout.Position(sse.All()).Head

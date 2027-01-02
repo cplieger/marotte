@@ -4,7 +4,7 @@ import { signal, type ReadonlySignal } from "@cplieger/reactive";
 import { apiGetTyped } from "./api-client.js";
 import { GLOBAL_BANNER, clearBannerCodes, showBanner } from "./banner-stack.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
-import { showLoginModal } from "./modals.js";
+import { showKeyForm, showLoginModal } from "./modals.js";
 import { setSignInMark } from "./status.js";
 import { decodeWhoamiResponse } from "./wire/decoders.gen.js";
 import type { FailureKind, SignInHealth } from "./wire/types.gen.js";
@@ -21,14 +21,12 @@ const FAILING_TEXT =
   "Chats and workflows fail until it answers, and marotte resumes held workflows by itself.";
 const SIGNED_OUT_TEXT =
   "Your Kiro sign-in ended, so chats and workflows fail. Sign in to Kiro to continue.";
-/** The API key's words (internal/marotte SignInAPIKeyCause and SignInAPIKeyRemedy): marotte refuses every sign-in
- *  while the key is set, so this banner offers none. */
+/** The API key's words (internal/marotte SignInAPIKeyCause). */
 const API_KEY_TEXT =
-  "Kiro refused the KIRO_API_KEY marotte signs in with, so chats and workflows fail. " +
-  "Replace the key in marotte's environment, then restart marotte.";
+  "Kiro refused the API key marotte signs in with, so chats and workflows fail. " +
+  "Enter another key, or log out to use an account.";
 
-/** Whether KIRO_API_KEY signs the engine in (whoami's `apiKey`, fixed for the server process): the server then
- *  refuses every sign-in, so nothing offers one. */
+/** Whether an API key is saved (whoami's `apiKey`): the server then refuses a sign-in with an account. */
 const apiKeySignIn = signal(false);
 
 export function adoptAPIKeySignIn(on: boolean): void {
@@ -85,7 +83,10 @@ function paint(h: SignInHealth): void {
       return;
     case "signed_out":
       if (h.cause === "api_key_refused") {
-        showBanner(GLOBAL_BANNER, CODE, API_KEY_TEXT, "error", false);
+        showBanner(GLOBAL_BANNER, CODE, API_KEY_TEXT, "error", false, {
+          label: "Enter another key",
+          onClick: showKeyForm,
+        });
       } else {
         showBanner(GLOBAL_BANNER, CODE, SIGNED_OUT_TEXT, "error", false, link);
       }

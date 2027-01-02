@@ -20,7 +20,6 @@ import (
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/durable"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/subject"
 )
 
@@ -206,7 +205,8 @@ func (lc *chatLifecycle) orderFactsLocked() orderFacts {
 			}
 			return a.res, takeGranted
 		},
-		newOffer: func() uint64 { return r.offerTokens.Add(1) },
+		newOffer:     func() uint64 { return r.offerTokens.Add(1) },
+		continueHeld: r.continueHeld,
 		gate: func(e *runEntry) (bool, time.Time) {
 			if r.gate == nil {
 				return true, time.Time{}
@@ -591,11 +591,11 @@ func (bc *bridgeCoordinator) runLife(ctx context.Context, chatID marotte.ChatID,
 }
 
 // sendMode is what s does beside a steerable turn: its own mode, else the instance's interrupt_mode setting.
-func (bc *bridgeCoordinator) sendMode(ctx context.Context, s *command.Submission) marotte.InterruptMode {
+func (bc *bridgeCoordinator) sendMode(s *command.Submission) marotte.InterruptMode {
 	if s.Mode.Valid() {
 		return s.Mode
 	}
-	return settings.InterruptModeIn(ctx, bc.lifecycle.configDir)
+	return bc.lifecycle.settings.Now().InterruptMode
 }
 
 // Submit places a sent message on the chat's run list (command.runQueue.Submit).
@@ -604,7 +604,7 @@ func (bc *bridgeCoordinator) Submit(ctx context.Context, chatID marotte.ChatID, 
 	if err != nil {
 		return command.SubmitAnswer{}, err
 	}
-	mode := bc.sendMode(ctx, s)
+	mode := bc.sendMode(s)
 	lc.mu.Lock()
 	if lc.ended {
 		lc.mu.Unlock()

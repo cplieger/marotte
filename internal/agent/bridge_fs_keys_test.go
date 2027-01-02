@@ -11,6 +11,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // A KIRO_HOME relocated into the workspace keeps its key folder out of every agent file verb, as the file browser does.
@@ -30,7 +31,7 @@ func TestConfine_RefusesTheKiroHomeKeys(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = root.Close() })
 	lt := &lifetime{
-		workDir: work, workRoot: root,
+		workDir: work, workRoot: root, settings: testsupport.Settings(t, `{}`),
 		sensitive: filebrowse.NewSensitive(t.TempDir()).WithProtectedDirs(keys),
 	}
 	for _, tc := range []struct {
@@ -43,11 +44,11 @@ func TestConfine_RefusesTheKiroHomeKeys(t *testing.T) {
 		{"kiro-state/keys", fsRead},
 		{"kiro-state/keys/gateway.json", fsUnlink},
 	} {
-		if _, err := lt.confine(t.Context(), tc.p, tc.access); !errors.Is(err, errProtectedPath) {
+		if _, err := lt.confine(tc.p, tc.access); !errors.Is(err, errProtectedPath) {
 			t.Errorf("confine(%s, %d) err = %v, want errProtectedPath", tc.p, tc.access, err)
 		}
 	}
-	if target, err := lt.confine(t.Context(), "kiro-state", fsRead); err != nil {
+	if target, err := lt.confine("kiro-state", fsRead); err != nil {
 		t.Errorf("confine(kiro-state) err = %v, want the folder itself allowed", err)
 	} else {
 		target.release()

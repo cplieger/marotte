@@ -296,7 +296,7 @@ func TestSignOutDoor_WaitsOutARestartDrain(t *testing.T) {
 		return got
 	}
 	t.Run("a cancelled restart", func(t *testing.T) {
-		o, _, _ := heldOwner(t)
+		o := readyOwner(t)
 		reg := &mcpRegistry{engine: o}
 		drain(o)
 		got := wait(t, reg)
@@ -306,7 +306,7 @@ func TestSignOutDoor_WaitsOutARestartDrain(t *testing.T) {
 		}
 	})
 	t.Run("an engine that exits", func(t *testing.T) {
-		o, _, _ := heldOwner(t)
+		o := readyOwner(t)
 		reg := &mcpRegistry{engine: o}
 		drain(o)
 		got := wait(t, reg)

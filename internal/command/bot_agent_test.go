@@ -3,8 +3,6 @@ package command
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,21 +12,24 @@ import (
 	"github.com/cplieger/marotte/internal/policyfile"
 )
 
-// fakeAgents holds new chats' profile and what the person was told.
+// fakeAgents holds the person's switch, what a new chat begins with, and what the person was told.
 type fakeAgents struct {
-	profile string
-	told    []string
+	profile    string
+	told       []string
+	allowed    bool
+	supervised bool
 }
 
-func (f *fakeAgents) NewChatProfile(context.Context) string { return f.profile }
+func (f *fakeAgents) Allowed() bool { return f.allowed }
+
+func (f *fakeAgents) NewChat() (profile string, supervised bool) { return f.profile, f.supervised }
 
 func (f *fakeAgents) Tell(_ context.Context, _ marotte.ChatID, n *marotte.NotificationPayload) {
 	f.told = append(f.told, n.Title+": "+n.Body)
 }
 
-// agentWorld is a chat c-own, a Bot c-other and the draft c-bot, over the
-// settings in config.
-func agentWorld(t *testing.T, config string) (roles *botRoles, fakes *botFakes, agents *fakeAgents) {
+// agentWorld is a chat c-own, a Bot c-other and the draft c-bot, with the switch on.
+func agentWorld(t *testing.T) (roles *botRoles, fakes *botFakes, agents *fakeAgents) {
 	t.Helper()
 	store := newChats(t)
 	if _, err := store.Mutate(t.Context(), "c-own", func(c *marotte.Chat, _ bool) bool {
@@ -40,19 +41,10 @@ func agentWorld(t *testing.T, config string) (roles *botRoles, fakes *botFakes, 
 	seedBot(t, store, "c-other", "Other", &marotte.Bot{StartedAt: 1})
 	seedBot(t, store, "c-bot", "New Bot", &marotte.Bot{})
 	roles, fakes = newBotRoles(t, store)
-	agents = &fakeAgents{
-		profile: policyfile.ProfileDelegated,
-	}
-	roles.agents, roles.configDir = agents, t.TempDir()
-	if config != "" {
-		if err := os.WriteFile(filepath.Join(roles.configDir, "config.json"), []byte(config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	agents = &fakeAgents{allowed: true, profile: policyfile.ProfileDelegated}
+	roles.agents = agents
 	return roles, fakes, agents
 }
-
-const allowed = `{"bots_by_agents_enabled": true}`
 
 // byAgent is a save of p that a program sends.
 func byAgent(t *testing.T, roles *botRoles, p marotte.BotSaveCommand) error {
@@ -68,20 +60,16 @@ func agentSave(base int) marotte.BotSaveCommand {
 }
 
 func TestCmdBotSave_AnAgentNeedsThePersonsSwitch(t *testing.T) {
-	for name, config := range map[string]string{
-		"never chosen": "", "off": `{"bots_by_agents_enabled": false}`, "no boolean": `{"bots_by_agents_enabled": "true"}`,
-		"unreadable": `{"bots_by_agents_enabled": true`,
-	} {
-		roles, _, _ := agentWorld(t, config)
-		err := byAgent(t, roles, agentSave(0))
-		if code, reason, _ := StatusOf(err); code != http.StatusForbidden || reason != apicaller.ReasonOwnerOnly || !strings.Contains(err.Error(), "Settings, Permissions, Agents may set up Bots") {
-			t.Errorf("%s: %d %s %v, want 403 owner_only and where the switch is", name, code, reason, err)
-		}
-		if c := botOf(t, roles.chats, "c-bot"); c.Name != "New Bot" || c.Bot.Goal != "" {
-			t.Errorf("%s: saved %q all the same", name, c.Name)
-		}
-		saveBot(t, roles, "c-bot", new(marotte.BotSaveCommand{Name: "By hand", Goal: "g"}))
+	roles, _, agents := agentWorld(t)
+	agents.allowed = false
+	err := byAgent(t, roles, agentSave(0))
+	if code, reason, _ := StatusOf(err); code != http.StatusForbidden || reason != apicaller.ReasonOwnerOnly || !strings.Contains(err.Error(), "Settings, Permissions, Agents may set up Bots") {
+		t.Errorf("%d %s %v, want 403 owner_only and where the switch is", code, reason, err)
 	}
+	if c := botOf(t, roles.chats, "c-bot"); c.Name != "New Bot" || c.Bot.Goal != "" {
+		t.Errorf("saved %q all the same", c.Name)
+	}
+	saveBot(t, roles, "c-bot", new(marotte.BotSaveCommand{Name: "By hand", Goal: "g"}))
 }
 
 func TestCmdBotSave_AnAgentSaysWhoItIs(t *testing.T) {
@@ -96,7 +84,7 @@ func TestCmdBotSave_AnAgentSaysWhoItIs(t *testing.T) {
 		"another Bot":     {"c-other", http.StatusForbidden, "a Bot cannot set up"},
 		"the Bot itself":  {"c-bot", http.StatusForbidden, "itself included"},
 	} {
-		roles, _, _ := agentWorld(t, allowed)
+		roles, _, _ := agentWorld(t)
 		p := agentSave(0)
 		p.Chat = tc.chat
 		if err := byAgent(t, roles, p); statusOf(err) != tc.code || !strings.Contains(err.Error(), tc.says) {
@@ -130,7 +118,7 @@ func TestCmdBotSave_ABotOfAnAgentGetsTheNarrowestRights(t *testing.T) {
 		{delegated, custom, guarded, custom},
 		{trusted, "", "", trusted},
 	} {
-		roles, _, agents := agentWorld(t, allowed)
+		roles, _, agents := agentWorld(t)
 		agents.profile = tc.newChats
 		setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SecurityProfile = tc.own })
 		setChat(t, roles, "c-bot", func(c *marotte.Chat) { c.SecurityProfile = tc.draft })
@@ -148,17 +136,17 @@ func TestCmdBotSave_ABotOfAnAgentGetsTheNarrowestRights(t *testing.T) {
 func TestCmdBotSave_AnAgentNeverTurnsSupervisedOff(t *testing.T) {
 	off, on := false, true
 	for name, tc := range map[string]struct {
-		config     string
-		own, draft bool
-		want       bool
+		own, draft, newChats bool
+		want                 bool
 	}{
-		"by nothing":         {allowed, false, false, false},
-		"by new chats":       {`{"bots_by_agents_enabled": true, "supervised_default": true}`, false, false, true},
-		"by the agent's own": {allowed, true, false, true},
-		"by the draft":       {allowed, false, true, true},
+		"by nothing":         {false, false, false, false},
+		"by new chats":       {false, false, true, true},
+		"by the agent's own": {true, false, false, true},
+		"by the draft":       {false, true, false, true},
 	} {
 		for _, sent := range []*bool{nil, &off, &on} {
-			roles, _, _ := agentWorld(t, tc.config)
+			roles, _, agents := agentWorld(t)
+			agents.supervised = tc.newChats
 			setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SupervisedMode = tc.own })
 			setChat(t, roles, "c-bot", func(c *marotte.Chat) { c.SupervisedMode = tc.draft })
 			p := agentSave(0)
@@ -177,7 +165,7 @@ func TestCmdBotSave_AnAgentNeverTurnsSupervisedOff(t *testing.T) {
 		}
 	}
 
-	roles, _, _ := agentWorld(t, allowed)
+	roles, _, _ := agentWorld(t)
 	seedBot(t, roles.chats, "c-bot", "Watcher", &marotte.Bot{StartedAt: 5, Goal: "old"})
 	setChat(t, roles, "c-bot", func(c *marotte.Chat) { c.SupervisedMode, c.SecurityProfile = true, policyfile.ProfileUnrestricted })
 	setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SecurityProfile = policyfile.ProfileUnrestricted })
@@ -214,7 +202,7 @@ func TestCmdBotSave_AnAgentChangesNoBotThatMayDoMoreThanItsChat(t *testing.T) {
 		{trusted, custom, guarded, false, false, []string{"is Guarded,", "is Custom."}},
 		{trusted, trusted, guarded, true, false, []string{"your chat is supervised and the Bot is not", "on its page"}},
 	} {
-		roles, _, agents := agentWorld(t, allowed)
+		roles, _, agents := agentWorld(t)
 		agents.profile = tc.newChats
 		seedBot(t, roles.chats, "c-bot", "Watcher", &marotte.Bot{StartedAt: 5, Goal: "old"})
 		setChat(t, roles, "c-own", func(c *marotte.Chat) { c.SecurityProfile, c.SupervisedMode = tc.own, tc.ownChecked })
@@ -240,7 +228,7 @@ func TestCmdBotSave_AnAgentChangesNoBotThatMayDoMoreThanItsChat(t *testing.T) {
 }
 
 func TestCmdBotSave_TheRecordAndThePersonKnowTheAgent(t *testing.T) {
-	roles, fakes, agents := agentWorld(t, allowed)
+	roles, fakes, agents := agentWorld(t)
 	look := func(when, made, changed string, told ...string) *marotte.Bot {
 		t.Helper()
 		b := botOf(t, roles.chats, "c-bot").Bot

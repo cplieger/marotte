@@ -3,10 +3,10 @@
 // (push-subject.ts, which is DOM-free, so the worker and the page both take it from there).
 import { describe, it, expect, beforeEach } from "vitest";
 import { settingsPayload } from "./__test-helpers__/settings.js";
+import settingsGo from "../internal/marotte/domain_settings.go?raw";
 import pushTypesGo from "../internal/marotte/push_types.go?raw";
 import pushServiceGo from "../internal/push/service.go?raw";
-import settingsDefaultsGo from "../internal/settings/defaults.go?raw";
-import settingsEffectiveGo from "../internal/settings/effective.go?raw";
+import settingsDefaultsJSON from "../internal/server/testdata/settings_defaults.json?raw";
 import pushSubjectSrc from "./push-subject.ts?raw";
 import { KEYED_PUSH_DEFAULTS, KEYED_PUSH_KINDS } from "./push-kinds.js";
 
@@ -42,18 +42,16 @@ describe("subject prefixes", () => {
 // with the server's registry.
 describe("keyed push kinds", () => {
   it("names every kind the server registry gives a settings key, and no other", () => {
-    // Each keyed entry reads {marotte.PushKind<Name>, settings.Key<Name>, <default>}; the floor is
-    // the one entry whose key is the empty string.
-    const entries = [
-      ...pushServiceGo.matchAll(/\{marotte\.PushKind(\w+),\s*(settings\.Key\w+|""),/g),
-    ];
+    // Each keyed entry reads {marotte.PushKind<Name>, func(...) bool {...}}; the floor is the one
+    // entry with nil.
+    const entries = [...pushServiceGo.matchAll(/\{marotte\.PushKind(\w+), (func|nil)\b/g)];
     expect(entries.length, "no kindRegistry entries parsed").toBeGreaterThan(1);
-    const keyedCount = entries.filter((e) => e[2] !== '""').length;
+    const keyedCount = entries.filter((e) => e[2] !== "nil").length;
     expect(Object.keys(KEYED_PUSH_KINDS)).toHaveLength(keyedCount);
     // And the settings keys match the ones the server reads.
     for (const settingsKey of Object.values(KEYED_PUSH_KINDS)) {
-      expect(settingsDefaultsGo, `${settingsKey} is not a declared settings key`).toContain(
-        `= "${settingsKey}"`,
+      expect(settingsGo, `${settingsKey} is not a declared settings key`).toContain(
+        `json:"${settingsKey}"`,
       );
     }
   });
@@ -114,29 +112,13 @@ describe("keyed push kinds", () => {
 
 /** The Go name is spelled rather than derived from the settings key: any snake-to-Pascal rule yields
  *  `NotifyPrStatus` where the server declares `NotifyPRStatus`. */
-const polarities = [
-  { kind: "agent_finished", goConst: "DefaultNotifyAgentFinished" },
-  { kind: "pr_status", goConst: "DefaultNotifyPRStatus" },
-  { kind: "run_outcome", goConst: "DefaultNotifyRunOutcome" },
-  { kind: "sign_in", goConst: "DefaultNotifySignIn" },
-  { kind: "bot_rule", goConst: "DefaultNotifyBotRule" },
-  { kind: "bot_setup", goConst: "DefaultNotifyBotSetup" },
-] as const;
 
-// The client half of the polarity contract.
-describe("KEYED_PUSH_DEFAULTS against the Go constants", () => {
-  it.each(polarities)("$kind carries settings.$goConst's value", ({ kind, goConst }) => {
-    // Anchored to a whole declaration line, and required to match exactly once: an unanchored
-    // first-match would let a REFERENCE to the constant answer for its declaration, and a second
-    // declaration would be read as agreement with the first.
-    const decl = new RegExp(`^\\s*${goConst}\\s*=\\s*(true|false)\\s*$`, "gm");
-    const hits = [...settingsEffectiveGo.matchAll(decl)];
-    expect(
-      hits,
-      `settings.${goConst} is not declared exactly once in internal/settings/effective.go`,
-    ).toHaveLength(1);
-    const want = hits[0]?.[1] === "true";
-    expect(KEYED_PUSH_DEFAULTS[kind]).toBe(want);
+// The file is what a new installation answers, which TestSettingsGet_AFreshStartAnswersWhatItAlwaysDid holds.
+describe("KEYED_PUSH_DEFAULTS against what a new installation has", () => {
+  const defaults = JSON.parse(settingsDefaultsJSON) as Record<string, unknown>;
+  it.each(Object.entries(KEYED_PUSH_KINDS))("%s starts as %s does", (kind, key) => {
+    expect(defaults).toHaveProperty(key);
+    expect((KEYED_PUSH_DEFAULTS as Record<string, boolean>)[kind]).toBe(defaults[key]);
   });
 });
 
@@ -160,9 +142,8 @@ describe("restoreNotifications", () => {
     expect(notify.isKindEnabled("pr_status")).toBe(true);
   });
 
-  // Every field of the effective payload is REQUIRED, so "absent" means absent from config.json:
-  // the server resolved it to settings.Default* before answering, and these two cases are the two
-  // polarities that resolution can carry.
+  // Every field of the effective payload is REQUIRED, so one
+  // nobody has chosen carries its default, and these two cases are the two polarities it can have.
   it("takes agent_finished's resolved default, which is ON", async () => {
     const notify = await import("./notify.js");
     notify.restoreNotifications(settingsPayload({ notifications_enabled: true }));

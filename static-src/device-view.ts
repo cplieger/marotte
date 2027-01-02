@@ -151,7 +151,7 @@ export function setSectionFolded(key: string, folded: boolean): void {
   writeBlob({ sidebar_folds: { ...kept, [key]: folded } });
 }
 
-/** The cached theme choice or null; a cache of `config.json`'s value that never outranks it. */
+/** The cached theme choice or null; a cache of the server's value that never outranks it. */
 export function cachedTheme(): ThemeChoice | null {
   const t = readBlob()["theme"];
   return t === "dark" || t === "light" || t === "system" ? t : null;

@@ -64,7 +64,7 @@ func (st *Settings) cacheConfigurationState(raw json.RawMessage) {
 // announceSettings tells every tab to refetch GET /api/settings.
 func (st *Settings) announceSettings() {
 	if st.broadcast != nil && st.lifecycle != nil {
-		settings.Announce(st.lifecycle.shutdownCtx, st.lifecycle.configDir, st.broadcast)
+		st.lifecycle.settings.Announce(st.lifecycle.shutdownCtx)
 	}
 }
 

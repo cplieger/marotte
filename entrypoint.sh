@@ -32,13 +32,13 @@ restore_tmp_mode() {
 
 restore_tmp_mode /tmp
 
-# These commands end by themselves and need nothing of what follows: `store` (internal/composition/backup.go) works on the
-# database while marotte is stopped, `version` prints one line.
+# These commands need nothing of what follows: `store` works on the database while marotte is stopped, `admin` asks the
+# marotte that runs (internal/composition/backup.go, key_file.go), and `version` prints one line.
 case "${1:-}" in
   "") ;;
-  store | version) exec /app/marotte "$@" ;;
+  store | admin | version) exec /app/marotte "$@" ;;
   # The word is not repeated: it can be a secret that stands in the wrong place.
-  *) printf 'level=warn msg="marotte has no such command, so it starts as without one" commands="store version" component=entrypoint\n' >&2 ;;
+  *) printf 'level=warn msg="marotte has no such command, so it starts as without one" commands="store admin version" component=entrypoint\n' >&2 ;;
 esac
 
 # Sets CONFIG_DIR, TOOLS, KIRO_HOME, PATH, GOPATH and GOBIN from `$1 paths`, the server's own

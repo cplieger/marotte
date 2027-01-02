@@ -3,7 +3,12 @@
 // api-client.ts, actions/boot.ts and sse-adapter.ts note it without importing build-check.ts's
 // banner graph.
 
+import { signal } from "@cplieger/reactive";
+
 export const EPOCH_HEADER = "Marotte-Epoch";
+
+/** This page asked for the restart, so it reloads by itself once marotte is back, also while it is shown. */
+export const restartAsked = signal(false);
 
 let pageEpoch: string | null = null;
 let changed = false;
@@ -49,4 +54,5 @@ export const epochFetch: typeof fetch = async (input, init) => {
 export function _resetForTest(): void {
   pageEpoch = null;
   changed = false;
+  restartAsked.value = false;
 }

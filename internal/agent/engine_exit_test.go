@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // An engine end reaches every session it hosted: each chat's open turn closes, its pending ask is retired and the
@@ -78,7 +79,7 @@ func loadEndingFixture(t *testing.T, n int32) (*Runtime, func() []*marotte.Sessi
 	// generation reaches the ended one.
 	retired := make(chan struct{})
 	var retireOnce sync.Once
-	h = reopenFixtureIn(t, t.TempDir(), func(br *fakeBridge) {
+	h = reopenFixtureIn(t, testsupport.Settings(t, `{}`), func(br *fakeBridge) {
 		mu.Lock()
 		doors = append(doors, br)
 		mu.Unlock()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/command"
+	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -41,6 +43,34 @@ func TestRetention_Composed(t *testing.T) {
 			b.kept(t, "c-open", sess("c-open"))
 			if b.tabOf(t, "c-open") == "" {
 				t.Error("the open tab was lost")
+			}
+		}},
+		"losses_are_what_goes": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
+			b := bootSeam(t, root, eng, logs)
+			b.create(t, "c-open", sess("c-open"))
+			b.seed(t, "c-1", sess("c-1"))
+			b.onDisk(t, "wf_1", "completed", "sess_gone")
+			eng.list(t, seamRow("wf_shown", "completed", sess("c-open")))
+			eng.inspected(t, "wf_shown", "completed", sess("c-open"))
+			b.onDisk(t, "wf_shown", "completed", sess("c-open"))
+			if code, body := b.openTab(t, marotte.TabKindRun, "wf_shown", ""); code != http.StatusOK {
+				t.Fatalf("Setup: open_tab = %d %v", code, body)
+			}
+			b.age(t, "c-open", 10*24*time.Hour)
+			b.age(t, "c-1", 10*24*time.Hour)
+			reaper := kirosession.New(b.sessionsDir, b.workDir, true)
+			for days, want := range map[int]int{0: 1, 3: 2, 11: 2, 12: 0} {
+				lost, err := countsLosses(b.chats, reaper, b.h.RunsThatGo)(t.Context(), days)
+				if old := time.Since(lost.OldestAt).Round(24 * time.Hour); err != nil || lost.Count != want || want > 0 && old != 10*24*time.Hour {
+					t.Errorf("%d days = %+v, %v; want %d, the oldest 10 days old", days, lost, err, want)
+				}
+			}
+			if lost, err := countsLosses(b.chats, reaper, nil)(t.Context(), 3); err != nil || lost.Count != 1 {
+				t.Errorf("where no workflow goes by age = %+v, %v; want the chat alone", lost, err)
+			}
+			b.pass(t)
+			if _, err := os.Stat(filepath.Join(b.sessionsDir, "hash01", "workflows", "wf_1", "workflow-state.json")); b.present(t, "c-1") || !b.present(t, "c-open") || err == nil {
+				t.Errorf("the purge: c-1 there %v, c-open there %v, the workflow: %v", b.present(t, "c-1"), b.present(t, "c-open"), err)
 			}
 		}},
 		"tab_set": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
@@ -73,7 +103,7 @@ func TestRetention_Composed(t *testing.T) {
 		"recently_closed_lists_nothing_with_retention_off_across_a_restart": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b1 := bootSeam(t, root, eng, logs)
 			b1.create(t, "c-1", sess("c-1"))
-			writeConfig(t, filepath.Join(root, "config.json"), `{"chat_retention_days":0}`)
+			testsupport.Set(t, settingsAt(root), `{"chat_retention_days":0}`)
 			b1.closeTab(t, "c-1")
 			b1.shutdown(t)
 			b := bootSeam(t, root, eng, logs)
@@ -107,8 +137,7 @@ func TestRetention_Composed(t *testing.T) {
 		}},
 		"recently_closed_the_history_window_survives_a_restart": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			setWindow := func(hours int) {
-				writeConfig(t, filepath.Join(root, "config.json"),
-					fmt.Sprintf(`{"chat_retention_days":%d,"history_window_hours":%d}`, seamRetentionDays, hours))
+				testsupport.Set(t, settingsAt(root), fmt.Sprintf(`{"chat_retention_days":%d,"history_window_hours":%d}`, seamRetentionDays, hours))
 			}
 			setWindow(72)
 			b1 := bootSeam(t, root, eng, logs)
@@ -140,7 +169,7 @@ func TestRetention_Composed(t *testing.T) {
 		"recently_closed_lists_nothing_with_retention_off": {func(t *testing.T, root string, eng *seamEngine, logs *seamLogs) {
 			b := bootSeam(t, root, eng, logs)
 			b.create(t, "c-1", sess("c-1"))
-			writeConfig(t, filepath.Join(root, "config.json"), `{"chat_retention_days":0}`)
+			testsupport.Set(t, settingsAt(root), `{"chat_retention_days":0}`)
 			b.closeTab(t, "c-1")
 			if got := b.tabs.Recent(); len(got) != 0 {
 				t.Errorf("Recent() after a close with retention off = %+v, want empty", got)

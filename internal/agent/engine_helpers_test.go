@@ -2,12 +2,15 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/cplieger/marotte/internal/bridge"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/store"
 )
@@ -29,6 +32,9 @@ type fakeEngineSource struct {
 	// startErr fails every engine Start; startGate holds it open.
 	startErr  error
 	startGate chan struct{}
+	// badFlag fails a Start whose ExtraArgs hold it; flags are each Start's.
+	badFlag string
+	flags   []string
 	// afterInitialize runs inside Start between the shell timeout's two reads; onStart at its top, before the gate.
 	afterInitialize func()
 	onStart         func()
@@ -78,9 +84,9 @@ func (s *fakeEngineSource) CLIPath() string {
 	return s.cliPath
 }
 
-func (*fakeEngineSource) Installed() <-chan struct{}    { return nil }
-func (*fakeEngineSource) Env() []string                 { return nil }
-func (*fakeEngineSource) EnvAllow() map[string]struct{} { return nil }
+func (*fakeEngineSource) Installed() <-chan struct{}     { return nil }
+func (*fakeEngineSource) Env() []string                  { return nil }
+func (*fakeEngineSource) EnvAllow() kirorelease.EnvAllow { return nil }
 
 // setCLIPath moves the kiro-cli the next spawn runs, as an install of a new version does.
 func (s *fakeEngineSource) setCLIPath(path string) {
@@ -183,6 +189,10 @@ type fakeEngine struct {
 func (e *fakeEngine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	e.src.mu.Lock()
 	startErr, gate, after, entered := e.src.startErr, e.src.startGate, e.src.afterInitialize, e.src.onStart
+	e.src.flags = append(e.src.flags, strings.Join(o.ExtraArgs, " "))
+	if e.src.badFlag != "" && slices.Contains(o.ExtraArgs, e.src.badFlag) {
+		startErr = errors.New("exit status 2")
+	}
 	e.src.mu.Unlock()
 	if entered != nil {
 		entered()
@@ -216,7 +226,7 @@ func (e *fakeEngine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	}
 	var collect marotte.ContentCollection
 	if o.ContentCollection != nil {
-		collect, _ = o.ContentCollection(ctx)
+		collect = o.ContentCollection(ctx)
 	}
 	lane := e.src.lane
 	lane.mu.Lock()
@@ -448,12 +458,12 @@ func (e *fakeEngine) RefreshContentCollection(ctx context.Context) (marotte.Cont
 	if o == nil || o.ContentCollection == nil {
 		return marotte.ContentCollection{}, nil
 	}
-	cc, readable := o.ContentCollection(ctx)
+	cc := o.ContentCollection(ctx)
 	lane := e.src.lane
 	lane.mu.Lock()
 	applied, known := lane.contentCollectionApplied, lane.contentCollectionKnown
 	lane.mu.Unlock()
-	if known && (!readable || applied == cc) {
+	if known && applied == cc {
 		return cc, nil
 	}
 	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))

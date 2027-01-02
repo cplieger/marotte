@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -130,9 +131,11 @@ func (l *accountLimit) read(judge bool) {
 	}
 }
 
-// turnsBlocked is why every turn would fail now, "" when nothing says so.
+// turnsBlocked is why marotte starts no turn by itself now, "" when nothing says so.
 func (bc *bridgeCoordinator) turnsBlocked() string {
-	switch {
+	switch v := bc.lifecycle.settings.Now(); {
+	case !v.May(settingsapi.Starts), !v.May(settingsapi.Trusts):
+		return "nobody has confirmed the settings yet"
 	case bc.signin.signedOut():
 		return "nobody is signed in to Kiro"
 	case bc.limit.reached():

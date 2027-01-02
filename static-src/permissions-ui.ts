@@ -159,8 +159,8 @@ class PermissionsUIController {
     this.adoptIgnoreFiles(shown.agent_ignore_files);
   }
 
-  /** A config.json edited on disk can repeat an entry the server's write path refuses, so the chips show
-   *  each entry once and a remove sends the list without the repeat. */
+  /** The server refuses to save an entry twice; a list that has one all the same shows it once, and a remove
+   *  sends the list without the repeat. */
   private adoptIgnoreFiles(files: readonly string[]): void {
     this.ignoreFiles = [...new Set(files)];
     this.renderIgnoreChips();

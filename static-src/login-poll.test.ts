@@ -31,6 +31,9 @@ beforeAll(async () => {
     '<div id="modal-sso-form" class="hidden">' +
     '<input id="modal-provider"><input id="modal-region">' +
     '<button type="button" id="modal-sso-submit" class="modal-btn">Connect</button></div>' +
+    '<button type="button" id="modal-login-key" class="modal-btn">Use an API key</button>' +
+    '<form id="modal-key-form" class="hidden"><input id="modal-api-key" type="password">' +
+    '<button type="submit" id="modal-key-submit" class="modal-btn">Sign in with the key</button></form>' +
     '<div id="modal-status"></div></div>';
   document.body.append(host);
   onLoggedIn = vi.fn<() => void>();
@@ -517,5 +520,46 @@ describe("loginPollVerdict", () => {
     ],
   ])("%s", (_name, wd, want) => {
     expect(loginPollVerdict(wd, attempt)).toEqual(want);
+  });
+});
+
+describe("signing in with an API key", () => {
+  const keyBox = (): HTMLInputElement => maybeEl("modal-api-key") as HTMLInputElement;
+  const press = (id: string): void => {
+    maybeEl(id)?.click();
+  };
+
+  it("sends the key, signs in and keeps it nowhere on the page", async () => {
+    const sent: unknown[] = [];
+    worker.use(
+      http.put("/api/login/key", async ({ request }) => {
+        sent.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    press("modal-login-key");
+    keyBox().value = " a-key ";
+    press("modal-key-submit");
+    await vi.waitFor(() => {
+      expect(onLoggedIn).toHaveBeenCalledTimes(1);
+    });
+    expect(sent).toEqual([{ key: "a-key" }]);
+    expect(keyBox().value).toBe("");
+  });
+
+  it("shows the server's sentence and keeps what was typed when the key is refused", async () => {
+    worker.use(
+      http.put("/api/login/key", () =>
+        HttpResponse.json({ error: "An API key is one line." }, { status: 400 }),
+      ),
+    );
+    keyBox().value = "a key";
+    press("modal-key-submit");
+    await vi.waitFor(() => {
+      expect(status().textContent).toBe("An API key is one line.");
+    });
+    expect(onLoggedIn).not.toHaveBeenCalled();
+    expect(keyBox().value).toBe("a key");
+    keyBox().value = "";
   });
 });

@@ -1,7 +1,6 @@
 package steering
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 // renderFixture is one user's setup, sized by the drivers environment.md grows with.
@@ -80,19 +78,10 @@ func (f *renderFixture) build(t *testing.T) rendered {
 			t.Fatal(err)
 		}
 	}
-	cfg := map[string]any{}
-	if f.granted > 0 {
-		dirs := make([]string, f.granted)
-		for i := range dirs {
-			dirs[i] = grantableDir(t)
-		}
-		cfg[settings.KeyAdditionalDirectories] = dirs
+	granted := make([]string, f.granted)
+	for i := range granted {
+		granted[i] = grantableDir(t)
 	}
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustWrite(t, filepath.Join(configDir, "config.json"), string(data))
 
 	var mcp MCPSnapshot
 	for i := range f.mcp {
@@ -109,6 +98,7 @@ func (f *renderFixture) build(t *testing.T) rendered {
 	}
 	g := New(Config{
 		WorkDir: workDir, ConfigDir: configDir, ToolsDir: filepath.Join(configDir, "tools"), ServerAddr: "127.0.0.1:9847",
+		AdditionalDirs: func() []string { return granted },
 	})
 	out := string(g.render(t.Context(), mcp, f.mcp > 0, forges, true, f.tools, true, f.memory, false, ssh))
 	return rendered{out: out, workDir: workDir, configDir: configDir}
@@ -412,7 +402,7 @@ func checkLarge(t *testing.T, r rendered) {
 	}
 	extra := sectionOf(out, "## Additional directories")
 	if got := strings.Count(extra, "\n- `/"); got != 20 ||
-		!strings.Contains(extra, "\n- … and 10 more (`additional_directories` in `"+r.configDir+"/config.json`)\n") {
+		!strings.Contains(extra, "\n- … and 10 more (`additional_directories` of `GET /api/settings`)\n") {
 		t.Errorf("Additional directories lists %d, want 20 then `… and 10 more` naming the setting:\n%s", got, extra)
 	}
 	forge := sectionOf(out, "## Connected forges")

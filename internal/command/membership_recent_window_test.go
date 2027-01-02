@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/slogx/capture"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/tabs"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 const warnWindowRetry = "tabs: the History window could not be applied; retrying"
@@ -72,11 +72,9 @@ func (f *failingWindow) SetRecentWindow(ctx context.Context, window time.Duratio
 
 func TestRunRecentExpiry_TheDefaultWindowIs24Hours(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		configDir := t.TempDir()
+		set := testsupport.Settings(t, `{}`)
 		store := newChats(t)
-		mem, st, bus := newWindowedMembership(t, store, 6*time.Hour, func(ctx context.Context) time.Duration {
-			return settings.HistoryWindow(ctx, configDir)
-		})
+		mem, st, bus := newWindowedMembership(t, store, 6*time.Hour, func(context.Context) time.Duration { return set.Now().HistoryWindow() })
 		seedNamed(t, store, "c-a", "Alpha")
 		stop := runExpiry(t, mem)
 		synctest.Wait()

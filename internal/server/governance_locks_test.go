@@ -17,6 +17,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type fakeLocks map[string]marotte.GovernanceLock
@@ -104,7 +105,7 @@ func putKiroSetting(t *testing.T, s *Server, body string) *httptest.ResponseReco
 
 func TestWriteKiroSetting_RefusesAValueTheOrganizationLocked(t *testing.T) {
 	runner := &argsRunner{}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: fakeLocks{
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: fakeLocks{
 		marotte.LockTelemetry: {Value: true, Source: marotte.LockSourceOrganization, Reason: "Set by your organization"},
 	}}
 
@@ -132,7 +133,7 @@ func environmentTelemetryLock() fakeLocks {
 // would outlive the variable.
 func TestApplyGovernanceLocks_LeavesKiroCLIUntouchedForAnEnvironmentLock(t *testing.T) {
 	runner := &argsRunner{store: map[string]string{"telemetry.enabled": "true"}}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: environmentTelemetryLock()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: environmentTelemetryLock()}
 	s.ApplyGovernanceLocks(t.Context())
 	for _, run := range runner.runs {
 		if len(run) == 3 {
@@ -149,7 +150,7 @@ func TestApplyGovernanceLocks_LeavesKiroCLIUntouchedForAnEnvironmentLock(t *test
 
 func TestWriteKiroSetting_RefusesAValueTheEnvironmentLocked(t *testing.T) {
 	runner := &argsRunner{}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: environmentTelemetryLock()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: environmentTelemetryLock()}
 	rec := putKiroSetting(t, s, `{"key":"telemetry.enabled","value":"true"}`)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("PUT telemetry true under the environment lock = %d, want 409: %s", rec.Code, rec.Body)
@@ -162,39 +163,40 @@ func TestWriteKiroSetting_RefusesAValueTheEnvironmentLocked(t *testing.T) {
 	}
 }
 
-// The user's own value under a lock is in config.json, so a restart while the lock stands still restores it.
+// The user's own value under a lock is remembered, so a restart while the lock stands still restores it.
 func TestApplyGovernanceLocks_ARestartUnderTheLockKeepsTheUserValue(t *testing.T) {
 	const key = "telemetry.enabled"
 	locked := map[string]marotte.GovernanceLock{marotte.LockTelemetry: {Value: true, Source: marotte.LockSourceOrganization}}
-	boot := func(dir string, runner *argsRunner, gov *liveLocks) *Server {
-		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov, configDir: dir}
+	boot := func(st *settings.Store, runner *argsRunner, gov *liveLocks) *Server {
+		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: st, governance: gov}
 		s.ApplyGovernanceLocks(t.Context())
 		return s
 	}
 	t.Run("value_held_from_before_the_restart", func(t *testing.T) {
-		dir := t.TempDir()
+		st := testsupport.Settings(t, `{}`)
 		runner := &argsRunner{store: map[string]string{key: "false"}}
 		gov := &liveLocks{m: locked}
-		boot(dir, runner, gov)
-		restarted := boot(dir, runner, gov)
+		boot(st, runner, gov)
+		restarted := boot(st, runner, gov)
 		gov.set(nil)
 		restarted.ApplyGovernanceLocks(t.Context())
 		if got := runner.value(key); got != "false" {
 			t.Errorf("after a restart under the lock and its lift kiro-cli holds %s = %q, want the user's \"false\"", key, got)
 		}
-		if raw, ok := readConfigKey(t, dir, settings.KeyHeldKiroSettings); ok {
-			t.Errorf("after the lift config.json still holds %s = %s", settings.KeyHeldKiroSettings, raw)
+		var held map[string]*string
+		if st.Recall(settings.KeyHeldKiroSettings, &held); len(held) != 0 {
+			t.Errorf("after the lift %v is still remembered", held)
 		}
 	})
 	t.Run("value_the_user_chose_under_the_lock", func(t *testing.T) {
-		dir := t.TempDir()
+		st := testsupport.Settings(t, `{}`)
 		runner := &argsRunner{store: map[string]string{key: "false"}}
 		gov := &liveLocks{m: locked}
-		s := boot(dir, runner, gov)
+		s := boot(st, runner, gov)
 		if rec := putKiroSetting(t, s, `{"key":"`+key+`","value":"true"}`); rec.Code != http.StatusOK {
 			t.Fatalf("PUT %s true under an on lock = %d, want 200: %s", key, rec.Code, rec.Body)
 		}
-		restarted := boot(dir, runner, gov)
+		restarted := boot(st, runner, gov)
 		gov.set(nil)
 		restarted.ApplyGovernanceLocks(t.Context())
 		if got := runner.value(key); got != "true" {
@@ -202,35 +204,19 @@ func TestApplyGovernanceLocks_ARestartUnderTheLockKeepsTheUserValue(t *testing.T
 		}
 	})
 	t.Run("value_kiro_cli_cannot_take_is_ignored", func(t *testing.T) {
-		dir := t.TempDir()
-		if _, err := settings.Update(t.Context(), dir, func(doc map[string]json.RawMessage) error {
-			doc[settings.KeyHeldKiroSettings] = json.RawMessage(`{"` + key + `":"--help"}`)
-			return nil
-		}, nil); err != nil {
+		st := testsupport.Settings(t, `{}`)
+		if err := st.Remember(t.Context(), settings.KeyHeldKiroSettings, map[string]string{key: "--help"}); err != nil {
 			t.Fatalf("Setup: write %s: %v", settings.KeyHeldKiroSettings, err)
 		}
 		runner := &argsRunner{store: map[string]string{key: "false"}}
 		gov := &liveLocks{m: locked}
-		s := boot(dir, runner, gov)
+		s := boot(st, runner, gov)
 		gov.set(nil)
 		s.ApplyGovernanceLocks(t.Context())
 		if got := runner.value(key); got != "false" {
 			t.Errorf("over an invalid stored value the lift leaves %s = %q, want the user's \"false\" read from kiro-cli", key, got)
 		}
 	})
-}
-
-func readConfigKey(t *testing.T, dir, key string) (json.RawMessage, bool) {
-	t.Helper()
-	d, _, err := settings.Read(t.Context(), dir)
-	if err != nil {
-		t.Fatalf("read config.json: %v", err)
-	}
-	raw, ok, err := settings.Lookup[json.RawMessage](d, key)
-	if err != nil {
-		t.Fatalf("decode %s: %v", key, err)
-	}
-	return raw, ok
 }
 
 // A lock pins kiro-cli's one store to the organization's value; lifting it writes the
@@ -241,7 +227,7 @@ func TestApplyGovernanceLocks_RestoresTheUserValueWhenTheLockLifts(t *testing.T)
 	t.Run("lock_then_unlock", func(t *testing.T) {
 		runner := &argsRunner{store: map[string]string{key: "false"}}
 		gov := &liveLocks{m: locked}
-		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov}
+		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 		s.ApplyGovernanceLocks(t.Context())
 		if got := runner.value(key); got != "true" {
 			t.Fatalf("under the lock kiro-cli holds %s = %q, want the organization's \"true\"", key, got)
@@ -256,7 +242,7 @@ func TestApplyGovernanceLocks_RestoresTheUserValueWhenTheLockLifts(t *testing.T)
 	t.Run("restore_retries_after_a_failure", func(t *testing.T) {
 		runner := &argsRunner{store: map[string]string{key: "false"}}
 		gov := &liveLocks{m: locked}
-		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov}
+		s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 		s.ApplyGovernanceLocks(t.Context())
 		gov.set(nil)
 		runner.failWrites = true
@@ -275,7 +261,7 @@ func TestWriteKiroSetting_ACrossingLockWinsOverTheUserWrite(t *testing.T) {
 	const key = "telemetry.enabled"
 	runner := &argsRunner{store: map[string]string{key: "true"}}
 	gov := &liveLocks{}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 	applied := make(chan struct{})
 	runner.onWrite = func(_, value string) {
 		if value != "false" {
@@ -313,7 +299,7 @@ func TestWriteKiroSetting_AWriteAfterTheUnlockOutlivesThePendingRestore(t *testi
 	const key = "telemetry.enabled"
 	runner := &argsRunner{store: map[string]string{key: "false"}}
 	gov := &liveLocks{m: map[string]marotte.GovernanceLock{marotte.LockTelemetry: {Value: false}}}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 	s.ApplyGovernanceLocks(t.Context())
 	gov.set(nil)
 	if rec := putKiroSetting(t, s, `{"key":"`+key+`","value":"true"}`); rec.Code != http.StatusOK {
@@ -331,7 +317,7 @@ func TestReadKiroSettings_ReportsTheHeldUserValue(t *testing.T) {
 	const key = "telemetry.enabled"
 	runner := &argsRunner{store: map[string]string{key: "false"}}
 	gov := &liveLocks{m: map[string]marotte.GovernanceLock{marotte.LockTelemetry: {Value: true}}}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov}
 	read := func() string {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -359,7 +345,7 @@ func TestReadKiroSettings_ReportsTheHeldUserValue(t *testing.T) {
 func TestReadKiroSettings_ReportsAHeldUnsetValueAsUnset(t *testing.T) {
 	const key = "telemetry.enabled"
 	cli := &seedStoreCLI{}
-	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), governance: fakeLocks{
+	s := &Server{cliRunner: cli, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: fakeLocks{
 		marotte.LockTelemetry: {Value: false, Source: marotte.LockSourceOrganization},
 	}}
 	s.ApplyGovernanceLocks(t.Context())
@@ -381,20 +367,16 @@ func TestReadKiroSettings_ReportsAHeldUnsetValueAsUnset(t *testing.T) {
 }
 
 func TestSettingsWrite_ReopensOpenChatsWhenASessionSettingMoved(t *testing.T) {
-	dir := t.TempDir()
-	eng := &fakeEngine{sessionSettings: func(ctx context.Context) string {
-		var on bool
-		settings.FieldInto(ctx, dir, settings.KeyBackgroundJobs, &on)
-		return strconv.FormatBool(on)
-	}}
-	s := &Server{agent: eng, push: &testPush{}, configDir: dir}
+	st := testsupport.Settings(t, `{}`)
+	eng := &fakeEngine{sessionSettings: func(context.Context) string { return strconv.FormatBool(st.Now().BackgroundJobs) }}
+	s := &Server{agent: eng, settings: st}
 	eng.settle(t.Context())
 
-	patchSettings(t.Context(), t, s, `{"`+settings.KeyBackgroundJobs+`":true}`)
+	patchSettings(t.Context(), t, s, `{"background_jobs": false}`)
 	if eng.reopens != 1 {
 		t.Errorf("a PATCH that moved a session setting reopened %d times, want 1", eng.reopens)
 	}
-	patchSettings(t.Context(), t, s, `{"`+settings.KeyBackgroundJobs+`":true}`)
+	patchSettings(t.Context(), t, s, `{"background_jobs": false}`)
 	if eng.reopens != 1 {
 		t.Errorf("a PATCH that rewrote the same value reopened (%d reopens)", eng.reopens)
 	}
@@ -408,7 +390,7 @@ func TestWriteKiroSetting_ReachesResidentSessionsWhenTheSwitchMoved(t *testing.T
 	runner := &argsRunner{store: map[string]string{"telemetry.enabled": "true"}}
 	eng := telemetryEngine(runner)
 	eng.settle(t.Context())
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), agent: eng}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), agent: eng}
 
 	if rec := putKiroSetting(t, s, `{"key":"telemetry.enabled","value":"false"}`); rec.Code != http.StatusOK {
 		t.Fatalf("PUT telemetry false = %d, want 200: %s", rec.Code, rec.Body)
@@ -429,7 +411,8 @@ func TestWriteKiroSetting_ReachesResidentSessionsWhenTheSwitchMoved(t *testing.T
 func TestWriteKiroSetting_AnnouncesTheHookStatusSwitch(t *testing.T) {
 	runner := &argsRunner{}
 	eng := &fakeEngine{}
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), agent: eng, configDir: t.TempDir()}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), agent: eng}
+	s.settings.OnSave(eng.Broadcast)
 	settingsEvents := func() int {
 		n := 0
 		for _, e := range eng.events {
@@ -460,7 +443,7 @@ func TestApplyGovernanceLocks_ReachesResidentSessionsWhenALiftRestoresTheUserVal
 	gov := &liveLocks{m: map[string]marotte.GovernanceLock{marotte.LockTelemetry: {Value: true}}}
 	eng := telemetryEngine(runner)
 	eng.settle(t.Context())
-	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), governance: gov, agent: eng}
+	s := &Server{cliRunner: runner, cliTimeouts: defaultCLITimeouts(), settings: testsupport.Settings(t, `{}`), governance: gov, agent: eng}
 	s.ApplyGovernanceLocks(t.Context())
 	reopensUnderLock := eng.reopens
 

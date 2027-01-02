@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/filewatch"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -109,9 +108,7 @@ func (s *Server) setKiroSettingsWatched(live bool) {
 // (settings_updated), which carry kiro-cli's model and effort defaults.
 func (s *Server) kiroSettingsChanged() {
 	s.invalidateKiroSettings()
-	if s.agent != nil {
-		settings.Announce(context.Background(), s.configDir, s.agent.Broadcast)
-	}
+	s.settings.Announce(context.Background())
 }
 
 // WatchKiroSettings drops the settings cache and announces the change whenever kiro-cli's global or

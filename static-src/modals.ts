@@ -14,6 +14,7 @@ import {
   decodeWhoamiResponse,
 } from "./wire/decoders.gen.js";
 import type {
+  APIKeyRequest,
   LoginChoice,
   LoginChoiceRequest,
   LoginOptions,
@@ -301,6 +302,14 @@ export function showLoginModal(): void {
   });
 }
 
+/** Open the dialog at the box for an API key. */
+export function showKeyForm(): void {
+  showLoginModal();
+  byId("modal-sso-form").classList.add("hidden");
+  byId("modal-key-form").classList.remove("hidden");
+  byId("modal-api-key").focus();
+}
+
 /** What the administrator's options wrote into the sign-in fields; anything else there was typed. */
 const loginPrefill = { provider: "", region: "" };
 
@@ -339,6 +348,8 @@ export function initLoginModal(onLoggedIn: () => void): void {
   const ssoSubmit = byId<HTMLButtonElement>("modal-sso-submit");
   const providerInput = byId<HTMLInputElement>("modal-provider");
   const regionInput = byId<HTMLInputElement>("modal-region");
+  const keyForm = byId<HTMLFormElement>("modal-key-form");
+  const keyInput = byId<HTMLInputElement>("modal-api-key");
   const status = byId<HTMLDivElement>("modal-status");
   const modal = $.loginModal;
   holdUnsaved(
@@ -348,14 +359,54 @@ export function initLoginModal(onLoggedIn: () => void): void {
       (providerInput.value !== loginPrefill.provider || regionInput.value !== loginPrefill.region),
   );
 
+  holdUnsaved("an API key", () => modal.isConnected && keyInput.value !== "");
+
   freeBtn.addEventListener("click", () => {
     ssoForm.classList.add("hidden");
+    keyForm.classList.add("hidden");
     status.textContent = "Connecting…";
     doLogin({}, status, onLoggedIn);
   });
   ssoBtn.addEventListener("click", () => {
+    keyForm.classList.add("hidden");
     ssoForm.classList.toggle("hidden");
     status.textContent = "";
+  });
+
+  onModalClose(modal, () => {
+    keyInput.value = "";
+  });
+  byId<HTMLButtonElement>("modal-login-key").addEventListener("click", () => {
+    ssoForm.classList.add("hidden");
+    keyForm.classList.toggle("hidden");
+    status.textContent = "";
+    keyInput.focus();
+  });
+  const sendKey = (): void => {
+    const body: APIKeyRequest = { key: keyInput.value.trim() };
+    if (body.key === "") {
+      status.textContent = "Enter the API key";
+      return;
+    }
+    const signal = startLogin();
+    setLoginButtonsDisabled(true);
+    void apiWriteOrError("PUT", "/api/login/key", body, signal).then((r) => {
+      if (signal.aborted) {
+        return;
+      }
+      abortLogin();
+      if (!r.ok) {
+        status.textContent = loginStartError(r.status, r.error);
+        return;
+      }
+      keyInput.value = "";
+      status.textContent = "";
+      onLoggedIn();
+    });
+  };
+  keyForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    sendKey();
   });
 
   const submit = (): void => {

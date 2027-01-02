@@ -30,10 +30,10 @@ func (rt *Runtime) registerCommandHandlers() {
 		Terminals:    rt.agentTerms,
 		Stops:        rt,
 		Workspace: command.Workspace{
-			Terminal:  rt.shellMgr,
-			EnvAllow:  rt.agentTerms.envAllow,
-			Dir:       rt.lifecycle.workDir,
-			ConfigDir: rt.lifecycle.configDir,
+			Terminal: rt.shellMgr,
+			EnvAllow: rt.agentTerms.envAllow,
+			Dir:      rt.lifecycle.workDir,
+			Settings: rt.lifecycle.settings,
 			// Composer uploads land beside the workspace, so attachment confinement needs this second root.
 			UploadsDir: marotte.DefaultUploadDir,
 			Sensitive:  &rt.lifecycle.sensitive,

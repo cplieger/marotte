@@ -432,7 +432,7 @@ describe("empty states", () => {
   });
 });
 
-// A config.json edited on disk can list an entry twice; the server refuses such a write.
+// The server refuses to save an entry twice.
 describe("an ignore list that repeats an entry", () => {
   it("shows the entry once, and leaves no stale chip when the list moves on", () => {
     initWith([".gitignore", ".npmignore", ".gitignore"]);

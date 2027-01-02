@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/go/sse/v3"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/policyfile"
@@ -69,23 +69,11 @@ const (
 // keys.
 func floorHub(t *testing.T, keys map[string]any, opts ...Option) (*Runtime, *respondingBridge) {
 	t.Helper()
-	body, err := json.Marshal(keys)
-	if err != nil {
-		t.Fatal(err)
+	set := testsupport.Settings(t, `{}`)
+	for key, value := range keys {
+		writeSetting(t, set, key, value)
 	}
-	return floorHubConfig(t, body, opts...)
-}
-
-// floorHubConfig is floorHub with config.json holding body, or absent when body is nil.
-func floorHubConfig(t *testing.T, body []byte, opts ...Option) (*Runtime, *respondingBridge) {
-	t.Helper()
-	dir := t.TempDir()
-	if body != nil {
-		if err := os.WriteFile(filepath.Join(dir, "config.json"), body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h, br := hubForFSTest(t, t.TempDir(), append([]Option{WithConfigDir(dir), withUnattendedAskBudget(floorAskBudget)}, opts...)...)
+	h, br := hubForFSTest(t, t.TempDir(), append([]Option{WithSettings(set), withUnattendedAskBudget(floorAskBudget)}, opts...)...)
 	br.callResults = map[string]json.RawMessage{marotte.MethodSessionSteer: json.RawMessage(`{"queued":true}`)}
 	h.SetRuleEngine(ruleengine.New(&ruleengine.Deps{WakeHold: wakeHoldBound}))
 	return h, br
@@ -217,34 +205,8 @@ func TestBotFloor_AnAskThatEndedMeanwhileIsNotCountedAsAnswered(t *testing.T) {
 	}
 }
 
-// A config.json that is absent or not one JSON object reads the switch as off.
-func TestBotFloor_AnAbsentOrUnreadableSettingRefuses(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		body []byte
-	}{
-		{name: "absent"},
-		{name: "unreadable", body: []byte(`{"bot_auto_approve":true`)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHubConfig(t, nil)
-			if tc.body != nil {
-				// Broken after boot: a file never readable since boot starts no engine (errTrustUnknown).
-				rewriteConfigByHand(t, h.lifecycle.configDir, string(tc.body))
-			}
-			openedWith(t, h, policyfile.ProfileTrusted)
-			openRuleTurn(t, h, 1)
-			sendFloorAsk(t, h, 7010, floorPolicyAsk)
-			if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
-				t.Errorf("optionId = %q, want reject", got)
-			}
-		})
-	}
-}
-
 func TestBotFloor_TheSwitchApprovesOnceNeverAlways(t *testing.T) {
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+	h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 	openedWith(t, h, policyfile.ProfileTrusted)
 	openRuleTurn(t, h, 1)
 	approved := botAnswers(t, "approved")
@@ -255,6 +217,26 @@ func TestBotFloor_TheSwitchApprovesOnceNeverAlways(t *testing.T) {
 	awaitBotAnswers(t, "approved", approved)
 	if got := botAnswers(t, "approved") - approved; got != 1 {
 		t.Errorf("approved answers counted %v, want 1", got)
+	}
+}
+
+func TestBotFloor_TheSwitchWaitsForTheConfirmation(t *testing.T) {
+	f := openFile{storetest.DB(t, settings.Parts...)}
+	set := settings.Open(t.Context(), f, settings.AgentDirs{}, settings.Past{})
+	testsupport.Set(t, set, `{"bot_auto_approve": true}`)
+	h, br := floorHub(t, nil, WithSettings(set))
+	openedWith(t, h, policyfile.ProfileTrusted)
+	if err := f.Save(t.Context(), settingsapi.AskAgain); err != nil {
+		t.Fatal(err)
+	}
+	testsupport.Set(t, set, `{"debug_logs": false}`) // it reads what is stored again
+	if !set.Chosen().BotAutoApprove || set.Now().BotAutoApprove {
+		t.Fatal("the switch does not wait")
+	}
+	openRuleTurn(t, h, 1)
+	sendFloorAsk(t, h, 7003, floorPolicyAsk)
+	if got := floorAnswer(t, br).Outcome.OptionID; got != "reject" {
+		t.Errorf("optionId = %q before a person confirmed the switch, want the reject", got)
 	}
 }
 
@@ -279,7 +261,7 @@ func TestBotFloor_TheSwitchStillRefusesWhatNeedsAPerson(t *testing.T) {
 		{name: "no_allow_option", profile: policyfile.ProfileTrusted, params: floorNoAllowAsk},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+			h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 			if tc.profile != "" {
 				openedWith(t, h, tc.profile)
 			} else {
@@ -296,7 +278,7 @@ func TestBotFloor_TheSwitchStillRefusesWhatNeedsAPerson(t *testing.T) {
 
 func TestBotFloor_APersonsAnswerFirstWins(t *testing.T) {
 	t.Parallel()
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+	h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 	openedWith(t, h, policyfile.ProfileTrusted)
 	openRuleTurn(t, h, 1)
 	sendFloorAsk(t, h, 7005, floorPolicyAsk)
@@ -439,7 +421,7 @@ func steerAnswered(t *testing.T, h *Runtime, br *respondingBridge, head uint64) 
 // A person who steers in over the ask declines it for the agent to read the message; the floor then sends nothing.
 func TestBotFloor_AUserSteerOverTheAskDeclinesIt(t *testing.T) {
 	t.Parallel()
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true}, withUnattendedAskBudget(time.Hour))
+	h, br := floorHub(t, map[string]any{"bot_auto_approve": true}, withUnattendedAskBudget(time.Hour))
 	openedWith(t, h, policyfile.ProfileTrusted)
 	openRuleTurn(t, h, 1)
 	sendFloorAsk(t, h, 7014, floorPolicyAsk)
@@ -460,34 +442,10 @@ func TestBotFloor_AUserSteerOverTheAskDeclinesIt(t *testing.T) {
 	}
 }
 
-// A person who steers in while the floor reads its settings wins the ask: the mark is read right before the claim.
-func TestBotFloor_AUserSteerDuringTheSettingsReadDeclinesItForThem(t *testing.T) {
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true}, withUnattendedAskBudget(time.Hour))
-	openedWith(t, h, policyfile.ProfileTrusted)
-	openRuleTurn(t, h, 1)
-	sendFloorAsk(t, h, 7019, floorPolicyAsk)
-	turnID, marked := h.coord.turns.unattendedTurn("c1")
-	if !marked {
-		t.Fatal("Setup: the rule's turn is not marked")
-	}
-	head := h.bus.fanout.Position(sse.All()).Head
-	read := readBotAutoApprove
-	t.Cleanup(func() { readBotAutoApprove = read })
-	readBotAutoApprove = func(ctx context.Context, configDir string) bool {
-		if code := postSteer(t, h, "m-steer", "I'm here, do this instead"); code != 200 {
-			t.Errorf("Setup: steer = %d, want 200", code)
-		}
-		waitFor(t, func() bool { _, still := h.coord.turns.unattendedTurn("c1"); return !still })
-		return read(ctx, configDir)
-	}
-	h.answerBotTurn("c1", h.originOf("c1"), 7019, turnID, json.RawMessage(floorPolicyAsk))
-	steerAnswered(t, h, br, head)
-}
-
 // A program's prompt is not a rule's: the person who reads its chat answers its asks.
 func TestBotFloor_AProgramsPromptOpensNoFlooredTurn(t *testing.T) {
 	t.Parallel()
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+	h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 	openedWith(t, h, policyfile.ProfileTrusted)
 	id, _ := h.stagePromptTurnFrom(t, "c1", &marotte.Caller{Label: "grelot"}, nil)
 	h.translateACPEvent("c1", h.originOf("c1"), newPromptTurnStartMsg(id))
@@ -513,7 +471,7 @@ func TestBotFloor_AProgramsSteerKeepsTheMark(t *testing.T) {
 
 func TestBotFloor_AUserTurnInABotIsNeverFloored(t *testing.T) {
 	t.Parallel()
-	h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+	h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 	if _, err := h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 		c.Bot = &marotte.Bot{Goal: "keep the docs tidy"}
 		return true
@@ -580,7 +538,7 @@ func TestBotFloor_AUserSteerIntoAWakeTurnClearsTheMark(t *testing.T) {
 // With the switch on, the floor approves once an ask it read in full that no person owes an answer, and refuses any other.
 func TestBotFloor_TheSwitchApprovesOnlyAnAskReadInFull(t *testing.T) {
 	t.Parallel()
-	keys := map[string]any{settings.KeyBotAutoApprove: true}
+	keys := map[string]any{"bot_auto_approve": true}
 	for _, tc := range []struct {
 		name   string
 		params string
@@ -624,7 +582,7 @@ func TestBotFloor_TheSwitchIsNotForABotAnAgentSavedLast(t *testing.T) {
 		{"an agent", &marotte.BotAgent{ChatID: "c-own", Name: "Plan", At: 1}, "reject"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+			h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 			if _, err := h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.Bot = &marotte.Bot{StartedAt: 1, MadeBy: &marotte.BotAgent{ChatID: "c-own", Name: "Plan", At: 1}, ChangedBy: tc.by}
 				return true
@@ -653,7 +611,7 @@ func sendRuleTurnAsk(t *testing.T, h *Runtime, params string) {
 // floor reads are TestBotFloor_TheSwitchApprovesOnlyAnAskReadInFull's.
 func TestBotFloor_TheTranslatorCancelsAMalformedAskFirst(t *testing.T) {
 	t.Parallel()
-	keys := map[string]any{settings.KeyBotAutoApprove: true}
+	keys := map[string]any{"bot_auto_approve": true}
 	for _, tc := range []struct{ name, from, to string }{
 		// The control: the floor's own refusal, which a cancel is not.
 		{name: "well_formed"},
@@ -769,7 +727,7 @@ func TestBotFloor_AnUntrustedEngineApprovesNothing(t *testing.T) {
 		{name: "trusted_user_rule_write", params: userRuleWriteAsk, want: "accept"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, br := floorHub(t, map[string]any{settings.KeyBotAutoApprove: true})
+			h, br := floorHub(t, map[string]any{"bot_auto_approve": true})
 			if tc.untrusted {
 				markEngineUntrusted(h)
 			}

@@ -26,9 +26,12 @@ export async function loadChatBackups(): Promise<void> {
 const PROBLEMS: ReadonlyMap<string, string> = new Map([
   [
     "backup_failed",
-    "The last backup of the chats failed. marotte's log says why, and it tries again every hour.",
+    "The last backup of the chats failed. marotte's log says why, and it tries again every 15 minutes.",
   ],
-  ["backup_late", "Last night's backup of the chats is missing. marotte tries again every hour."],
+  [
+    "backup_late",
+    "Last night's backup of the chats is missing. marotte tries again every 15 minutes.",
+  ],
   ["backup_unreadable", "The folder of the backups could not be read. marotte's log says why."],
 ]);
 

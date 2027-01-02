@@ -99,7 +99,7 @@ func TestScreenEnv_BareSuffixIsNotACredential(t *testing.T) {
 // The override keeps a false positive from being a reason to disable the screen.
 func TestScreenEnv_OperatorOverridePassesTheNameThrough(t *testing.T) {
 	inherited := []string{"BUILDKITE_AGENT_TOKEN=needed", "GITHUB_TOKEN=leak"}
-	env, dropped := ScreenEnv(inherited, ParseEnvAllowlist("BUILDKITE_AGENT_TOKEN"))
+	env, dropped := ScreenEnv(inherited, func(name string) bool { return name == "BUILDKITE_AGENT_TOKEN" })
 	if !slices.Equal(envNames(env), []string{"BUILDKITE_AGENT_TOKEN"}) {
 		t.Errorf("env = %v, want only the allowed name", env)
 	}
@@ -110,14 +110,14 @@ func TestScreenEnv_OperatorOverridePassesTheNameThrough(t *testing.T) {
 
 // An exact-name credential yields to the allowlist: a headless API-key deployment opts in by naming it.
 func TestScreenEnv_AllowlistedExactNamePassesThrough(t *testing.T) {
-	env, dropped := ScreenEnv([]string{KiroAPIKeyVar + "=k"}, ParseEnvAllowlist(KiroAPIKeyVar))
+	env, dropped := ScreenEnv([]string{KiroAPIKeyVar + "=k"}, func(name string) bool { return name == KiroAPIKeyVar })
 	if !slices.Equal(env, []string{KiroAPIKeyVar + "=k"}) || len(dropped) != 0 {
 		t.Errorf("ScreenEnv(allowlisted %s) env = %v, dropped = %v, want it kept", KiroAPIKeyVar, env, dropped)
 	}
 }
 
 func TestWithholds(t *testing.T) {
-	allow := ParseEnvAllowlist("BUILDKITE_AGENT_TOKEN")
+	allow := func(name string) bool { return name == "BUILDKITE_AGENT_TOKEN" }
 	tests := []struct {
 		name string
 		want bool
@@ -135,33 +135,6 @@ func TestWithholds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := Withholds(tt.name, allow); got != tt.want {
 				t.Errorf("Withholds(%q) = %v, want %v", tt.name, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseEnvAllowlist(t *testing.T) {
-	cases := map[string]struct {
-		raw  string
-		want []string
-	}{
-		"empty":              {"", nil},
-		"blank":              {"   ", nil},
-		"all separators":     {" , , ", nil},
-		"single":             {"GH_TOKEN", []string{"GH_TOKEN"}},
-		"several with space": {"GH_TOKEN, NPM_TOKEN ,X_SECRET", []string{"GH_TOKEN", "NPM_TOKEN", "X_SECRET"}},
-		"trailing separator": {"GH_TOKEN,", []string{"GH_TOKEN"}},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			got := ParseEnvAllowlist(c.raw)
-			if len(got) != len(c.want) {
-				t.Fatalf("ParseEnvAllowlist(%q) has %d entries, want %d", c.raw, len(got), len(c.want))
-			}
-			for _, w := range c.want {
-				if _, ok := got[w]; !ok {
-					t.Errorf("ParseEnvAllowlist(%q) missing %q", c.raw, w)
-				}
 			}
 		})
 	}

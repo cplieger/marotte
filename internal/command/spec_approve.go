@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/spec"
@@ -21,7 +20,7 @@ import (
 
 // SpecApprovals is the approval record as this command uses it. Declared at the
 // consumer; the store is internal/specapproval's. Approve's caller contract: an error
-// recorded nothing, except a *filesafe.WriteError at PhaseRename, which may have.
+// recorded nothing, except specapproval.ErrUnsure, which may have.
 type SpecApprovals interface {
 	Approve(ctx context.Context, dir, phase, hash, user string) error
 }
@@ -97,17 +96,14 @@ func cmdApproveSpecPhase(ctx context.Context, approvals SpecApprovals, ws Worksp
 }
 
 func approvalNotRecorded(p *marotte.ApproveSpecPhaseCommand, err error) error {
-	switch {
-	case errors.Is(err, specapproval.ErrTooMany):
-		return StatusErrorReason(http.StatusConflict, "too_many_specs", err)
-	case errors.Is(err, specapproval.ErrUnread):
+	if errors.Is(err, specapproval.ErrShut) {
 		return StatusErrorReason(http.StatusServiceUnavailable, reasonApprovalsUnread, errApprovalsUnread)
 	}
 	slog.Warn("approve_spec_phase: record failed",
 		"dir", logsafe.Field(p.Dir), "phase", logsafe.Field(p.Phase), keyError, err)
-	if we, ok := errors.AsType[*filesafe.WriteError](err); ok && we.Phase == filesafe.PhaseRename {
-		// The rename can fail after it took effect, so the approval may be on disk and show after a
-		// restart: no reason, because the client must not read this as nothing recorded.
+	if errors.Is(err, specapproval.ErrUnsure) {
+		// The approval can be on the disk and show after a restart: no reason, because the client must not read this as
+		// nothing recorded.
 		return StatusError(http.StatusInternalServerError, errApprovalNotRecorded)
 	}
 	return StatusErrorReason(http.StatusInternalServerError, reasonApprovalNotRecorded, errApprovalNotRecorded)

@@ -77,6 +77,26 @@ describe("the banner band sits under the title bar", () => {
     app?.remove();
   });
 
+  it("shows a long path whole on a phone", async () => {
+    const text = banner.querySelector<HTMLElement>(".banner-msg")!;
+    const was = text.textContent;
+    const size = [window.innerWidth, window.innerHeight] as const;
+    await page.viewport(390, 844);
+    text.textContent = `Put it back at /config/${"a-folder-of-the-server/".repeat(4)}marotte.key.`;
+    const act = document.createElement("button");
+    act.className = "btn btn-small banner-link";
+    act.textContent = "Begin with a new key";
+    banner.append(act);
+    expect(text.scrollWidth, "nothing is cut").toBeLessThanOrEqual(text.clientWidth);
+    expect(getComputedStyle(text).overflowX).toBe("visible");
+    expect(act.getBoundingClientRect().right).toBeLessThanOrEqual(
+      app.getBoundingClientRect().right,
+    );
+    act.remove();
+    text.textContent = was;
+    await page.viewport(...size);
+  });
+
   it("starts at or below the bar's bottom edge, so neither can cover the other", () => {
     // The bar is a flex child of the band's containing block, so an overlap means it left
     // flow. Below the bar's bottom, horizontal position cannot overlap at all.
@@ -86,8 +106,9 @@ describe("the banner band sits under the title bar", () => {
   });
 
   it("gives a banner row at least the toolbar's full box height", () => {
+    // Measured while the row may still move in, which costs a few millionths of a pixel.
     expect(banner.getBoundingClientRect().height).toBeGreaterThanOrEqual(
-      toolbar.getBoundingClientRect().height,
+      toolbar.getBoundingClientRect().height - 0.01,
     );
   });
 

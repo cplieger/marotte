@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"slices"
 
@@ -13,15 +12,12 @@ import (
 // kiroAccountSignedIn reports whether a Kiro account, not an API key, signs the engine in with its asks answered: only
 // then does KAS hold an account layer a fallback can be written to.
 func (rt *Runtime) kiroAccountSignedIn() bool {
-	return !rt.signin.apiKey && rt.signInHealth.snapshot().State == marotte.SignInOK
+	return !rt.signin.keyed() && rt.signInHealth.snapshot().State == marotte.SignInOK
 }
 
 // seedModelFallbacksSoon runs seedModelFallbacks off the caller, which is a lane consumer: the write is an engine
 // call that consumer answers.
 func (st *Settings) seedModelFallbacksSoon() {
-	if st.lifecycle.configDir == "" {
-		return
-	}
 	st.lifecycle.goUnlessDraining(func() { st.seedModelFallbacks(st.lifecycle.shutdownCtx) })
 }
 
@@ -37,17 +33,19 @@ func (st *Settings) seedModelFallbacks(ctx context.Context) {
 	if !st.kiroAccount() {
 		return
 	}
-	dir := st.lifecycle.configDir
-	d, _, err := settings.Read(ctx, dir)
-	if err != nil || !settingBoolOn(d, settings.KeyModelFallback) {
+	stored := st.lifecycle.settings
+	if v := stored.Now(); !v.Known() || !v.ModelFallback {
 		return
 	}
-	done, _, _ := settings.Lookup[[]string](d, settings.KeyModelFallbackSeeded)
+	var done []string
+	stored.Recall(settings.KeyModelFallbackSeeded, &done)
 	record, wrote := st.fillUnseededFallbacks(ctx, done)
 	if len(record) == 0 {
 		return
 	}
-	if err := recordSeededFallbacks(ctx, dir, record, st.broadcast); err != nil {
+	done = slices.Concat(done, record)
+	slices.Sort(done)
+	if err := stored.Remember(ctx, settings.KeyModelFallbackSeeded, slices.Compact(done)); err != nil {
 		slog.Warn("seeded model fallbacks were not recorded", "models", record, "error", err)
 		if wrote {
 			st.announceSettings()
@@ -76,28 +74,4 @@ func (st *Settings) fillUnseededFallbacks(ctx context.Context, done []string) (r
 		}
 	}
 	return record, wrote
-}
-
-// recordSeededFallbacks adds models to settings.KeyModelFallbackSeeded, sorted; a stored value that does not decode
-// is replaced, since no reader could use it.
-func recordSeededFallbacks(ctx context.Context, dir string, models []string, publish func(context.Context, marotte.ServerEvent)) error {
-	_, err := settings.Update(ctx, dir, func(doc map[string]json.RawMessage) error {
-		var stored []string
-		if raw, ok := doc[settings.KeyModelFallbackSeeded]; ok && json.Unmarshal(raw, &stored) != nil {
-			stored = nil
-		}
-		for _, m := range models {
-			if !slices.Contains(stored, m) {
-				stored = append(stored, m)
-			}
-		}
-		slices.Sort(stored)
-		raw, err := json.Marshal(stored)
-		if err != nil {
-			return err
-		}
-		doc[settings.KeyModelFallbackSeeded] = raw
-		return nil
-	}, publish)
-	return err
 }

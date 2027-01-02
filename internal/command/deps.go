@@ -12,7 +12,9 @@ import (
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/filebrowse"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/workspace"
 )
 
@@ -358,8 +360,7 @@ type ShellText struct {
 }
 
 // Workspace carries the paths handlers resolve against: the working directory the
-// hook writer and the shell spawn need, the config directory the prompt reads a
-// setting out of, and the uploads directory an attachment may also name. An
+// hook writer and the shell spawn need, the settings, and the uploads directory an attachment may also name. An
 // attachment path is confined to those roots before it is read. It also carries
 // the built-in shell a `#` terminal reference reads.
 type Workspace struct {
@@ -369,11 +370,11 @@ type Workspace struct {
 	// Terminal is the built-in shell; nil resolves a terminal reference to a reason.
 	Terminal shellReader
 	// EnvAllow re-permits credential-shaped names the git behind a diff reference would not get.
-	EnvAllow map[string]struct{}
+	EnvAllow kirorelease.EnvAllow
+	// Settings is what people set.
+	Settings *settings.Store
 	// Dir is the workspace root every relative path resolves against.
 	Dir string
-	// ConfigDir is where settings and hook files live.
-	ConfigDir string
 	// UploadsDir is the second root an ATTACHMENT path may name (where composer uploads land,
 	// beside the workspace). Nothing else resolves against it, and a relative path never reaches
 	// it. Empty is legal and inert: workspace-only confinement.

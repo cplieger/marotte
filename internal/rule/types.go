@@ -412,7 +412,7 @@ type Result struct {
 
 // Snapshot is everything one evaluation reads, filled by the engine before it calls Eval.
 type Snapshot struct {
-	// Now is the evaluation's instant in the server's zone, which time_window reads.
+	// Now is the evaluation's instant in Zone, which time_window reads.
 	Now time.Time
 	// Trigger is the id of the trigger the event came from; "" for a Run now event, which belongs to no trigger.
 	Trigger string
@@ -479,7 +479,7 @@ type Catalog struct {
 	// Common names the fields every event carries; CommonNumbers are those holding a number.
 	Common        []string `json:"common_fields"`
 	CommonNumbers []string `json:"common_numbers"`
-	// Zone is the server's time zone, which time triggers and windows read. NewCatalog leaves it empty; the route
+	// Zone is the time zone that time triggers and windows read, by its name. NewCatalog leaves it empty; the route
 	// sets it.
 	Zone   string      `json:"zone,omitempty"`
 	Limits LimitBounds `json:"limits"`

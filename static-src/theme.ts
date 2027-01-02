@@ -1,5 +1,5 @@
 // Theme toggle (light / dark / system) over legacy-ui/theme's createTheme, which applies the choice to
-// <html data-theme>. The storage adapter is a PARAMETER: the preference lives in config.json with a
+// <html data-theme>. The storage adapter is a PARAMETER: the preference lives on the server with a
 // paint cache, both owned by settings.ts, which imports this module. THREE states, or "follow the
 // OS" is unreachable after one click. The button shows the CHOICE, not the resolved theme.
 

@@ -20,9 +20,9 @@ import (
 // or permission request on it with a refusal, and closes the session when its reads return.
 func TestObserverPass_OpensWithTheCurrentPresetsRefusesToolRequestsAndCloses(t *testing.T) {
 	t.Parallel()
-	h, dir := reopenFixture(t)
+	h, set := reopenFixture(t)
 	awaitBoot(h)
-	writeSetting(t, dir, settings.KeySecurityProfile, "unrestricted")
+	writeSetting(t, set, settings.KeySecurityProfile, "unrestricted")
 	o := oneObserver(t, h)
 	fsID, permID := int64(41), int64(42)
 

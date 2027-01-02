@@ -14,8 +14,8 @@ const (
 )
 
 // EngineReason names what a pending restart would apply: a Settings key whose engine value differs from the one the
-// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut or
-// EngineReasonIdentityProvider.
+// running engine was spawned with, or EngineReasonKiroCLIVersion, EngineReasonAccountSwitch, EngineReasonSignOut, EngineReasonAPIKey,
+// EngineReasonIdentityProvider or EngineReasonSecretStore.
 type EngineReason string
 
 const (
@@ -25,9 +25,14 @@ const (
 	EngineReasonAccountSwitch EngineReason = "account_switch"
 	// EngineReasonSignOut means the running engine was answered an account that has since been signed out.
 	EngineReasonSignOut EngineReason = "sign_out"
+	// EngineReasonAPIKey means another API key is saved than the running engine was started with.
+	EngineReasonAPIKey EngineReason = "api_key"
 	// EngineReasonIdentityProvider means the organization identity provider changed after the running engine began,
 	// so that engine can no longer save an organization sign-in.
 	EngineReasonIdentityProvider EngineReason = "identity_provider"
+	// EngineReasonSecretStore means that marotte can keep the sign-ins of MCP servers again, which the running engine was
+	// not told.
+	EngineReasonSecretStore EngineReason = "secret_store"
 )
 
 // EngineStatus is GET /api/engine's answer and the engine_status event's payload.
@@ -46,6 +51,8 @@ type EngineStatus struct {
 	// Untrusted is the workspace trust the running (or last) engine process was spawned with, not the stored setting:
 	// a trust change applies only at a restart.
 	Untrusted bool `json:"untrusted"`
+	// FlagsLeftOut: kiro-cli did not start with the flags of Settings (KeyACPArgs), so the ready engine runs without them.
+	FlagsLeftOut bool `json:"flags_left_out,omitempty"`
 }
 
 // ThroughputOff is why an engine started without the high throughput optimizations its setting asks for.
@@ -91,9 +98,6 @@ type EngineStatusVersion struct {
 type EngineRestart struct {
 	Reasons []EngineReason `json:"reasons"`
 	Pending bool           `json:"pending"`
-	// ConfigUnreadable: config.json could not be read at the last look, so no queued reason applies until it can;
-	// Reasons stay queued.
-	ConfigUnreadable bool `json:"config_unreadable"`
 }
 
 // EngineBusy is what a restart now would interrupt.

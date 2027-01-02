@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 // keeperInterval is how often the keeper starts a pass.
@@ -30,10 +32,16 @@ func (k *Keeper) Run(ctx context.Context) {
 	defer tick.Stop()
 	for {
 		k.pass(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
+		beat.Turned(ctx)
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-beat.Tick(ctx):
+				beat.Turned(ctx)
+			case <-tick.C:
+				waits = false
+			}
 		}
 	}
 }
@@ -46,7 +54,7 @@ func (k *Keeper) pass(ctx context.Context) {
 	m.mu.RUnlock()
 	slog.Info("forges: keeper pass started", "connections", total)
 	if unread {
-		m.reload(ctx)
+		_ = m.Reload(ctx) // it has said why
 	}
 	checked, changed := 0, 0
 	for _, id := range m.toCheck() {

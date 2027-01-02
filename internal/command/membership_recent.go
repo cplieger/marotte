@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -54,6 +55,7 @@ func (m *Membership) RunRecentExpiry(ctx context.Context) {
 	}
 	var retryAt time.Time
 	for {
+		beat.Turned(ctx)
 		if retryAt.IsZero() {
 			retryAt = m.applyStaleWindow(ctx)
 		}
@@ -99,6 +101,8 @@ func (m *Membership) sleepRecent(ctx context.Context, due time.Time, armed bool)
 	select {
 	case <-ctx.Done():
 		return sleepEnded
+	case <-beat.Tick(ctx):
+		return sleepWoken
 	case <-m.recentWake:
 		return sleepWoken
 	case <-fire:
@@ -120,7 +124,7 @@ func (m *Membership) applyStaleWindow(ctx context.Context) (retryAt time.Time) {
 	return time.Time{}
 }
 
-// applyHistoryWindow reads the setting outside mu, since it reads config.json, then applies it under mu and emits the
+// applyHistoryWindow reads the setting, then applies it under mu and emits the
 // list alone when it changed.
 func (m *Membership) applyHistoryWindow(ctx context.Context) error {
 	window := m.historyWindow(ctx)

@@ -245,6 +245,8 @@
               <svg class="ic-ui" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
               <span class="sr-only">Open account usage at app.kiro.dev</span>
             </a>
+            <span class="pill-sep"></span>
+            <button type="button" id="st-use-key" class="btn-small">Use an API key</button>
           </span>
         </div>
         <div class="sidebar-footer-actions">
@@ -330,6 +332,7 @@
       <div id="page-line" class="page-line" hidden>
         <span id="page-line-text" role="status"></span>
         <button type="button" id="page-line-btn" class="btn-small"></button>
+        <button type="button" id="page-line-second" class="btn-small" hidden></button>
       </div>
 
       <!-- Chat view -->
@@ -547,6 +550,8 @@
             </nav>
           </header>
 
+          <div id="moved-variables" class="banner banner-warning hidden" role="status"><span class="banner-glyph" aria-hidden="true">⚠</span><span class="banner-msg"></span></div>
+
           <div class="settings-panel" data-settings-panel="general">
             <div class="page-section" id="general-about-section">
               <h2 class="section-title">About</h2>
@@ -664,6 +669,16 @@
                   </div>
                 </div>
                 <div class="section-option section-option-fixed">
+                  <div class="section-field">
+                    <div class="section-title-status-row">
+                      <label class="section-option-label" for="notify-contact">Contact address</label>
+                      <span class="settings-save-status sr-only" data-save-status="vapid_subject" aria-live="polite"></span>
+                    </div>
+                    <input type="text" id="notify-contact" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="mailto:you@example.com" aria-describedby="notify-contact-hint">
+                    <p class="section-hint" id="notify-contact-hint">Each push tells the browser maker's push service whom to write to about it. Enter an address that starts with <code>mailto:</code> or <code>https://</code>; empty, the default, names nobody. It counts with the next notification.</p>
+                  </div>
+                </div>
+                <div class="section-option section-option-fixed">
                   <div>
                     <span class="section-option-label">Permission needed</span>
                     <p class="section-hint">Always on, because the agent waits until you answer an approval. To be asked less often, choose a looser profile in <strong>Permissions</strong>.</p>
@@ -672,7 +687,7 @@
               </div>
             </div>
 
-            <!-- Display: this device's choices, kept in the browser, never in config.json. -->
+            <!-- Display: this device's choices, kept in the browser, never on the server. -->
             <div class="page-section" id="general-display-section">
               <h2 class="section-title">Display</h2>
               <div class="section-option section-option-fixed">
@@ -684,6 +699,16 @@
                     <option value="h12">12-hour</option>
                   </select>
                   <p class="section-hint" id="clock-choice-hint">How times of day are shown, on this device only. Automatic follows your browser's language and time format.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="time-zone">Time zone</label>
+                    <span class="settings-save-status sr-only" data-save-status="time_zone" aria-live="polite"></span>
+                  </div>
+                  <select id="time-zone" class="rf-select" aria-describedby="time-zone-hint"></select>
+                  <p class="section-hint" id="time-zone-hint">The nightly backup and the hours in the rules of Bots go by it. A change moves the next run of each such rule at once.</p>
                 </div>
               </div>
             </div>
@@ -782,9 +807,44 @@
                     <span class="settings-save-status sr-only" data-save-status="nightly_backup" aria-live="polite"></span>
                   </div>
                   <p class="section-hint" id="chat-backups-status" aria-live="polite">Checking the backups.</p>
-                  <p class="section-hint">On by default. At 2 in the morning marotte saves all chats, workflow logs, open tabs and what Bots remember, while everything goes on. It keeps the last two nights, and a night without a change takes the place of the one before. These settings, the files Kiro keeps itself and your projects are not in it. A chat you delete stays in the backups until both nights have passed, and in one made with the command until two newer ones have taken its place. To bring a backup back, stop marotte and use its command <code>store</code> on the server.</p>
+                  <p class="section-hint">On by default. marotte saves all chats, workflow logs, open tabs and what Bots remember, while everything goes on. A night without a change takes the place of the one before. These settings are saved beside them. The files Kiro keeps itself and your projects are not in it. A chat you delete stays in each backup made before until newer ones have taken its place. To bring a backup back, stop marotte and use its command <code>store</code> on the server.</p>
                 </div>
               </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="backup-hour">Time of the backup</label>
+                    <span class="settings-save-status sr-only" data-save-status="backup_hour" aria-live="polite"></span>
+                  </div>
+                  <select id="backup-hour" class="rf-select" aria-describedby="backup-hour-hint"></select>
+                  <p class="section-hint" id="backup-hour-hint">In the time zone chosen above.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <span class="section-option-label">Backups that stay</span>
+                    <span class="settings-save-status sr-only" data-save-status="backups_nightly" aria-live="polite"></span>
+                    <span class="settings-save-status sr-only" data-save-status="backups_by_hand" aria-live="polite"></span>
+                  </div>
+                  <label class="section-hint" for="backups-nightly">Nightly</label>
+                  <input type="number" id="backups-nightly" class="rf-input rf-number" autocomplete="off" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="backups-kept-hint">
+                  <label class="section-hint" for="backups-by-hand">Made with the command <code>store backup</code></label>
+                  <input type="number" id="backups-by-hand" class="rf-input rf-number" autocomplete="off" min="1" max="1000" step="1" inputmode="numeric" aria-describedby="backups-kept-hint">
+                  <p class="section-hint" id="backups-kept-hint">Each one is about as large as the database of the chats. When a new one is made, the oldest above this number goes. After a change to fewer nothing goes for a day.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section" id="general-changes-section">
+              <h2 class="section-title">What changed</h2>
+              <p class="section-hint">When somebody changed a setting, which one, and whether marotte's page or a program did it.</p>
+              <details id="settings-changes">
+                <summary class="section-subtitle native-explain-summary">The last changes</summary>
+                <p id="settings-changes-status" class="section-hint" hidden></p>
+                <ul id="settings-changes-list" class="section-hint"></ul>
+                <button id="settings-changes-more" class="btn btn-small" type="button" hidden>Show more</button>
+              </details>
             </div>
 
             <div class="page-section" id="general-links-section">
@@ -1395,14 +1455,6 @@
                 </div>
               </div>
             </div>
-
-            <div class="page-section" id="general-advanced-section">
-              <h2 class="section-title">Advanced</h2>
-              <div class="section-option">
-                <button type="button" id="settings-open-config" class="btn btn-small" aria-label="Open config.json in the editor">config.json</button>
-                <p class="section-hint">Every setting on these pages except Clock, which each device keeps, as one file. Reload the page after editing it.</p>
-              </div>
-            </div>
           </div>
 
           <div class="settings-panel hidden" data-settings-panel="tools">
@@ -1442,6 +1494,16 @@
               <div class="section-option">
                 <button type="button" id="tool-open-manifest" class="btn btn-small" aria-label="Open tools.json in the editor">tools.json</button>
                 <p class="section-hint">Changes install or remove tools when you save. An invalid file is refused.</p>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="tool-catalog-url">Address of the tool catalog</label>
+                    <span class="settings-save-status sr-only" data-save-status="tool_catalog_url" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="tool-catalog-url" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="https://tools.example.com/catalog.json" aria-describedby="tool-catalog-url-hint">
+                  <p class="section-hint" id="tool-catalog-url-hint">Where marotte gets the list of tools it can install, such as your fork of it: an <code>https</code> address on the internet, not one in your own network. Empty, the default, is the tool-catalog project on GitHub.</p>
+                </div>
               </div>
             </div>
 
@@ -1645,6 +1707,45 @@
                   <button id="agent-dirs-add" class="btn" type="submit" disabled>Add directory</button>
                   <output id="agent-dirs-error" class="rf-error"></output>
                 </form>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <h2 class="section-title">File browser</h2>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="browse-roots">Folders in the file browser</label>
+                    <span class="settings-save-status sr-only" data-save-status="browse_roots" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="browse-roots" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="/data, /srv/media" aria-describedby="browse-roots-hint">
+                  <p class="section-hint" id="browse-roots-hint">Folders of the container you can open in the file browser besides the workspace, the config folder and the uploads, separated by commas. They give the agent nothing. A change counts at once.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="page-section">
+              <h2 class="section-title">Start of the agent engine</h2>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="bridge-env">Variables that pass through</label>
+                    <span class="settings-save-status sr-only" data-save-status="bridge_env" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="bridge-env" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="BUILDKITE_AGENT_TOKEN" aria-describedby="bridge-env-hint">
+                  <p class="section-hint" id="bridge-env-hint">marotte keeps variables of its container that look like passwords, such as names ending in <code>_TOKEN</code>, from kiro-cli, the agent's commands, git and ssh. Name the ones they may read, separated by commas. git and ssh get them at once.</p>
+                </div>
+              </div>
+              <div class="section-option section-option-fixed">
+                <div class="section-field">
+                  <div class="section-title-status-row">
+                    <label class="section-option-label" for="acp-args">Flags for kiro-cli</label>
+                    <span class="settings-save-status sr-only" data-save-status="acp_args" aria-live="polite"></span>
+                  </div>
+                  <input type="text" id="acp-args" class="rf-input rf-mono rf-glob-list" autocomplete="off" spellcheck="false" placeholder="-v" aria-describedby="acp-args-hint">
+                  <p class="section-hint" id="acp-args-hint">Added to <code>kiro-cli acp</code>, separated by spaces. When kiro-cli does not start with them, marotte leaves them out.</p>
+              <p class="section-hint field-error hidden" id="acp-args-left-out" role="status">kiro-cli did not start with these flags, so the agent engine runs without them. Its next restart tries them again.</p>
+                </div>
               </div>
             </div>
           </div>
@@ -2244,12 +2345,18 @@
     <div class="modal-actions">
       <button type="button" id="modal-login-free" class="modal-btn"><span>Sign in</span><span class="modal-btn-sub">AWS Builder ID</span></button>
       <button type="button" id="modal-login-sso" class="modal-btn"><span>Sign in with SSO</span><span class="modal-btn-sub">Identity Center / Enterprise</span></button>
+      <button type="button" id="modal-login-key" class="modal-btn"><span>Use an API key</span><span class="modal-btn-sub">From your Kiro account</span></button>
     </div>
     <div id="modal-sso-form" class="hidden">
       <input id="modal-provider" class="modal-input" type="url" autocomplete="off" aria-label="Start URL" placeholder="Start URL, for example https://d-xxxxxxxxxx.awsapps.com/start">
       <input id="modal-region" class="modal-input" type="text" autocomplete="off" aria-label="Region" placeholder="Region, for example us-east-1">
       <button type="button" id="modal-sso-submit" class="modal-btn modal-btn-accent">Connect</button>
     </div>
+    <form id="modal-key-form" class="hidden" autocomplete="off" novalidate>
+      <input id="modal-api-key" class="modal-input" type="password" autocomplete="off" aria-label="API key" aria-describedby="modal-api-key-hint" placeholder="Kiro API key">
+      <p id="modal-api-key-hint" class="modal-hint">marotte stores the key encrypted and signs in to Kiro with it in place of an account, in every chat, Bot and workflow.</p>
+      <button type="submit" id="modal-key-submit" class="modal-btn modal-btn-accent">Sign in with the key</button>
+    </form>
     <div id="modal-status" class="modal-status"></div>
   </div>
 

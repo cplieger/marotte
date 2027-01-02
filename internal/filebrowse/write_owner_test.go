@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/marotte/internal/apicaller"
 )
 
 const refusalText = "tools.json: manifest version 1, want 2"
@@ -435,40 +434,6 @@ func TestWriteFile_ASaveRefusalIs400WithItsText(t *testing.T) {
 				t.Errorf("PUT = %d %q, want %d %q", code, msg, tc.wantCode, tc.wantText)
 			}
 		})
-	}
-}
-
-// An owner's apicaller.RefusalError answers 403 owner_only, and the owner sees whether a program sent the save.
-func TestWriteFile_AnOwnerOnlyRefusalIs403(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "config.json")
-	var program []bool
-	owner := ctxOwner(func(ctx context.Context) error {
-		program = append(program, apicaller.ProgramIn(ctx))
-		if apicaller.ProgramIn(ctx) {
-			return apicaller.RefusalError{Msg: "workspace_trust can be changed only from marotte's page"}
-		}
-		return nil
-	})
-	h := newOwned(t, dir, WithOwner(target, owner))
-
-	rec := putReq(t, h, "/api/file?path="+url.QueryEscape(target), `{"content":"{}"}`)
-	var body struct{ Error, Reason string }
-	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if rec.Code != http.StatusForbidden || body.Reason != apicaller.ReasonOwnerOnly || !strings.Contains(body.Error, "workspace_trust") {
-		t.Errorf("program PUT = %d %s, want 403 owner_only with the owner's text", rec.Code, rec.Body)
-	}
-	mux := http.NewServeMux()
-	h.RegisterRoutes(mux)
-	req := httptest.NewRequest(http.MethodPut, "/api/file?path="+url.QueryEscape(target), strings.NewReader(`{"content":"{}"}`))
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	page := httptest.NewRecorder()
-	mux.ServeHTTP(page, req)
-	if page.Code != http.StatusOK {
-		t.Errorf("page PUT = %d %s, want 200", page.Code, page.Body)
-	}
-	if fmt.Sprint(program) != "[true false]" {
-		t.Errorf("owner saw program = %v, want [true false]", program)
 	}
 }
 

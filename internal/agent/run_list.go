@@ -205,6 +205,8 @@ type orderFacts struct {
 	// queueContinue puts continue e in the queue across chats, due in this chat at due (modelGate.queueContinue),
 	// and answers its release; nil releases it at due.
 	queueContinue func(e *runEntry, due time.Time) time.Time
+	// continueHeld keeps a continue that is due from starting (turnRegistry.continueHeld).
+	continueHeld func() bool
 	// now is the model gate's clock: a continue's attempt is due by it.
 	now   time.Time
 	stamp uint64

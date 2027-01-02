@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/kascap"
+	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/logsafe"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/procgroup"
@@ -122,7 +123,7 @@ type Engine struct {
 	reapSession  func(marotte.SessionID)
 	// contentCollection is EngineOpts.ContentCollection, immutable after Start. contentCollectionMu spans a resolve and
 	// its notification, so KAS always ends on the newest resolution.
-	contentCollection func(context.Context) (marotte.ContentCollection, bool)
+	contentCollection func(context.Context) marotte.ContentCollection
 	// stdin is the process's write end, published atomically: startProcess assigns it, writeFrame writes, teardown and
 	// cmd.Cancel close it, on different goroutines.
 	stdin      atomic.Pointer[stdinPipe]
@@ -138,7 +139,7 @@ type Engine struct {
 	closedIDs  [closedKept]marotte.SessionID
 	closedNext int
 	// envAllow re-permits names the credential screen would drop (kirorelease.ScreenEnv).
-	envAllow map[string]struct{}
+	envAllow kirorelease.EnvAllow
 	// done closes once the engine has ended: lanes closed, pending failed, process reaped. stopping closes at the
 	// first teardown; exited closes when the exit path finished.
 	done     chan struct{}
@@ -223,8 +224,8 @@ type Option func(*Engine)
 // WithEnv appends environment variables to the engine's process, to put the active install directory first on PATH.
 func WithEnv(env []string) Option { return func(e *Engine) { e.extraEnv = env } }
 
-// WithEnvAllow re-permits credential-shaped names the inherit screen would drop (kirorelease.ParseEnvAllowlist).
-func WithEnvAllow(allowed map[string]struct{}) Option {
+// WithEnvAllow re-permits credential-shaped names the inherit screen would drop.
+func WithEnvAllow(allowed kirorelease.EnvAllow) Option {
 	return func(e *Engine) { e.envAllow = allowed }
 }
 
@@ -389,7 +390,7 @@ func (e *Engine) Start(ctx context.Context, o *marotte.EngineOpts) error {
 	defer cancel()
 	e.resolveTerminalTimeout(hctx, o.TerminalTimeout)
 	if e.contentCollection != nil {
-		e.spawn.ContentCollection, _ = e.contentCollection(hctx)
+		e.spawn.ContentCollection = e.contentCollection(hctx)
 	}
 	if err := e.initialize(hctx); err != nil {
 		return handshakeTimeout(err, "agent engine start", handshakeBudget)
@@ -437,7 +438,7 @@ func decodeKASLogging(result json.RawMessage) kasLogging {
 	return envelope.AgentCapabilities.Meta.Kiro.Logging
 }
 
-const initializeRefusedMsg = "kiro-cli refused initialize; its message is not shown, check MAROTTE_KIRO_ACP_ARGS and NODE_OPTIONS"
+const initializeRefusedMsg = "kiro-cli refused initialize; its message is not shown, check the flags for kiro-cli in Settings, Permissions, and NODE_OPTIONS"
 
 func (e *Engine) initialize(ctx context.Context) error {
 	initStart := time.Now()
@@ -475,7 +476,7 @@ func (e *Engine) initialize(ctx context.Context) error {
 		},
 	})
 	if rpcErr, ok := errors.AsType[*marotte.RPCError](err); ok && rpcErr != undecodedResp.Error {
-		// kiro-cli's message can quote an operand of MAROTTE_KIRO_ACP_ARGS or NODE_OPTIONS.
+		// kiro-cli's message can quote an operand of a flag from the settings or NODE_OPTIONS.
 		return fmt.Errorf("initialize: ACP error %d: %w", rpcErr.Code, &marotte.RPCError{Code: rpcErr.Code, Message: initializeRefusedMsg})
 	}
 	if err != nil {
@@ -539,19 +540,18 @@ func (e *Engine) reapplyTerminalTimeout(ctx context.Context, resolve func(contex
 }
 
 // RefreshContentCollection notifies KAS of the resolved content-collection value when KAS does not hold it. KAS keeps
-// one value per process, so no session carries it. Over unreadable settings it keeps the value KAS holds. It reports
-// the resolved value; no resolver sends nothing.
+// one value per process, so no session carries it. It reports the resolved value; no resolver sends nothing.
 func (e *Engine) RefreshContentCollection(ctx context.Context) (marotte.ContentCollection, error) {
 	if e.contentCollection == nil {
 		return marotte.ContentCollection{}, nil
 	}
 	e.contentCollectionMu.Lock()
 	defer e.contentCollectionMu.Unlock()
-	cc, readable := e.contentCollection(ctx)
+	cc := e.contentCollection(ctx)
 	e.mu.Lock()
 	applied, known := e.contentCollectionApplied, e.contentCollectionKnown
 	e.mu.Unlock()
-	if known && (!readable || applied == cc) {
+	if known && applied == cc {
 		return cc, nil
 	}
 	err := e.Notify(ctx, marotte.MethodContentCollectionSettingsChanged, marotte.ContentCollectionSettingsParams(cc))

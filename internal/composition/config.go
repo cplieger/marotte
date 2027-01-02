@@ -18,7 +18,6 @@ import (
 	"github.com/cplieger/marotte/internal/bridge"
 	"github.com/cplieger/marotte/internal/filebrowse"
 	"github.com/cplieger/marotte/internal/httpreply"
-	"github.com/cplieger/marotte/internal/kirorelease"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/notify"
 	"github.com/cplieger/marotte/internal/pathless"
@@ -31,7 +30,6 @@ import (
 type Config struct {
 	WorkDir   string
 	ConfigDir string
-	VapidSub  string
 	// TelemetryOffVar names the first kiro-cli telemetry opt-out variable set (bridge.TelemetryOffVar), "" for none.
 	TelemetryOffVar string
 	// KiroCLIVersion and the two digests are the Renovate-pinned literals
@@ -51,9 +49,6 @@ type Config struct {
 	// image. The engine starts from it unless the refresh cache holds a
 	// valid catalog at least as new; with neither, catalog search is degraded.
 	ToolCatalogPath string
-	// ToolCatalogURL is the published catalog the engine refreshes
-	// from at boot and on the ToolCatalogRefresh schedule.
-	ToolCatalogURL string
 	// ToolCatalogOverlays are the bundled-tools files the engine re-applies to every loaded
 	// catalog: the tools marotte needs or recommends, plus their UI copy, which the published
 	// catalog lacks. A missing file warns and is dropped (see bundledToolsFiles).
@@ -68,11 +63,7 @@ type Config struct {
 	// HostPolicy is the always-active Host gate from ALLOWED_HOSTS (parseAllowedHosts), applied
 	// before the CSRF check.
 	HostPolicy *httpserver.HostPolicy
-	// BridgeEnvAllow re-permits names the bridge's credential screen would drop, from
-	// kirorelease.EnvAllowVar. Nil is the shipped and right configuration.
-	BridgeEnvAllow map[string]struct{}
-	// BrowseRoots is the file browser's allow-list: WorkDir, ConfigDir, marotte.DefaultUploadDir,
-	// plus MAROTTE_BROWSE_ROOTS grants (colon-separated absolute paths). Everything else is denied.
+	// BrowseRoots are the folders the file browser always shows: WorkDir, ConfigDir and marotte.DefaultUploadDir.
 	BrowseRoots []filebrowse.Root
 	// notifyErr is a configured but unusable notify token; the route stays off.
 	notifyErr error
@@ -82,18 +73,11 @@ type Config struct {
 	ListenAddr string
 	// LocalAddr is the host:port a process in the container reaches the server at.
 	LocalAddr string
-	// ACPArgs are operator kiro-cli launch flags from MAROTTE_KIRO_ACP_ARGS, filtered by
-	// bridge.ParseACPArgs and appended to the agent engine's argv. An escape hatch for a flag
-	// upstream adds, not a capability switch.
-	ACPArgs []string
 	// ToolCatalogRefresh is the engine refresh cadence (toolbelt's 24h default), with no env override.
 	ToolCatalogRefresh time.Duration
 	// NotifyGate admits the notify route's bearer token from notify.TokenEnv; the zero Gate is
 	// the door off. It holds the token's digest only.
 	NotifyGate notify.Gate
-	// KiroAPIKeySet records whether kirorelease.KiroAPIKeyVar is present. The value
-	// is never read into Config.
-	KiroAPIKeySet bool
 }
 
 // ConfigFromEnv reads configuration from environment variables with
@@ -115,19 +99,14 @@ func ConfigFromEnv() Config {
 		KiroCLIVersion:      envx.String(envx.K("KIRO_CLI_VERSION")),
 		KiroCLISHA256:       envx.String(envx.K("KIRO_CLI_SHA256")),
 		KiroCLISHA256ARM64:  envx.String(envx.K("KIRO_CLI_SHA256_ARM64")),
-		VapidSub:            cmp.Or(envx.String(envx.K("VAPID_SUBJECT")), "mailto:marotte@noreply.invalid"),
 		Tools:               paths.tools,
 		KASLookup:           workspace.KASLookupFromEnv(),
 		ToolCatalogPath:     cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG")), "/opt/marotte/tool-catalog.json"),
-		ToolCatalogURL:      cmp.Or(envx.String(envx.K("MAROTTE_TOOL_CATALOG_URL")), toolbelt.DefaultCatalogURL),
 		ToolCatalogRefresh:  toolbelt.DefaultCatalogRefresh,
 		ToolCatalogOverlays: bundledToolsFiles(os.Getenv("MAROTTE_BUNDLED_TOOLS")),
 		TrustedProxies:      strings.Split(os.Getenv("TRUSTED_PROXIES"), ","),
 		HostPolicy:          parseAllowedHosts(os.Getenv(httpreply.AllowedHostsSetting)),
-		BrowseRoots:         browseRoots(workDir, configDir, os.Getenv("MAROTTE_BROWSE_ROOTS")),
-		ACPArgs:             bridge.ParseACPArgs(os.Getenv("MAROTTE_KIRO_ACP_ARGS")),
-		BridgeEnvAllow:      kirorelease.ParseEnvAllowlist(os.Getenv(kirorelease.EnvAllowVar)),
-		KiroAPIKeySet:       os.Getenv(kirorelease.KiroAPIKeyVar) != "",
+		BrowseRoots:         browseRoots(workDir, configDir),
 		TelemetryOffVar:     bridge.TelemetryOffVar(os.LookupEnv),
 	}
 }
@@ -149,27 +128,6 @@ func absDir(envVar, dir string) string {
 		return filepath.Clean(dir)
 	}
 	return abs
-}
-
-// apiKeyReachesEngine reports whether kirorelease.KiroAPIKeyVar is set AND allowlisted, so the agent
-// engine authenticates with the key rather than the vault's sign-in.
-func apiKeyReachesEngine(cfg *Config) bool {
-	if !cfg.KiroAPIKeySet {
-		return false
-	}
-	_, allowed := cfg.BridgeEnvAllow[kirorelease.KiroAPIKeyVar]
-	return allowed
-}
-
-// logBridgeEnvPosture warns once at boot when an allowlisted API key reaches
-// kiro-cli. Not allowlisted needs no line: the per-spawn drop warning names it.
-func logBridgeEnvPosture(cfg *Config) {
-	if !apiKeyReachesEngine(cfg) {
-		return
-	}
-	slog.Warn(kirorelease.KiroAPIKeyVar + " reaches kiro-cli because " + kirorelease.EnvAllowVar +
-		" allows it: the agent engine authenticates with it ahead of marotte's sign-in, " +
-		"so the agent runs as the key's identity, not the signed-in account marotte shows")
 }
 
 // defaultBundledTools is the image path of marotte's bundled-tools file (shipped by the Dockerfile
@@ -194,22 +152,14 @@ func bundledToolsFiles(explicit string) []string {
 	return []string{path}
 }
 
-// browseRoots assembles the file browser's allow-list: the three standard mounts plus
-// MAROTTE_BROWSE_ROOTS grants, malformed entries logged and skipped so a typo cannot take the UI
-// down. The uploads directory is a standard mount because an upload with no "dir" targets it, and
-// an ungranted target is a 403.
-func browseRoots(workDir, configDir, raw string) []filebrowse.Root {
-	extra, invalid := filebrowse.ParseBrowseRoots(raw)
-	if len(invalid) > 0 {
-		slog.Warn("config: ignoring malformed MAROTTE_BROWSE_ROOTS entries (want absolute paths, colon-separated)",
-			"rejected", strings.Join(invalid, ", "))
+// browseRoots are the file browser's standard mounts. The uploads directory is one because an upload with no "dir"
+// targets it, and an ungranted target is a 403.
+func browseRoots(workDir, configDir string) []filebrowse.Root {
+	return []filebrowse.Root{
+		{Dir: workDir, Label: workDirVar},
+		{Dir: configDir, Label: configDirVar},
+		{Dir: marotte.DefaultUploadDir, Label: "the uploads directory"},
 	}
-	roots := make([]filebrowse.Root, 0, 3+len(extra))
-	roots = append(roots,
-		filebrowse.Root{Dir: workDir, Label: workDirVar},
-		filebrowse.Root{Dir: configDir, Label: configDirVar},
-		filebrowse.Root{Dir: marotte.DefaultUploadDir, Label: "the uploads directory"})
-	return append(roots, extra...)
 }
 
 const (
@@ -218,15 +168,20 @@ const (
 	toolsDirVar  = "MAROTTE_TOOLS_DIR"
 )
 
-// additionalDirRoots labels each granted additional directory by its position in the stored list;
-// an unreadable config.json mounts none.
-func additionalDirRoots(granted []string, positions []int, err error) []filebrowse.Root {
-	if err != nil {
-		return nil
-	}
-	roots := make([]filebrowse.Root, len(granted))
-	for i, dir := range granted {
-		roots[i] = filebrowse.Root{Dir: dir, Label: fmt.Sprintf("%s entry %d", settings.KeyAdditionalDirectories, positions[i])}
+// additionalDirRoots are the granted additional directories as roots.
+func additionalDirRoots(granted []string, positions []int, _ map[string]string) []filebrowse.Root {
+	return listRoots(settings.KeyAdditionalDirectories, granted, positions)
+}
+
+// listRoots labels each folder of the setting key by its place in the stored list, which is its own where places is nil.
+func listRoots(key string, dirs []string, places []int) []filebrowse.Root {
+	roots := make([]filebrowse.Root, len(dirs))
+	for i, dir := range dirs {
+		at := i + 1
+		if places != nil {
+			at = places[i]
+		}
+		roots[i] = filebrowse.Root{Dir: dir, Label: fmt.Sprintf("%s entry %d", key, at)}
 	}
 	return roots
 }

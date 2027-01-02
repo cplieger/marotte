@@ -18,6 +18,8 @@ import (
 	"github.com/cplieger/go/sse/v3"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/turnlog"
 )
 
@@ -511,4 +513,16 @@ func wantQueuedAck(t *testing.T, rec *httptest.ResponseRecorder, id string) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &ack); rec.Code != http.StatusOK || err != nil || ack.As != "queued" || ack.MessageID != id {
 		t.Errorf("prompt answer = %d %s, want 200 queued under %s", rec.Code, rec.Body.String(), id)
 	}
+}
+
+// testHistoryWindow is the History window of a tab store that no test here moves.
+const testHistoryWindow = 24 * time.Hour
+
+func writeSetting(t testing.TB, set *settings.Store, key string, value any) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{key: value})
+	if err != nil {
+		t.Fatalf("Setup: marshal %s: %v", key, err)
+	}
+	testsupport.Set(t, set, string(body))
 }

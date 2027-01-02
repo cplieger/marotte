@@ -402,14 +402,17 @@ func heapLimitEnv(env, nodeArgs []string, mib int) (outEnv, outArgs []string, er
 	return outEnv, nodeArgs, err
 }
 
+// workspaceTrustFlag is the flag kiro-cli takes the trust of the workspace by.
+const workspaceTrustFlag = "--workspace-trust"
+
 // buildACPArgs assembles the engine's argv: the v3 engine, the sign-in backend's declared arguments, once, then
 // --workspace-trust=untrusted when untrusted (kiro-cli takes the = and the space form, and exits 2 when the flag
 // repeats). Trusted sends no flag, which is kiro-cli's default. The operator's flags follow (startProcess), and
-// refuseReason keeps an auth or trust flag out of them.
+// acpargs.Refused keeps an auth or trust flag out of them.
 func buildACPArgs(authArgs []string, untrusted bool) []string {
 	args := append([]string{"acp", "--agent-engine", marotte.AgentEngineV3}, authArgs...)
 	if untrusted {
-		args = append(args, flagWorkspaceTrust+"=untrusted")
+		args = append(args, workspaceTrustFlag+"=untrusted")
 	}
 	return args
 }
@@ -420,8 +423,8 @@ func (e *Engine) startProcess() error {
 		// /healthz carries the same verdict.
 		return errors.New("kiro-cli is not available yet: the pinned version is still installing or its install failed (see /healthz)")
 	}
-	// Operator flags follow the derived ones, so they are initial values: kiro-cli takes the last spelling. Filtered in
-	// acp_args.go.
+	// Operator flags follow the derived ones, so they are initial values: kiro-cli takes the last spelling. acpargs.Refused keeps
+	// marotte's own out of them.
 	args := append(buildACPArgs(e.authArgs, e.untrusted), e.extraArgs...)
 	// Stop owns teardown; lifecycleCtx (the runtime's shutdown context) is the backstop if Stop races or panics. Start
 	// refuses a nil Lifetime.
@@ -506,9 +509,11 @@ func (e *Engine) processEnv() ([]string, error) {
 	env = append(env, shellEnv(e.agentShell, e.agentMemoryMiB)...)
 	// After the screen and the door: os/exec keeps a key's last value.
 	env = withProxySchemes(kirorelease.SpawnEnv(append(env, localeEnv()...)))
-	env, e.nodeArgs = e.withKASNodeLauncher(env)
-	var err error
-	env, e.nodeArgs, err = heapLimitEnv(env, e.nodeArgs, e.heapMiB)
+	env, nodeArgs, err := e.withKASNodeLauncher(env)
+	if err != nil {
+		return nil, err
+	}
+	env, e.nodeArgs, err = heapLimitEnv(env, nodeArgs, e.heapMiB)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +521,7 @@ func (e *Engine) processEnv() ([]string, error) {
 		// Names only: the values are the credentials.
 		slog.Warn("dropped credential-shaped variables from the kiro-cli process",
 			"variables", strings.Join(dropped, ","),
-			"hint", "keep credentials out of the server environment, or allow the name via "+kirorelease.EnvAllowVar)
+			"hint", "keep credentials out of the server environment, or let the name pass under Settings, Permissions")
 	}
 	return env, nil
 }

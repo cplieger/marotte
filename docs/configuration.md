@@ -1,6 +1,6 @@
 # Configuration
 
-This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings**.
+This page lists every environment variable marotte reads and explains the ones that guard access or change what the agent can do. Most people need none of them. Models, permissions, tools, notifications and chat and run retention are set on the page under **Settings**. Settings are changed there or with `PATCH /api/settings`, and lie in the database `marotte.db`.
 
 Variables go in the `environment:` block of `compose.yaml` and are read at start, so recreate the container after a change.
 
@@ -11,21 +11,29 @@ Variables go in the `environment:` block of `compose.yaml` and are read at start
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
 | `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and `localhost` need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost` only)_ |
 | `TRUSTED_PROXIES` | Addresses or networks of your reverse proxy, comma-separated, so the logs record the real client address. | _(unset)_ |
-| `MAROTTE_BROWSE_ROOTS` | Extra folders the file browser shows, colon-separated absolute paths. | _(unset)_ |
-| `MAROTTE_ALLOW_BRIDGE_ENV` | Variable names that look like credentials but should still reach kiro-cli, the agent's commands, git and ssh, comma-separated. | _(unset)_ |
-| `MAROTTE_KIRO_ACP_ARGS` | Extra `kiro-cli acp` flags for the agent engine. | _(unset)_ |
 | `KIRO_WORK_DIR` | Folder chats and the terminal start in. It must exist and must not be or contain `KIRO_CONFIG_DIR`, or startup fails. Startup also fails when its path holds a backtick, a line break, a tab or another control or invisible character, because marotte writes it into the agent's instructions. | `/workspace` |
 | `KIRO_CONFIG_DIR` | Folder for chats, the Kiro sign-in, settings and the tools list, and by default the installed tools. The container creates it when it is missing, and it must be writable. Its path follows the same character rule as `KIRO_WORK_DIR`, or startup fails. The home folder stays `/config/home` unless you also set `HOME`. Each marotte needs its own: a second one started on the same folder refuses to start. | `/config` |
 | `KIRO_HOME` | Where marotte and kiro-cli keep kiro-cli's own state: steering, settings, permissions and session files. A relative path, `/`, or a path that is `HOME` or holds `HOME` inside it is ignored with a warning at startup, as kiro-cli ignores it. kiro-cli's test for "inside" does not count a `HOME` whose path relative to `KIRO_HOME` starts with `..`, such as a `..home` folder directly below it, and marotte follows it. Each marotte needs its own: a second one started on the same folder refuses to start. | `$HOME/.kiro` |
 | `KIRO_RUNTIME_DIR` | Where kiro-cli unpacks the programs it runs on: node, its agent server and its terminal UI, in one folder per kiro-cli version. Unset, they go to the `runtime/` folder in kiro-cli's data folder, `/config/home/.local/share/kiro-cli/runtime/`. Each time kiro-cli starts, it deletes every other version's folder that no running kiro-cli is using. It must be an absolute path. A relative one is ignored. | _(unset)_ |
 | `MAROTTE_TOOLS_DIR` | Where the tools engine installs tools, on the persistent volume. Its `bin/` and `go/bin/` take the place of `/config/tools/bin` and `/config/tools/go/bin` on `PATH`, or go in front when you set a `PATH` without them, and `GOPATH` and `GOBIN` follow it unless you set them to another folder. When its path holds a colon, which `PATH` and `GOPATH` cannot carry, or a character `KIRO_WORK_DIR` refuses, marotte still starts but uses nothing in that folder: the tools engine stays off, kiro-cli is not installed, so chats stay unavailable, and the folder's `bin/` and `go/bin/`, spelled as you set them or as absolute paths, are removed from `PATH`, `GOPATH` and `GOBIN`, also from a `GOPATH` that lists other folders, which stay. Where the colon splits them into the image's system folders, such as `/usr/bin`, those stay. Settings > Tools and the server log name the variable and the character. Each marotte needs its own: a second one started on the same folder refuses to start. | `<KIRO_CONFIG_DIR>/tools` |
 | `MAROTTE_TOOL_CATALOG` | Tool catalog built into the image. marotte starts from it unless the copy kept from its last catalog update is valid and at least as new. | `/opt/marotte/tool-catalog.json` |
-| `MAROTTE_TOOL_CATALOG_URL` | Where catalog updates come from. Point it at a fork or a mirror. | the [tool-catalog](https://github.com/cplieger/tool-catalog) latest release |
 | `MAROTTE_BUNDLED_TOOLS` | File inside the image naming the tools marotte bundles. A wrong path leaves the suggested language servers unable to install. | `/opt/marotte/bundled-tools.json` |
-| `VAPID_SUBJECT` | Contact address placed in the keys used for push notifications. | `mailto:marotte@noreply.invalid` |
 | `KIRO_DISABLE_TELEMETRY`, `Q_DISABLE_TELEMETRY` | Either one set, with any value, turns [kiro-cli telemetry](#kiro-cli-telemetry) off and locks its switch. | _(unset)_ |
 | `MAROTTE_NOTIFY_TOKEN` | Bearer token another service sends to [wake a chat](#waking-a-chat-from-another-service-marotte_notify_token). `MAROTTE_NOTIFY_TOKEN_FILE` reads it from a file instead. | _(unset: off)_ |
 | `ADMIN_SOCKET` | Where marotte listens for git inside the container, as a file path. git asks there for the sign-in of your [forge accounts](features.md#git-and-forges). Set it only when the disk of `/config` can hold no socket. Its folder must be one of its own, which marotte creates. | `<KIRO_CONFIG_DIR>/admin/admin.sock` |
+
+## What was a variable before
+
+These variables do nothing any more. Their work is done by a setting on the page, and marotte takes nothing over from the variable. While one is still set, the log names it at each start, and so does a notice at the top of **Settings**. Enter its value on the page, then remove it from `environment:`.
+
+| Variable | Now | Takes effect |
+| --- | --- | --- |
+| `MAROTTE_BROWSE_ROOTS` | **Folders in the file browser** on the **Permissions** tab, separated by commas | at once |
+| `MAROTTE_ALLOW_BRIDGE_ENV` | **Variables that pass through** on the **Permissions** tab. `KIRO_API_KEY` does not go there | at once for git and ssh, after the agent engine restarts for kiro-cli |
+| `MAROTTE_KIRO_ACP_ARGS` | **Flags for kiro-cli** on the **Permissions** tab | after the agent engine restarts |
+| `MAROTTE_TOOL_CATALOG_URL` | **Address of the tool catalog** on the **Tools** tab | at once |
+| `VAPID_SUBJECT` | **Contact address** under **Notifications** on the **General** tab | with the next notification |
+| `KIRO_API_KEY` | **Use an API key** in the account menu. Until then marotte is not signed in, and every chat fails | after the agent engine restarts |
 
 ## Host allowlist (`ALLOWED_HOSTS`)
 
@@ -51,22 +59,17 @@ marotte installs programs into the tools folder and runs them, so whoever can wr
 
 `~/.ssh` is the one exception. marotte sets it to `700` at each start, because ssh refuses keys that others can read.
 
-## Extra file-browser folders (`MAROTTE_BROWSE_ROOTS`)
+## Extra file-browser folders
 
-The file browser shows `/workspace`, `/config`, `/uploads` and the [folders the agent can use](#folders-the-agent-can-use-beyond-workspace), and nothing else in the container. To show another mount, list its absolute path. Separate several with colons.
+The file browser shows `/workspace`, `/config`, `/uploads` and the [folders the agent can use](#folders-the-agent-can-use-beyond-workspace), and nothing else in the container. To show another mount, enter its absolute path under **Folders in the file browser** on the **Permissions** tab in **Settings**. Separate several with commas.
 
-```yaml
-environment:
-  MAROTTE_BROWSE_ROOTS: "/tmp:/data"
-```
-
-Mount each folder with `volumes:` first. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
+Mount each folder with `volumes:` first. A path with no folder behind it is refused, and so is one that would show nothing because all of it stays hidden, such as a folder below the home folder `/config/home`. `/proc`, `/sys` and `/dev`, and any path under them or leading to them through a symlink, are refused, because they would show every process's open files and environment. Credential and internal files under `/config` stay hidden whatever you add. That covers SSH keys, cloud tokens, forge credentials, the chat store and the MCP configuration, and `~/.ssh` stays hidden even when it is moved or renamed under a folder you add.
 
 ## Folders the agent can use beyond `/workspace`
 
 The agent's file tools read and write `/workspace` only, and read `/uploads`. To give the agent another folder, add it under **Additional directories** on the **Permissions** tab in **Settings**. The agent can then read, write and delete files there and start shell commands in it, and the file browser shows it. Mount the folder with `volumes:` first. A file tool that asks for your approval at a path in no such folder would fail even after **Allow**, and its card says so. The refusal tells the agent where you can add the folder.
 
-Each entry is the absolute path of an existing folder, written without a symbolic link. The filesystem root, `/config`, the workspace, and any folder inside or holding either of them are refused, with the reason beside the field. A listed folder that later stops qualifying, because it was deleted or `config.json` was edited by hand, is marked **not granted** with its reason and gives the agent nothing until it qualifies again. A `KIRO_HOME` moved into the workspace or into a listed folder is not refused, but every chat's file tools then reach all of kiro-cli's state there, every chat's session files included, so keep `KIRO_HOME` outside them. Workspace trust does not cover such a `KIRO_HOME` either, because kiro-cli loads it as global configuration.
+Each entry is the absolute path of an existing folder, written without a symbolic link. The filesystem root, `/config`, the workspace, and any folder inside or holding either of them are refused, with the reason beside the field. A listed folder that later stops qualifying, because it was deleted or became a link, is marked **not granted** with its reason and gives the agent nothing until it qualifies again. A `KIRO_HOME` moved into the workspace or into a listed folder is not refused, but every chat's file tools then reach all of kiro-cli's state there, every chat's session files included, so keep `KIRO_HOME` outside them. Workspace trust does not cover such a `KIRO_HOME` either, because kiro-cli loads it as global configuration.
 
 A change reaches the agent's file tools, the folder a shell command may start in, and the file browser at once. The file tools refuse a removed folder from their next operation in every chat and run. Shell commands themselves are not confined to these folders, so one can still `cd` into a removed folder or write to it. kiro-cli takes the current list whenever marotte opens or reloads a chat's session: a new chat with its first message, an open or resumed chat at its next message, and a chat you fork or rewind as you do it. A workflow run keeps the list it started with for every step, even after an engine restart.
 
@@ -220,20 +223,15 @@ An engine that runs without the flags while the setting is on shows a warning ba
 
 The same start turns on Node.js's compile cache for kiro-cli's Node.js alone, so the engine starts faster the next time. The cache lives in `kas-compile-cache` in marotte's configuration folder, and the programs the agent runs never see it. marotte uses the folder only when it is a real folder, not a symlink, that the container's user owns and no other account can write to; otherwise the engine starts without the cache and logs why. Delete the folder to clear it. A `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE` you set takes precedence.
 
-## Credentials in the container environment (`MAROTTE_ALLOW_BRIDGE_ENV`)
+## Credentials in the container environment
 
-The kiro-cli process, the shell commands the agent runs and the kiro-cli commands marotte runs itself, such as `kiro-cli settings` and `kiro-cli powers`, start with a screened copy of the container's `environment:`. That holds with **Background jobs** under **Agent capabilities** in **Settings** on or off. So do the git and ssh commands marotte runs for the page, and with them the hooks and filters of a repository. A `GITHUB_TOKEN` added there for another reason does not reach any of them. The one list in `MAROTTE_ALLOW_BRIDGE_ENV` lets a name through to all of them. The screen keeps credentials out of command output and the chat, and a command can still [read them on purpose](hardening.md#the-agents-shell-commands).
+The kiro-cli process, the shell commands the agent runs and the kiro-cli commands marotte runs itself, such as `kiro-cli settings` and `kiro-cli powers`, start with a screened copy of the container's `environment:`. That holds with **Background jobs** under **Agent capabilities** in **Settings** on or off. So do the git and ssh commands marotte runs for the page, and with them the hooks and filters of a repository. A `GITHUB_TOKEN` added there for another reason does not reach any of them. The one list **Variables that pass through**, on the **Permissions** tab in **Settings**, lets a name through to all of them. The screen keeps credentials out of command output and the chat, and a command can still [read them on purpose](hardening.md#the-agents-shell-commands).
 
-marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. An allowlisted `KIRO_API_KEY` makes the agent run as that key's identity instead of the account signed in on the page, because kiro-cli prefers the key, and marotte logs a warning at start when it does. While it does, the account menu shows the API key, and signing in or out on the page is refused. marotte keeps the saved sign-in, and it is used again once you remove the variable and recreate the container.
+marotte drops credential-looking names and logs which ones, by name only, when it starts the agent engine. That covers any name ending in `_TOKEN` or `_SECRET`, plus `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `KIRO_API_KEY`. Other variables pass unchanged, `AWS_REGION` and `AWS_PROFILE` included. A Kiro API key is not handed over this way: [enter it in the account menu](features.md#signing-in-with-an-api-key).
 
 An MCP server's settings can name a variable as `${NAME}`, which kiro-cli fills from the screened copy. A dropped name, or one that is not set, reaches the server as literal text. [MCP servers](features.md#mcp-servers) describes how the server's row names each such reference.
 
-Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, name it:
-
-```yaml
-environment:
-  MAROTTE_ALLOW_BRIDGE_ENV: "BUILDKITE_AGENT_TOKEN"
-```
+Keep credentials out of the container environment anyway. Forge credentials belong under **Forge accounts** on the **Integrations** tab in **Settings**, which keeps them in marotte's own store. If a variable only looks like a credential, such as `BUILDKITE_AGENT_TOKEN`, enter its name under **Variables that pass through**.
 
 ## Waking a chat from another service (`MAROTTE_NOTIFY_TOKEN`)
 
@@ -258,7 +256,7 @@ secrets:
   - marotte_notify_token
 ```
 
-`MAROTTE_NOTIFY_TOKEN` set to the value itself works too. When `MAROTTE_NOTIFY_TOKEN_FILE` is set, it alone is read, even when empty. A token outside 32 to 512 of the characters `A-Z a-z 0-9 - . _ ~ + /`, with optional trailing `=`, a token that is blank on the channel read (empty, or only characters such as spaces or U+3164 HANGUL FILLER), or a `_FILE` that is blank or cannot be read leaves the route off until the token is fixed, and startup logs a warning naming the variable. With both variables unset, startup logs one line saying the route is off. marotte keeps only a hash of the token and never logs it. kiro-cli and the agent's shell commands do not get `MAROTTE_NOTIFY_TOKEN`, because [its name ends in `_TOKEN`](#credentials-in-the-container-environment-marotte_allow_bridge_env). A command can still read the container's starting environment from `/proc`, so the `_FILE` form keeps the value out of its reach unless it opens the file.
+`MAROTTE_NOTIFY_TOKEN` set to the value itself works too. When `MAROTTE_NOTIFY_TOKEN_FILE` is set, it alone is read, even when empty. A token outside 32 to 512 of the characters `A-Z a-z 0-9 - . _ ~ + /`, with optional trailing `=`, a token that is blank on the channel read (empty, or only characters such as spaces or U+3164 HANGUL FILLER), or a `_FILE` that is blank or cannot be read leaves the route off until the token is fixed, and startup logs a warning naming the variable. With both variables unset, startup logs one line saying the route is off. marotte keeps only a hash of the token and never logs it. kiro-cli and the agent's shell commands do not get `MAROTTE_NOTIFY_TOKEN`, because [its name ends in `_TOKEN`](#credentials-in-the-container-environment). A command can still read the container's starting environment from `/proc`, so the `_FILE` form keeps the value out of its reach unless it opens the file.
 
 The request names the chat by its session ID, which the agent's shell commands carry as `KIRO_SESSION_ID`, except in a forked or branched chat, where that variable names the chat it came from ([a known kiro-cli issue](known-upstream-issues.md#a-forked-or-branched-chat-carries-the-id-of-the-chat-it-came-from)):
 
@@ -290,23 +288,75 @@ The token opens this route and nothing else: a request that carries it to any ot
 
 ## Launch flags
 
-`MAROTTE_KIRO_ACP_ARGS` has its own page, [Launch flags](launch-flags.md).
+**Flags for kiro-cli**, on the **Permissions** tab in **Settings**, have their own page, [Launch flags](launch-flags.md).
 
 ## Uploads
 
 Files you attach to a message, by drag and drop, paste or the composer's **Chat options** menu, are written to `/uploads`, and the agent reads them from there. The image creates the folder itself, so attaching works with no volume. Without a volume, though, the files are lost when the container is recreated, and a saved draft that still lists them points at files that no longer exist. Mount a volume, owned by the same user as the other mounts, to keep them. The file browser shows `/uploads`, so you can rename and delete files there.
 
+## Confirming the settings
+
+After an update that could not take your settings over, and after a restore of the chats or of the settings, a line below the title bar asks you to look at them once. **Look at them** lists each setting that deletes, trusts, shares or starts something, with its value, and beside **Days kept** how many chats and workflow runs go by it, or that marotte could not count them. Even after your yes, nothing goes before the time it names, a day later: no chat, no workflow run, no step log and no backup. A backup is still made that night when none has to go for it. Until you choose **These are right**, marotte deletes no chat, workflow run or backup by age or number, makes no nightly backup, trusts no additional directory, shares no content with AWS, and starts no agent and no Bot, and no agent may set up a Bot. An agent engine that runs already goes on with the chats you use, and marotte starts nothing else by itself. A new chat begins supervised and with the security profile **Guarded**, and keeps both. **Customize** on the security profile waits for your yes too. **Open settings** is the way to change one first. Your yes counts for the values you saw: when one changes meanwhile, marotte shows them again. Only the page can confirm, a program cannot. A new installation is not asked.
+
+While marotte cannot read its settings, or cannot save them on a full disk, it holds back all of this too, and the line says which of the two it is. It tries again every ten seconds and goes on by itself. When marotte could not open the file with its settings at all, it goes on only after a restart, and the line says that.
+
+## Time zone
+
+**Time zone** on the **General** tab in **Settings** is what the nightly backup and the hours in the rules of Bots go by. **The server's clock**, the first entry, is the clock of the container, which is UTC unless its `TZ` says something else. After a change, each rule with an hour waits for that hour in the new zone at once.
+
+## Fewer days kept
+
+When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte first says how many chats and workflow runs that deletes and how old the oldest is. When it could not count them, it says that. A change from **0** to a number of days asks too, because older workflow runs go by it. After the save it deletes nothing by age for 24 hours, no step log and no backup either, and until then you can set it back. When marotte was off in between, it waits another day after its next start. That also holds for a change by a program. With **0** a chat you close is deleted at once, as its button says.
+
+## What changed
+
+**What changed** on the **General** tab in **Settings** lists the last changes, fifty at first and up to a thousand with **Show more**: when, which settings, and whether marotte's page or a program made them.
+
+## Moving marotte to another server
+
+Your chats, settings and sign-ins move along with the folders. When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte. Then, on the old server, run `docker compose stop marotte`. Copy `compose.yaml`, its `.env` when you have one, and every host folder it names to the new server, whole and with their owner, for example with `rsync -a` as root. Then run `docker compose up -d` there. Leave the old marotte stopped, or the rules of your Bots run twice.
+
+## Going back to the version before
+
+An update can change the form of the two databases, and an older version cannot open the new form. Before such an update marotte puts the databases of then aside, for 30 days or until the disk needs the room. To be able to go back, keep what an older version left in `/config`, and its lines in `compose.yaml`, until you are sure that you stay.
+
+When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte. Then write the older tag in `compose.yaml` and run:
+
+```sh
+docker compose stop marotte
+docker compose run --rm marotte store back
+docker compose up -d
+```
+
+When the older version cannot read today's databases at all, `store back` changes nothing. It names the option to add, such as `--without-today=chats`, and what that means. What you wrote since the update is set aside then, and the newer version returns to it with its own `store back`.
+
+## Your settings on another marotte
+
+To bring your settings alone to a second marotte, which keeps its own chats, take the backup of the settings. Stop both, and on the first one run:
+
+```sh
+docker compose run --rm marotte store backup
+```
+
+It names two files. Copy the one without `chats` in its name from `/config/backups` into the same folder of the other, and there run:
+
+```sh
+docker compose run --rm marotte store restore <name>
+```
+
+Its chats stay. The settings, the forge accounts and the spec phases you approved are then those of the first one, without any password, key or sign-in, and marotte asks you to [confirm the settings](#confirming-the-settings). `store back` returns to what was there before.
+
 ## Backups of the chats
 
-Every night at 2:00, by the clock of the container, marotte saves the database of the chats to `/config/backups`. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds the forge accounts with their settings and without their sign-ins, so after a restore of that one each account asks for a new sign-in. Neither holds the settings, the files kiro-cli keeps itself or your projects. To save those, copy `/config` without its folder `sqlite-live`, and your projects, with your own backup program.
+Every night marotte saves the database of the chats to `/config/backups`, at 2:00 or the hour you choose under **Time of the backup** on the **General** tab in **Settings**, in your [time zone](#time-zone). A changed hour counts within an hour. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, turn notifications on again in each browser, and [confirm the settings](#confirming-the-settings). Neither holds the [key file](#the-key-file), the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those while marotte runs, let your own backup program copy `/config` without its folder `sqlite-live`, and your projects. For a complete copy, stop marotte first, as for [a move](#moving-marotte-to-another-server). To keep the backups on another disk or a network share, mount a folder there with a line such as `- "/mnt/backups/marotte:/config/backups"` under `volumes:`. Give the folder to the user marotte runs as, copy the backups you have into it, and then run `docker compose up -d`.
 
-marotte keeps the last two nights of the chats and the last seven of the accounts. A night without a change takes the place of the night before, so the two reach further back. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
+marotte keeps the last two nights of the chats, or as many as you set under **Backups that stay**, and at least the last seven of the small one. A night without a change takes the place of the night before, so five backups are five nights in which something changed. When you set fewer, marotte first says how many backups that deletes, and deletes none for a day. The hour and the numbers belong to this installation: only the page can change them, and no backup brings them along. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
-A chat you delete stays in the backups until both nights have passed. In a backup made with the command `store backup` it stays until two newer ones of that kind have taken its place.
+A chat you delete stays in the backups made before, until newer ones have taken their place. Backups made with the command `store backup` have a number of their own, also two at the start. Until you have [confirmed the settings](#confirming-the-settings), and for a day after, a new one takes no old one away.
 
-Before you bring an older backup back, turn on **Keep forever** in **Settings**, under **Chat and run retention**. Otherwise the chats and workflow runs that ended longer ago than **Days kept** are deleted again soon after the start. Look at what came back, and then set the days as you want them.
+Before you bring an older backup back, and while marotte still runs, turn on **Keep forever** in **Settings**, under **Chat and run retention**. Otherwise the chats and workflow runs that ended longer ago than **Days kept** are deleted again soon after the start. Look at what came back, and then set the days as you want them. A backup of the settings brings the **Days kept** of its time along, so look at them before you press **These are right**.
 
-To bring a backup back, stop marotte first:
+To bring a backup back, stop marotte first. When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte.
 
 ```sh
 docker compose stop marotte
@@ -315,34 +365,61 @@ docker compose run --rm marotte store restore <name>
 docker compose start marotte
 ```
 
-`store backups` lists the backups with their names. A restore replaces every chat with what the backup holds. What it replaced stays for 30 days and needs its full size on the disk, and `store back` returns to it, the notes of the Bots included. After a restore, **Search conversations** is slower until marotte has filled its index again in the background. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
+`store backups` lists the backups, and each name holds its day and its time in UTC. Name the one of the chats, the one of the settings, or both in one command. What you do not name stays as it is. A restore of the chats replaces every chat with what the backup holds, so what was written after it is not there any more. The command ends with the settings that count from the next start on, so you see what it switched on or off again. After a restore, marotte asks you to [confirm the settings](#confirming-the-settings), and no agent starts until you do. **Search conversations** is slower until marotte has filled its index again in the background.
+
+To undo a restore, stop marotte, run `docker compose run --rm marotte store back`, and start it. What the restore replaced stays for 30 days and needs its full size on the disk. `store back` brings all of it back: the chats, the notes of the Bots, the settings, and the sign-ins and the API key, also those you have logged out of since. A Bot's notes from before the restore also stay beside the ones it brought back, in a file whose name begins with `memory.before-restore-`. When a restore brought back a Bot you had deleted and you return with `store back`, its notes stay in `chats` in the configuration folder until you delete them.
 
 `store check` reads the whole database and says what is wrong with it. `store backup` makes a backup while marotte is stopped, and `store help` lists all commands.
 
+## When the data is gone
+
+When the two databases are missing, and a backup, the key file or `chats-made` is still there, marotte does not take itself for a new one. The health check says `store_lost`, and a banner on the page offers two ways. Until you have chosen one, also over restarts, marotte starts no agent and no Bot, makes no backup and deletes nothing.
+
+Look first whether the disk with `/config/sqlite-live` is mounted. When it was not, mount it and restart marotte.
+
+- **From a backup.** Stop marotte, find the newest backup of each of the two databases with `docker compose run --rm marotte store backups`, and bring both back in one command, `docker compose run --rm marotte store restore <name> <name>`. Then start marotte. One that you leave out, or that has no backup, starts empty.
+- **Start fresh.** Press the button. marotte starts again by itself with no chats, no settings and no sign-ins. The backups stay, so you can still bring one back later. When the disk was mounted in the meantime, marotte changes nothing and asks you to restart it.
+
+When only one of the two files is missing, the health check says `store_unreadable`, and a banner on the page names the file. The banner also says what helps. Put that same file back in its place and restart marotte, or stop marotte and bring it back from its backup. Never put an older copy beside a log that is still there, such as `chats.db-wal`: the log can hold your newest changes and fits only its own file. To go on without it, stop marotte and run `docker compose run --rm marotte store reset chats` for an empty list of chats, or `store reset marotte` for the settings as they come with marotte.
+
+## The key file
+
+marotte encrypts each saved sign-in and secret with the key in `/config/keys/marotte.key`. No backup that marotte makes holds this file, so keep a copy of it in a safe place of your own.
+
+When the file is missing, is that of another installation, is a copy from before a later key, or cannot be used, such as one that belongs to another user, marotte runs on without the saved sign-ins and saves no new one. It never makes a new key by itself while something encrypted is saved. A banner says where the file has to be and what is wrong with it, and `/healthz` answers `503` with `key_file_missing`, `key_file_foreign`, `key_file_older` or `key_file_unusable`. To put the right file back, put it in its place and give it to the user marotte runs as, which is `1000:1000` unless you set `PUID` and `PGID`. When the folder `keys` is gone too, make it again first. marotte goes on by itself within ten seconds, so there is no need to stop it.
+
+When the file goes away while marotte runs, marotte still has the key and works as before. A banner says so, and `/healthz` stays at `200`. **Do not stop or restart marotte before the file is back, because then the key is gone.** Without a copy of the file you have to enter every sign-in again after that stop.
+
+When the file is lost for good, press **Begin with a new key** in the banner. Where the file of another installation or one from before lies there, the button is **Go on with this key**. marotte first says what you have to enter again: with one from before, what was saved since the day of the later key. The banner names that day. The saved sign-ins stay until you replace them, and open again only with the file from before. The key pair for notifications and the browsers that got them are deleted, since they are of no use without it. A file that holds no key has to be moved away first. The same works on the server while marotte runs, which also starts without its key file:
+
+```sh
+docker compose exec marotte /app/marotte admin new-key
+```
+
+A program that calls the API cannot begin with a new key.
+
 ## What `/config` holds
 
-`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. To copy it as a whole, stop marotte first: a copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
+`/config` is the one volume marotte keeps its state in. It has to be on a local disk of the host: marotte refuses to keep its chats on a network filesystem such as NFS or SMB. To copy it as a whole, as for [a move](#moving-marotte-to-another-server), stop marotte first. A copy of a database in use can be impossible to open. The paths below are the defaults; `KIRO_CONFIG_DIR`, `MAROTTE_TOOLS_DIR`, `HOME` and `KIRO_HOME` move them.
 
 | Path | Contents |
 | --- | --- |
-| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has the forge accounts, their sign-ins encrypted. Nothing but marotte may open the files in it while it runs |
-| `/config/keys/marotte.key` | The key those sign-ins are encrypted with. Keep it when you move marotte: without it each account shows that it has to sign in again |
+| `/config/sqlite-live/` | Two databases in SQLite. `chats.db` has the chats, their sub-agents, the open tabs, and the workflow runs with their logs. `marotte.db` has marotte's settings, the forge accounts, the Kiro sign-in, the sign-ins and secrets of MCP servers, the browsers that get notifications, and the spec phases you approved. Every credential in it is encrypted. Nothing but marotte may open the files in it while it runs |
+| `/config/keys/marotte.key` | The [key](#the-key-file) those credentials are encrypted with. Keep it when you move marotte: without it you sign in to Kiro, each forge account and each MCP server again, and turn notifications on again in each browser |
 | `/config/admin/` | The socket git asks at. It is there while marotte runs |
-| `/config/chats-made` | Says that marotte made the database here once. When the database is missing and this file is there, marotte reports it instead of starting with an empty list of chats. Delete the file to start empty on purpose |
+| `/config/chats-made` | Says when marotte made the database here. When the database is missing and this file, the key or a backup is there, marotte [asks you](#when-the-data-is-gone) instead of starting with an empty list of chats |
 | `/config/backups/` | The [backups of the chats](#backups-of-the-chats). Leave files whose name begins with `.partial-` out of your own backup program |
 | `/config/chats/` | One folder for each Bot |
 | `/config/chats/<id>/memory/memory.md` | A Bot's notes while its memory is on. Only that Bot's own sessions can read or write them through the agent's file tools. Turning memory off keeps the notes, and deleting the Bot deletes them with its chat |
 | `/config/chats/<id>/bot.json` | A copy of a Bot's setup as a [Bot file](bot-file.md), written each time the setup changes and at start. marotte never reads it: import it to bring the Bot back on this or another marotte |
-| `/config/signin.json` | marotte's Kiro sign-in, readable only by the container's user |
 | `/config/home/` | The container's home folder: SSH keys, git settings, build caches, and the separate sign-in of a `kiro-cli` you run in the terminal |
 | `/config/home/.ssh/` | SSH keys and client files. `marotte-keys/` holds the keys made in **SSH hosts** on the **Integrations** tab in **Settings**, one folder per key, and the keys you made yourself sit beside it. `config` is yours, and marotte only adds `Include config.d/*.conf` at its top when the file's first option is not already that line. `config.d/marotte.conf` is marotte's, rewritten whole on each change. marotte only appends to `known_hosts`. `.marotte/` is marotte's private folder: staging for its changes and the copies of `config` it kept |
 | `/config/home/.kiro/` | kiro-cli's sessions, settings, steering, agents and logs |
-| `/config/retention.json` | When marotte last looked at the clock. After a pause of more than two days, or a clock that jumped, nothing is deleted by age for a day |
 | `/config/marotte-install` | This installation's id |
 | `/config/home/.kiro/marotte-deleting/` | Workflow runs and sessions marotte is deleting. A run stays here for ten minutes before it goes with its step logs, because kiro-cli may just have been starting it again. What an interrupted deletion left here is finished at the next retention pass, once every chat can be read |
 | `/config/home/.kiro/marotte-owner` | The installation that owns this kiro-cli home. Another installation removes nothing from it until you delete this file |
 | `/config/tools/` | Installed tools. `bin/` and `go/bin/` are on the `PATH` of the server and the agent, so link any other binary into `bin/`. A login shell marotte starts searches them too, and a `docker exec` login shell searches the default `/config/tools` ([How kiro-cli is installed](how-it-works.md#how-kiro-cli-is-installed)) |
-| `/config/*.json` | marotte's settings, the tools list and its state, and the MCP server list |
+| `/config/*.json` | The tools list and its state, and the MCP server list |
 | `marotte.lock` in `/config`, `/config/home/.kiro` and `/config/tools` | Holds the process ID of the marotte using the folder. marotte locks the folder itself as well as this file, so deleting the file does not let a second marotte start on the same host, but deleting or replacing the whole folder does. A marotte that crashed leaves no lock behind. Between two hosts sharing a network folder only the lock on this file counts, so leave it in place, and the share must support file locks |
 
 Workflow runs an older kiro-cli kept under `/workspace/.kiro/` are deleted through `/workspace/.kiro/marotte-deleting/`, which is there only while a deletion runs. When that path is a link, marotte leaves it alone and deletes no run under `/workspace/.kiro/`.

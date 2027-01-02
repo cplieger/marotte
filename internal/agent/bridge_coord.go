@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/core/keylock"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/bot"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/command"
@@ -71,13 +72,11 @@ type bridgeCoordinator struct {
 	// engine is the one agent engine every chat session opens on.
 	engine *engineOwner
 	// sessionOpts is what a chat's session door sends.
-	sessionOpts func(ctx context.Context, rec *marotte.Chat, ask *sessionAsk, steering []marotte.ClientSteeringDoc) *marotte.SessionOpts
+	sessionOpts func(rec *marotte.Chat, ask *sessionAsk, steering []marotte.ClientSteeringDoc) *marotte.SessionOpts
 	// settingsProfile is the profile a chat with none of its own is pinned to at its door (pinSecurityProfile).
-	settingsProfile func(context.Context) string
+	settingsProfile func() string
 	// syncLive pushes the engine each live setting it has not confirmed.
 	syncLive func(context.Context)
-	// configHeld is the configDoc owner's verdict, which holds a marked session's reload (reloadIfMarked).
-	configHeld func() bool
 	// replayProjection is the session/load replay lifecycle; nil in tests without a load.
 	replayProjection replayProjector
 	// onSessionRehydrated fires after a successful session/load, on the door generation's life and context, to heal
@@ -197,6 +196,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 	turns := newTurnRegistry(h.chatStore)
 	if h.lifecycle != nil {
 		turns.lifeParent = h.lifecycle.shutdownCtx
+		turns.continueHeld = func() bool { return !h.lifecycle.settings.Now().May(settingsapi.Starts) }
 	}
 	if h.bridge != nil && h.bridge.mgr != nil {
 		h.bridge.mgr.gates = turns.gates
@@ -225,8 +225,7 @@ func newBridgeCoordinator(h *Runtime) *bridgeCoordinator {
 		engine:          h.engine,
 		sessionOpts:     h.chatSessionOpts,
 		settingsProfile: h.settingsProfile,
-		syncLive:        func(ctx context.Context) { h.engine.syncLive(ctx, h.liveSettings) },
-		configHeld:      h.configDoc.held,
+		syncLive:        func(ctx context.Context) { h.engine.syncLive(ctx, h.lifecycle.settings.Now) },
 		// h implements replayProjector (load_projection.go).
 		replayProjection: h.replay,
 		chatHasLiveRun: func(chatID marotte.ChatID) bool {
@@ -442,7 +441,7 @@ func (bc *bridgeCoordinator) reloadIfMarked(
 	if bc.bridge.mgr.get(chatID) != sb {
 		return nil, true, nil
 	}
-	a := lc.openOrReload(sb, opener, doorReads{dead: !sb.open(), configHeld: bc.configHeld(), kept: bc.keptResident(chatID)})
+	a := lc.openOrReload(sb, opener, doorReads{dead: !sb.open(), kept: bc.keptResident(chatID)})
 	switch a.verdict {
 	case askClosing:
 		return nil, true, awaitDone(ctx, a.done)
@@ -589,7 +588,7 @@ func (bc *bridgeCoordinator) runCloser(chatID marotte.ChatID, lc *chatLifecycle)
 }
 
 // closeGranted runs grant g for why after re-reading what the owner does not hold: the entry is still the chat's,
-// the chat is not kept resident, and a reload is still marked and config.json reads. It never loads a session: the
+// the chat is not kept resident, and a reload is still marked. It never loads a session: the
 // next open loads it on demand.
 func (bc *bridgeCoordinator) closeGranted(chatID marotte.ChatID, lc *chatLifecycle, g *closeGrant, why closePurpose) {
 	if cur := bc.bridge.mgr.get(chatID); cur != g.sb {
@@ -607,7 +606,7 @@ func (bc *bridgeCoordinator) closeGranted(chatID marotte.ChatID, lc *chatLifecyc
 	if bc.keptResident(chatID) {
 		why = 0
 	}
-	if why&closeReload != 0 && (!lc.reloadMarked(g.sb) || bc.configHeld()) {
+	if why&closeReload != 0 && !lc.reloadMarked(g.sb) {
 		why &^= closeReload
 	}
 	if why&(closeReload|closeRelease) == 0 {
@@ -686,9 +685,8 @@ func (bc *bridgeCoordinator) LoadSession(ctx context.Context, chatID marotte.Cha
 	return err
 }
 
-// readyRecord is generationRecord once an engine is ready. Every value a door reads comes from config.json, and no
-// engine starts before a read settles its trust (errTrustUnknown), so the wait keeps a door from pinning or sending
-// the defaults of a file never read since boot.
+// readyRecord is generationRecord once an engine is ready. No engine starts before the settings are known
+// (errTrustUnknown), so the wait keeps a door from pinning or sending defaults that nobody chose.
 func (bc *bridgeCoordinator) readyRecord(ctx context.Context, chatID marotte.ChatID) (*marotte.Chat, error) {
 	_, _, release, err := bc.engine.acquire(ctx)
 	if err != nil {
@@ -745,7 +743,7 @@ func (bc *bridgeCoordinator) openGeneration(
 	ctx = withFailedReturn(ctx, failed)
 
 	if rec.ACPSessionID != "" {
-		so := bc.sessionOpts(ctx, rec, &ask, steering)
+		so := bc.sessionOpts(rec, &ask, steering)
 		so.SessionID = rec.ACPSessionID
 		if done, _ := bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, true); done {
 			return
@@ -755,7 +753,7 @@ func (bc *bridgeCoordinator) openGeneration(
 
 	// The forward attaches before the door writes: KAS's requests during session/new must be answered for it to
 	// finish.
-	so := bc.sessionOpts(ctx, rec, &ask, steering)
+	so := bc.sessionOpts(rec, &ask, steering)
 	session, release, err := bc.engine.openSession(ctx, so, func(s engineSession) error {
 		if _, err := bc.goForward(ctx, chatID, s, stamp); err != nil {
 			return err
@@ -803,7 +801,7 @@ func (bc *bridgeCoordinator) returnGeneration(
 	if back == "" {
 		return false, ""
 	}
-	so := bc.sessionOpts(ctx, rec, ask, steering)
+	so := bc.sessionOpts(rec, ask, steering)
 	so.SessionID = back
 	if done, loaded := bc.loadGeneration(ctx, lc, chatID, sb, rec, so, held, stamp, false); done {
 		if loaded {

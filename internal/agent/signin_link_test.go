@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 )
@@ -15,7 +14,7 @@ import (
 // answered the account before the sign-out; signOut signs out and returns once the runtime's listener has returned.
 func signOutFixture(t *testing.T, answered bool) (h *Runtime, src *fakeEngineSource, vault *signin.Vault, signOut func()) {
 	t.Helper()
-	vault = openVault(t, filemodetest.NewDisk(), &flowBackend{id: "test"})
+	vault = openVault(t, noSignInDB(t), &flowBackend{id: "test"})
 	h, _ = reopenFixture(t, WithSignIn(vault, "test"))
 	awaitBoot(h)
 	src = fakeSourceOf(t, h)
@@ -101,7 +100,7 @@ func TestHostCallback_AnotherBackendsCallbackIsNotTaken(t *testing.T) {
 	t.Parallel()
 	src := fakeEngineOf(func() engineSession { return newFakeBridge() }, nil)
 	cs := newTestChatStore(t)
-	vault := openVault(t, filemodetest.NewDisk(), &declBackend{callback: "_test/auth/token"}, &otherCallbackBackend{})
+	vault := openVault(t, noSignInDB(t), &declBackend{callback: "_test/auth/token"}, &otherCallbackBackend{})
 	h := newRuntimeOn(context.Background(), "/tmp/work", src, cs, WithSignIn(vault, "test"))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -122,7 +121,7 @@ func TestHostCallback_AGenerationWithNoClaimIsReplaced(t *testing.T) {
 	for name, attached := range map[string]bool{"no lane attached": false, "a newer generation": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			g := newGateRun(t, filemodetest.NewDisk())
+			g := newGateRun(t, noSignInDB(t))
 			g.signIn(t)
 			l := signinLink{vault: g.vault, backend: gateBackendID, asks: &signInAsks{}, claim: &laneClaim{}}
 			if attached {

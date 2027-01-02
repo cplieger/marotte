@@ -774,7 +774,7 @@ const FailureKindSignIn FailureKind = "sign_in"
 // its credential: the remedy is waiting out the outage, and signing in again does no harm.
 const FailureKindSignInUnreachable FailureKind = "sign_in_unreachable"
 
-// FailureKindAPIKeyRefused is a turn the engine failed because Kiro refused the KIRO_API_KEY it signs in with: the
+// FailureKindAPIKeyRefused is a turn the engine failed because Kiro refused the API key it signs in with: the
 // remedy is replacing the key, since marotte takes no sign-in while one is set.
 const FailureKindAPIKeyRefused FailureKind = "api_key_refused"
 

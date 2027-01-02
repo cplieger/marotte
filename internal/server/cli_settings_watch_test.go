@@ -284,7 +284,8 @@ func TestKiroSettingsWatch_AnExternalEditAnnouncesTheSettings(t *testing.T) {
 	f := &kiroSettingsStore{}
 	s, files := watchedSettingsServer(t, f)
 	eng := &watchEngine{fakeEngine: &fakeEngine{}}
-	s.agent, s.configDir = eng, t.TempDir()
+	s.agent = eng
+	s.settings.OnSave(eng.Broadcast)
 	writeSettingsFile(t, files.global, `{}`)
 	startSettingsWatch(t, s)
 	before := eng.announcements()

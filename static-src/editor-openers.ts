@@ -68,7 +68,7 @@ export function openFile(path: string, line?: number): void {
 
 /** Open a file in the server's config directory, or say why not when that directory is unknown.
  *  Whether the file is readable is the file browser's gate, not this opener's. */
-export async function openConfigFile(name: "tools.json" | "config.json"): Promise<void> {
+export async function openConfigFile(name: "tools.json"): Promise<void> {
   const path = await configFilePath(name);
   if (path === null) {
     toastError(

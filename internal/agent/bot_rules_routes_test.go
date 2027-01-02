@@ -30,6 +30,8 @@ type fakeRuleView struct {
 	status map[marotte.ChatID]ruleengine.Status
 }
 
+func (*fakeRuleView) ZoneMoved() {}
+
 func (f *fakeRuleView) Status(id marotte.ChatID) ruleengine.Status { return f.status[id] }
 
 func (*fakeRuleView) TurnOpened(marotte.ChatID, string, marotte.TurnOpenSource, *marotte.Caller, bool) int {

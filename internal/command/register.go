@@ -8,7 +8,6 @@ import (
 
 	"github.com/cplieger/go/core/keylock"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 // RegisterDefaults populates the dispatcher with the standard command
@@ -28,25 +27,15 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 		DeleteChat: func(ctx context.Context, chatID marotte.ChatID, sessionChain []string, cause RunStopCause) {
 			deleteChatTeardown(ctx, r.Perms, r.Stops, r.Teardown, chatID, sessionChain, cause)
 		},
-		// Fails toward KEEPING — deliberately not the purge's reader, whose
-		// 0-sentinel points the other way.
-		Retention: func(ctx context.Context) bool {
-			return settings.RetentionEnabled(ctx, r.Workspace.ConfigDir)
-		},
-		// The same reader prompt.go's auto-create uses, so the two seed sites agree; fails closed
-		// to false.
-		SupervisedDefault: func(ctx context.Context) bool {
-			return supervisedDefaultSetting(ctx, r.Workspace.ConfigDir)
-		},
-		HistoryWindow: func(ctx context.Context) time.Duration {
-			return settings.HistoryWindow(ctx, r.Workspace.ConfigDir)
-		},
-		DefaultModel: r.DefaultModel,
-		Runs:         r.Runs,
-		Sessions:     r.Sessions,
-		Lifecycle:    r.Lifecycle,
-		Impact:       r.Impact,
-		Notices:      r.Notices,
+		Retention:         func(context.Context) bool { return r.Workspace.Settings.KeepsClosed() },
+		SupervisedDefault: func(context.Context) bool { return r.Workspace.Settings.Now().SupervisedDefault },
+		HistoryWindow:     func(context.Context) time.Duration { return r.Workspace.Settings.Now().HistoryWindow() },
+		DefaultModel:      r.DefaultModel,
+		Runs:              r.Runs,
+		Sessions:          r.Sessions,
+		Lifecycle:         r.Lifecycle,
+		Impact:            r.Impact,
+		Notices:           r.Notices,
 	})
 
 	// The handlers take the narrower chatStore; only the coordinator saves a chat with its tab.
@@ -101,7 +90,7 @@ func RegisterDefaults(d *Dispatcher, r *Roles) *Membership {
 			return d.Run(ctx, &marotte.ClientCommand{Type: marotte.CmdPrompt, ChatID: chatID, Payload: payload, From: p.Caller})
 		},
 		supervisedLocks: supervisedLocks, writes: d.botWrites, paths: r.BotPaths,
-		agents: r.BotAgents, configDir: r.Workspace.ConfigDir, runq: r.Run, asks: r.PendingAsks, runs: r.BotRuns, pauses: keylock.New(cmp.Compare[marotte.ChatID]),
+		agents: r.BotAgents, runq: r.Run, asks: r.PendingAsks, runs: r.BotRuns, pauses: keylock.New(cmp.Compare[marotte.ChatID]),
 		stopTurn: func(ctx context.Context, chatID marotte.ChatID) (bool, error) {
 			return stopReaderTurn(ctx, r.Run, r.Bridges, r.Perms, r.Terminals, r.Stops, chatID)
 		},

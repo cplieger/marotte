@@ -190,7 +190,7 @@ type mcpRegistry struct {
 	signIns uint64
 	mu      sync.RWMutex
 	// clientSecrets says the runtime holds a credential store, without which kiro-cli refuses a client secret.
-	clientSecrets bool
+	clientSecrets func() bool
 }
 
 var _ consentAnchorer = (*mcpRegistry)(nil)
@@ -1065,7 +1065,7 @@ func (reg *mcpRegistry) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	rows, version := reg.statusRowsStamped()
 	stamp := marotte.NewSubjectStamp(string(subject.KindMCPStatus), "", version)
 	stamp.Epoch = reg.epoch()
-	httpserver.WriteJSON(w, marotte.MCPStatusResponse{Servers: rows, Subject: stamp, ClientSecrets: reg.clientSecrets})
+	httpserver.WriteJSON(w, marotte.MCPStatusResponse{Servers: rows, Subject: stamp, ClientSecrets: reg.clientSecrets()})
 }
 
 // statusRowsStamped is the committed rows, sorted by name, and their version, read under one lock: a commit mints

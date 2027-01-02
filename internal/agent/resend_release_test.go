@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/command"
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/translate"
@@ -139,7 +138,7 @@ func TestObserveCompactionCompleted_ReleasesThatChatsResend(t *testing.T) {
 // release nothing.
 func TestReleaseResends_TheSignInGatesOpeningReleasesEveryChatOwingIt(t *testing.T) {
 	logs := captureLogs(t)
-	g := newGateRun(t, filemodetest.NewDisk())
+	g := newGateRun(t, noSignInDB(t))
 	launched := recordLaunches(g.h)
 	a, a2, gateway := oweOn(g.h, "c1", resendSignIn), oweOn(g.h, "c5", resendSignIn), oweOn(g.h, "c2", resendGatewayKey)
 

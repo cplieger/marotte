@@ -12,13 +12,6 @@ import (
 	"github.com/cplieger/marotte/internal/translate"
 )
 
-// securityProfileID is the stored security_profile; empty when absent or invalid.
-func securityProfileID(d settings.Document) string {
-	var id string
-	d.Into(settings.KeySecurityProfile, &id)
-	return id
-}
-
 // knownProfile is id when it names a profile, else the default profile. Empty is the default; an unknown id falls
 // back loudly rather than to nothing, which means Custom and would drop the fs_read floor on a typo.
 func knownProfile(id string) string {
@@ -40,20 +33,23 @@ func securityPresets(id string) []string {
 }
 
 // settingsProfile is the profile a chat with none of its own is pinned to at its door.
-func (rt *Runtime) settingsProfile(ctx context.Context) string {
-	id, _ := rt.SecurityProfileChoice(ctx)
+func (rt *Runtime) settingsProfile() string {
+	id, _ := chosenProfile(rt.lifecycle.settings.Now())
 	return id
 }
 
-// SecurityProfileChoice is, from one snapshot of config.json, the Settings profile a chat with none of its own is
-// pinned to (settingsProfile), and whether a readable generation names a known profile; while none does it is
-// policyfile.DefaultProfile.
-func (rt *Runtime) SecurityProfileChoice(ctx context.Context) (id string, saved bool) {
-	doc, _ := rt.configDocument(ctx)
-	if _, ok := policyfile.ProfileFor(doc.session.profile); ok {
-		return doc.session.profile, true
+// chosenProfile is the profile in v, policyfile.DefaultProfile with false while no known one is.
+func chosenProfile(v *settings.Values) (id string, saved bool) {
+	if _, ok := policyfile.ProfileFor(v.SecurityProfile); ok {
+		return v.SecurityProfile, true
 	}
 	return policyfile.DefaultProfile, false
+}
+
+// SecurityProfileChoice is the profile in Settings, for showing it, and whether a person chose one that is known; while
+// none did it is policyfile.DefaultProfile. While it waits for the confirmation, a new chat gets another (settingsProfile).
+func (rt *Runtime) SecurityProfileChoice() (id string, saved bool) {
+	return chosenProfile(rt.lifecycle.settings.Chosen())
 }
 
 // pinSecurityProfile gives a chat with no profile of its own the Settings profile at its door, so a later Settings
@@ -62,7 +58,7 @@ func (bc *bridgeCoordinator) pinSecurityProfile(ctx context.Context, chatID maro
 	if rec.SecurityProfile != "" {
 		return
 	}
-	id := bc.settingsProfile(ctx)
+	id := bc.settingsProfile()
 	pinned := id
 	if _, err := bc.chatStore.Mutate(durable.Context(ctx), chatID, func(c *marotte.Chat, ex bool) bool {
 		if !ex || c.SecurityProfile != "" {
@@ -177,7 +173,7 @@ func (rt *Runtime) reloadChatProfile(chatID marotte.ChatID) {
 func (bc *bridgeCoordinator) reloadWhenUnheld(chatID marotte.ChatID, lc *chatLifecycle, sb *sharedBridge) {
 	ctx, cancel := bc.lifecycle.derivedContext()
 	defer cancel()
-	for lc.awaitReloadUnheld(ctx, sb) && !bc.configHeld() && bc.bridge.mgr.get(chatID) == sb {
+	for lc.awaitReloadUnheld(ctx, sb) && bc.bridge.mgr.get(chatID) == sb {
 		refused := lc.closeRefusalCount()
 		if err := bc.LoadSession(ctx, chatID); err != nil {
 			slog.Warn("a chat's session could not reload in the background; its next message reloads it",

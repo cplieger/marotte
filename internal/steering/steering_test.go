@@ -361,16 +361,14 @@ func TestChatDocs_OneLineOfBotsAndNoneForABot(t *testing.T) {
 
 // While the person has not allowed it, the guide says where they can, and nothing of how.
 func TestBotGuide_FollowsTheSwitch(t *testing.T) {
-	dir := t.TempDir()
-	g := New(Config{ConfigDir: dir, ServerAddr: "127.0.0.1:9847"})
+	on := false
+	g := New(Config{ServerAddr: "127.0.0.1:9847", BotsByAgents: func() bool { return on }})
 	const where, how = `"Agents may set up Bots"`, "bot_save"
-	if text := g.BotGuide(t.Context(), "c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
+	if text := g.BotGuide("c-9"); !strings.Contains(text, where) || strings.Contains(text, how) {
 		t.Errorf("with the switch off it says\n%s\nwant where the switch is alone", text)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"bots_by_agents_enabled":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	text := g.BotGuide(t.Context(), "c-9")
+	on = true
+	text := g.BotGuide("c-9")
 	for _, want := range []string{how, `"chat":"c-9"`, "ask them first", "http://127.0.0.1:9847/api/command", "[] removes them"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("with it on the guide lacks %q", want)

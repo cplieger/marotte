@@ -26,8 +26,8 @@ var (
 	contentCollectionWithdrawn = resolvesTo(collectionWithdrawn)
 )
 
-func resolvesTo(c marotte.ContentCollection) func(context.Context) (marotte.ContentCollection, bool) {
-	return func(context.Context) (marotte.ContentCollection, bool) { return c, true }
+func resolvesTo(c marotte.ContentCollection) func(context.Context) marotte.ContentCollection {
+	return func(context.Context) marotte.ContentCollection { return c }
 }
 
 // decodeContentCollection reads a settings.contentCollection object, failing unless both members are bools.
@@ -99,18 +99,13 @@ func notifiedOn(t *testing.T, w *captureWriter) []marotte.ContentCollection {
 
 func TestEngineStart_InitializeCarriesContentCollection(t *testing.T) {
 	for _, tc := range []struct {
-		resolve func(context.Context) (marotte.ContentCollection, bool)
+		resolve func(context.Context) marotte.ContentCollection
 		name    string
 		want    marotte.ContentCollection
 	}{
 		{name: "off", resolve: contentCollectionOff},
 		{name: "on", resolve: contentCollectionOn, want: collectionOn},
 		{name: "on_opt_in_withdrawn", resolve: contentCollectionWithdrawn, want: collectionWithdrawn},
-		{
-			name:    "unreadable_sends_the_answer",
-			resolve: func(context.Context) (marotte.ContentCollection, bool) { return collectionOn, false },
-			want:    collectionOn,
-		},
 		{name: "no_resolver_fails_closed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -133,11 +128,11 @@ func TestEngineStart_InitializeCarriesContentCollection(t *testing.T) {
 // A resolver that moves between the initialize write and Start returning is notified before Start returns.
 func TestEngineStart_AChangeDuringStartIsNotified(t *testing.T) {
 	var calls atomic.Int32
-	resolve := func(context.Context) (marotte.ContentCollection, bool) {
+	resolve := func(context.Context) marotte.ContentCollection {
 		if calls.Add(1) > 1 {
-			return collectionOn, true
+			return collectionOn
 		}
-		return collectionOff, true
+		return collectionOff
 	}
 	e := NewEngine("", t.TempDir())
 	capturePath := startCapturing(t, e, &marotte.EngineOpts{ContentCollection: resolve})
@@ -167,14 +162,12 @@ func TestRefreshContentCollection_NotifiesWithNoOpenSession(t *testing.T) {
 	}
 }
 
-func TestRefreshContentCollection_SendsOnlyAReadableValueKASHasNotConfirmed(t *testing.T) {
-	unreadable := func(context.Context) (marotte.ContentCollection, bool) { return collectionOff, false }
+func TestRefreshContentCollection_SendsOnlyAValueKASHasNotConfirmed(t *testing.T) {
 	for _, tc := range []struct {
-		live func(context.Context) (marotte.ContentCollection, bool)
+		live func(context.Context) marotte.ContentCollection
 		name string
 		want []marotte.ContentCollection
 	}{
-		{name: "unreadable_document", live: unreadable},
 		{name: "value_already_confirmed", live: contentCollectionOn},
 		{name: "moved_value", live: contentCollectionOff, want: []marotte.ContentCollection{collectionOff}},
 		{name: "moved_opt_in_alone", live: contentCollectionWithdrawn, want: []marotte.ContentCollection{collectionWithdrawn}},
@@ -182,7 +175,7 @@ func TestRefreshContentCollection_SendsOnlyAReadableValueKASHasNotConfirmed(t *t
 		t.Run(tc.name, func(t *testing.T) {
 			var atStart atomic.Bool
 			atStart.Store(true)
-			resolve := func(ctx context.Context) (marotte.ContentCollection, bool) {
+			resolve := func(ctx context.Context) marotte.ContentCollection {
 				if atStart.Load() {
 					return contentCollectionOn(ctx)
 				}
@@ -202,34 +195,6 @@ func TestRefreshContentCollection_SendsOnlyAReadableValueKASHasNotConfirmed(t *t
 				t.Errorf("RefreshContentCollection after an initialize that carried on notified %+v, want %+v", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestRefreshContentCollection_SendsOverAnUnreadableDocumentWhenKASConfirmedNothing(t *testing.T) {
-	var atStart atomic.Bool
-	atStart.Store(true)
-	resolve := func(ctx context.Context) (marotte.ContentCollection, bool) {
-		if atStart.Load() {
-			return contentCollectionOn(ctx)
-		}
-		return collectionOff, false
-	}
-	e := NewEngine("", t.TempDir())
-	capturePath := startCapturing(t, e, &marotte.EngineOpts{ContentCollection: resolve})
-	atStart.Store(false)
-	// The state a failed notification leaves.
-	e.mu.Lock()
-	e.contentCollectionKnown = false
-	e.mu.Unlock()
-
-	_, err := e.RefreshContentCollection(t.Context())
-	e.Stop()
-
-	if err != nil {
-		t.Fatalf("RefreshContentCollection: %v", err)
-	}
-	if got := contentCollectionNotified(t, capturedLines(t, capturePath)); !slices.Equal(got, []marotte.ContentCollection{collectionOff}) {
-		t.Errorf("RefreshContentCollection over an unreadable document with nothing confirmed notified %+v, want [off]", got)
 	}
 }
 
@@ -261,14 +226,14 @@ func TestRefreshContentCollection_AStaleResolutionNeverLandsLast(t *testing.T) {
 	)
 	secondResolved := make(chan struct{})
 	secondDone := make(chan error, 1)
-	b.contentCollection = func(context.Context) (marotte.ContentCollection, bool) {
+	b.contentCollection = func(context.Context) marotte.ContentCollection {
 		mu.Lock()
 		resolves++
 		n := resolves
 		mu.Unlock()
 		if n > 1 {
 			close(secondResolved)
-			return collectionOff, true
+			return collectionOff
 		}
 		go func() {
 			_, err := b.RefreshContentCollection(t.Context())
@@ -278,7 +243,7 @@ func TestRefreshContentCollection_AStaleResolutionNeverLandsLast(t *testing.T) {
 		case <-secondResolved:
 		case <-time.After(200 * time.Millisecond):
 		}
-		return collectionOn, true
+		return collectionOn
 	}
 	if _, err := b.RefreshContentCollection(t.Context()); err != nil {
 		t.Fatalf("first RefreshContentCollection: %v", err)

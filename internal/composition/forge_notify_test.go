@@ -130,7 +130,7 @@ func testForges(t *testing.T, dir string, notify func(context.Context, forges.Ch
 
 func forgesOver(t *testing.T, db *store.DB, dir string, notify func(context.Context, forges.Change)) *forges.Manager {
 	t.Helper()
-	m := forges.NewManager(dir, filepath.Join(dir, "admin.sock"), db.Setup(), notify)
+	m := forges.NewManager(dir, filepath.Join(dir, "admin.sock"), db.Setup(), db.Keys(), notify)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

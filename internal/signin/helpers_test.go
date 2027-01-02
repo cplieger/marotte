@@ -2,16 +2,16 @@ package signin
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"io/fs"
-	"os"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/testsupport"
 )
@@ -243,302 +243,95 @@ func (f *fakeBackend) Refusal(r Refusal) *marotte.RPCError {
 	return &marotte.RPCError{Code: f.code, Message: f.prefix + r.String()}
 }
 
-// faultDisk is the host disk with faults: the next writeFails writes fail, handles report widen
-// until a chmod takes, chmodFails, a staged file's stat or commit fails, the next discardFails
-// discards leave the staged file, a remove fails, the next unsynced commits or directory syncs are
-// not durable, reads fail (readErr), and while refusing every stage or remove after refuseAfter is
-// refused. ops logs stages and staged-file removals, stagedAt each stage's time, durables the
-// durable commits and syncs, exposed a last change not yet durable, and overlap the most stages
-// and removes in flight at once.
-type faultDisk struct {
-	filemode.Disk
-	removeErr error
-	statErr   error
-	commitErr error
-	readErr   error
-	// writeGate, when set, makes the next stage or remove report on entered and wait for a value
-	// on it.
-	writeGate    chan struct{}
-	entered      chan struct{}
-	ops          []string
-	stagedAt     []time.Time
-	writeFails   int
-	refuseAfter  int
-	discardFails int
-	discards     int
-	durables     int
-	unsynced     int
-	writes       int
-	inFlight     int
-	overlap      int
-	exposed      bool
-	widen        fs.FileMode
-	mu           sync.Mutex
-	chmodFails   bool
-	refusing     bool
+// faultFile is a real marotte.db with faults: while shut nothing is read or saved, the next failSaves saves fail, and
+// the next save with a gate set reports on entered and waits for the gate to close. saves counts them all, failed ones
+// too, and overlap is the most at once.
+type faultFile struct {
+	file
+	shut      error
+	gate      chan struct{}
+	entered   chan struct{}
+	failSaves int
+	saves     int
+	inFlight  int
+	overlap   int
+	mu        sync.Mutex
 }
 
-func newFaultDisk() *faultDisk { return &faultDisk{Disk: filemode.OS()} }
+var errFault = errors.New("fault: refused")
 
-func (d *faultDisk) set(fn func(d *faultDisk)) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	fn(d)
+func (f *faultFile) set(fn func(f *faultFile)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn(f)
 }
 
-func (d *faultDisk) writeCount() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.writes
+func (f *faultFile) get(field func(f *faultFile) int) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return field(f)
 }
 
-func (d *faultDisk) opLog() []string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return slices.Clone(d.ops)
+func (f *faultFile) saveCount() int { return f.get(func(f *faultFile) int { return f.saves }) }
+
+func (f *faultFile) maxOverlap() int { return f.get(func(f *faultFile) int { return f.overlap }) }
+
+// hold makes the next save report on entered and wait until release is called.
+func (f *faultFile) hold(t *testing.T) (entered <-chan struct{}, release func()) {
+	t.Helper()
+	gate, in := make(chan struct{}), make(chan struct{}, 1)
+	f.set(func(f *faultFile) { f.gate, f.entered = gate, in })
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	return in, release
 }
 
-func (d *faultDisk) discardCount() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.discards
+func (f *faultFile) Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	f.mu.Lock()
+	shut := f.shut
+	f.mu.Unlock()
+	if shut != nil {
+		return shut
+	}
+	return f.file.Read(ctx, fn)
 }
 
-func (d *faultDisk) lastChangeDurable() bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return !d.exposed
-}
-
-func (d *faultDisk) maxOverlap() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.overlap
-}
-
-// begin counts one stage or remove in flight until done, held ones included, and waits on a set
-// writeGate.
-func (d *faultDisk) begin() (done func()) {
-	d.mu.Lock()
-	gate, entered := d.writeGate, d.entered
-	d.writeGate = nil
-	d.inFlight++
-	d.overlap = max(d.overlap, d.inFlight)
-	d.mu.Unlock()
+func (f *faultFile) Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	f.mu.Lock()
+	gate, entered, err := f.gate, f.entered, f.shut
+	f.gate = nil
+	f.saves++
+	if f.failSaves > 0 {
+		f.failSaves--
+		err = errFault
+	}
+	f.inFlight++
+	f.overlap = max(f.overlap, f.inFlight)
+	f.mu.Unlock()
+	defer f.set(func(f *faultFile) { f.inFlight-- })
 	if gate != nil {
 		entered <- struct{}{}
 		<-gate
 	}
-	return func() {
-		d.mu.Lock()
-		d.inFlight--
-		d.mu.Unlock()
-	}
-}
-
-// refuseLocked reports whether this stage or remove is refused. The caller holds mu.
-func (d *faultDisk) refuseLocked() bool {
-	if !d.refusing {
-		return false
-	}
-	if d.refuseAfter > 0 {
-		d.refuseAfter--
-		return false
-	}
-	return true
-}
-
-// takeUnsyncedLocked consumes one unsynced fault. The caller holds mu.
-func (d *faultDisk) takeUnsyncedLocked() bool {
-	if d.unsynced == 0 {
-		return false
-	}
-	d.unsynced--
-	return true
-}
-
-func (d *faultDisk) SyncDir(dir string) error {
-	d.mu.Lock()
-	fail := d.takeUnsyncedLocked()
-	d.mu.Unlock()
-	if fail {
-		d.mu.Lock()
-		d.exposed = true
-		d.mu.Unlock()
-		return errors.New("fault: sync refused")
-	}
-	if err := d.Disk.SyncDir(dir); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	d.durables++
-	d.exposed = false
-	d.mu.Unlock()
-	return nil
-}
-
-func (d *faultDisk) Stage(ctx context.Context, path string) (filemode.Staged, error) {
-	defer d.begin()()
-	d.mu.Lock()
-	d.writes++
-	d.ops = append(d.ops, "stage")
-	d.stagedAt = append(d.stagedAt, time.Now())
-	fail := d.writeFails > 0
-	if fail {
-		d.writeFails--
-	}
-	fail = d.refuseLocked() || fail
-	d.mu.Unlock()
-	if fail {
-		return nil, errors.New("fault: write refused")
-	}
-	st, err := d.Disk.Stage(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	return faultStaged{Staged: st, d: d}, nil
-}
-
-func (d *faultDisk) Remove(path string) error {
-	defer d.begin()()
-	d.mu.Lock()
-	err := d.removeErr
-	if d.refuseLocked() {
-		err = errors.New("fault: remove refused")
-	}
-	d.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	return d.Disk.Remove(path)
+	return f.file.Save(ctx, fn)
 }
 
-func (d *faultDisk) Lstat(path string) (fs.FileInfo, error) {
-	d.mu.Lock()
-	readErr := d.readErr
-	d.mu.Unlock()
-	if readErr != nil {
-		return nil, readErr
-	}
-	return d.Disk.Lstat(path)
-}
+// brokenKeys is a key file that cannot be used.
+type brokenKeys struct{}
 
-func (d *faultDisk) OpenNoFollow(path string) (filemode.Handle, error) {
-	d.mu.Lock()
-	readErr := d.readErr
-	d.mu.Unlock()
-	if readErr != nil {
-		return nil, readErr
-	}
-	h, err := d.Disk.OpenNoFollow(path)
-	if err != nil {
-		return nil, err
-	}
-	return faultHandle{File: h.(*os.File), d: d}, nil
-}
+func (brokenKeys) Sealer(context.Context) (*sealed.Sealer, error) { return nil, errFault }
 
-type modeInfo struct {
-	fs.FileInfo
-	mode fs.FileMode
-}
-
-func (m modeInfo) Mode() fs.FileMode { return m.mode }
-
-func (d *faultDisk) stat(h filemode.ModeHandle) (fs.FileInfo, error) {
-	fi, err := h.Stat()
-	d.mu.Lock()
-	widen := d.widen
-	d.mu.Unlock()
-	if err != nil || widen == 0 {
-		return fi, err
-	}
-	return modeInfo{FileInfo: fi, mode: widen}, nil
-}
-
-func (d *faultDisk) chmod(h filemode.ModeHandle, mode fs.FileMode) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.chmodFails {
-		return errors.New("fault: chmod refused")
-	}
-	d.widen = 0
-	return h.Chmod(mode)
-}
-
-type faultHandle struct {
-	*os.File
-	d *faultDisk
-}
-
-func (h faultHandle) Stat() (fs.FileInfo, error)   { return h.d.stat(h.File) }
-func (h faultHandle) Chmod(mode fs.FileMode) error { return h.d.chmod(h.File, mode) }
-
-type faultStaged struct {
-	filemode.Staged
-	d *faultDisk
-}
-
-func (s faultStaged) Stat() (fs.FileInfo, error) {
-	s.d.mu.Lock()
-	err := s.d.statErr
-	s.d.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
-	return s.d.stat(s.Staged)
-}
-
-func (s faultStaged) Chmod(mode fs.FileMode) error { return s.d.chmod(s.Staged, mode) }
-
-func (s faultStaged) Commit(ctx context.Context) (bool, error) {
-	s.d.mu.Lock()
-	err := s.d.commitErr
-	unsynced := err == nil && s.d.takeUnsyncedLocked()
-	s.d.mu.Unlock()
-	if err != nil {
-		return false, err
-	}
-	durable, err := s.Staged.Commit(ctx)
-	if err == nil {
-		s.d.mu.Lock()
-		s.d.exposed = unsynced || !durable
-		if !s.d.exposed {
-			s.d.durables++
-		}
-		s.d.mu.Unlock()
-	}
-	durable = durable && !unsynced
-	return durable, err
-}
-
-func (s faultStaged) Discard() error {
-	s.d.mu.Lock()
-	s.d.discards++
-	fail := s.d.discardFails > 0
-	if fail {
-		s.d.discardFails--
-	}
-	s.d.mu.Unlock()
-	if fail {
-		return errors.New("fault: discard refused")
-	}
-	if err := s.Staged.Discard(); err != nil {
-		return err
-	}
-	s.d.mu.Lock()
-	s.d.ops = append(s.d.ops, "discard")
-	s.d.mu.Unlock()
-	return nil
-}
-
-// harness is one vault over a temp config dir, reopenable on the same dir.
+// harness is one vault over a marotte.db of its own, reopenable on the same one.
 type harness struct {
 	t           *testing.T
 	clk         *clock
-	disk        *faultDisk
+	file        *faultFile
+	keys        keys
 	v           *Vault
 	cancel      context.CancelFunc
-	dir         string
 	backends    []Backend
 	retryBase   time.Duration
 	verdictWait time.Duration
@@ -564,8 +357,9 @@ func newRetryingHarness(t *testing.T, backends ...Backend) *harness {
 
 func newTimedHarness(t *testing.T, retryBase, wait time.Duration, backends ...Backend) *harness {
 	t.Helper()
+	db := testsupport.SetupDB(t, Part)
 	h := &harness{
-		t: t, clk: newClock(), disk: newFaultDisk(), dir: t.TempDir(), backends: backends, retryBase: retryBase, verdictWait: wait,
+		t: t, clk: newClock(), file: &faultFile{file: db.Setup()}, keys: db.Keys(), backends: backends, retryBase: retryBase, verdictWait: wait,
 		answerWindow: 200 * time.Millisecond, renewGap: 10 * time.Millisecond, probeEvery: time.Hour,
 		choiceWait: time.Millisecond,
 	}
@@ -582,12 +376,12 @@ func newTimedHarness(t *testing.T, retryBase, wait time.Duration, backends ...Ba
 func (h *harness) open() {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	h.v = open(ctx, h.dir, h.config(h.disk), h.backends...)
+	h.v = open(ctx, h.file, h.keys, h.config(), h.backends...)
 }
 
-func (h *harness) config(disk filemode.Disk) *config {
+func (h *harness) config() *config {
 	return &config{
-		disk: disk, now: h.clk.now, retryBase: h.retryBase, renewBudget: 5 * time.Second, verdictWait: h.verdictWait,
+		now: h.clk.now, retryBase: h.retryBase, renewBudget: 5 * time.Second, verdictWait: h.verdictWait,
 		answerWindow: h.answerWindow, renewGap: h.renewGap, probeEvery: h.probeEvery, choiceWait: h.choiceWait,
 	}
 }
@@ -611,18 +405,18 @@ func (h *harness) close() {
 	h.v.Wait()
 }
 
-// reopen closes the vault and opens a fresh one on the same directory, as a marotte restart does.
+// reopen closes the vault and opens a fresh one on the same file, as a marotte restart does.
 func (h *harness) reopen() {
 	h.close()
 	h.open()
 }
 
-// crashed opens a second vault on the directory as it is now, with no shutdown save by the first,
-// as a restart after a power loss that kept every rename does.
+// crashed opens a second vault on what is saved now, with no shutdown save by the first, as a restart after a power
+// loss does.
 func (h *harness) crashed() *Vault {
 	h.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	v := open(ctx, h.dir, h.config(filemode.OS()), h.backends...)
+	v := open(ctx, h.file.file, h.keys, h.config(), h.backends...)
 	h.t.Cleanup(func() {
 		cancel()
 		v.Wait()
@@ -630,7 +424,66 @@ func (h *harness) crashed() *Vault {
 	return v
 }
 
-func (h *harness) path() string { return h.dir + "/" + fileName }
+// anyDirty reports whether a record is not saved yet.
+func (h *harness) anyDirty() bool {
+	for _, s := range h.v.slots {
+		s.mu.Lock()
+		dirty := s.dirty
+		s.mu.Unlock()
+		if dirty {
+			return true
+		}
+	}
+	return false
+}
+
+// savedToken is the token of the record saved for id, "" for none.
+func (h *harness) savedToken(id BackendID) string {
+	h.t.Helper()
+	r := h.crashed().slots[id].desired
+	if r == nil {
+		return ""
+	}
+	c, err := readCred(r.cred)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return c.Token
+}
+
+// sql runs a statement on the saved sign-ins past the vault.
+func (h *harness) sql(statement string, args ...any) {
+	h.t.Helper()
+	if err := h.file.file.Save(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, statement, args...)
+		return err
+	}); err != nil {
+		h.t.Fatalf("%s: %v", statement, err)
+	}
+}
+
+// makeKey makes the key file, as the first save does: a sealed row without one is a lost key.
+func (h *harness) makeKey() {
+	h.t.Helper()
+	if _, err := h.keys.Sealer(h.t.Context()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// sealedFor is the credential saved for id as it is sealed, "" for none.
+func (h *harness) sealedFor(id BackendID) (out string) {
+	h.t.Helper()
+	if err := h.file.file.Read(h.t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		out, _, err = sqlitestore.One(ctx, tx, func(r *sql.Rows) (s string, err error) {
+			err = r.Scan(&s)
+			return s, err
+		}, `select credential from kiro_sign_ins where backend = ?`, id)
+		return err
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+	return out
+}
 
 // signIn runs one sign-in to approval (or failure) and waits for the attempt to finish.
 func (h *harness) signIn(fb *fakeBackend, a approval) Status {

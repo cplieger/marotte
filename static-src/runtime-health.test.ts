@@ -8,6 +8,8 @@ vi.mock("./api-client.js", () => ({
   apiGetTyped: vi.fn(),
 }));
 
+vi.mock("./conditions.js", () => ({ checkConditions: vi.fn() }));
+
 vi.mock("./banner-stack.js", () => ({
   GLOBAL_BANNER: "*",
   showBanner: vi.fn(),
@@ -22,7 +24,10 @@ vi.mock("./settings-highlight.js", () => ({ openSetting: mockOpenSetting }));
 const { mockShowLoginModal } = vi.hoisted(() => ({ mockShowLoginModal: vi.fn() }));
 vi.mock("./modals.js", () => ({ showLoginModal: mockShowLoginModal }));
 
-import { checkRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
+import { dispatch } from "./bus.js";
+import { checkRuntimeHealth, initRuntimeHealth, runtimeStatusLine } from "./runtime-health.js";
+import { checkConditions } from "./conditions.js";
+import { storeLost } from "./lost-store.js";
 import { apiGetOrError } from "./api-client.js";
 import { showBanner, clearBannerCodes } from "./banner-stack.js";
 
@@ -192,31 +197,68 @@ describe("runtime-health: the sign-in family", () => {
     expect(runtimeStatusLine()).toBe("kiro-cli installing");
   });
 
+  it("offers the choice after a loss, and takes it away once it is made", async () => {
+    const body = { status: "unhealthy", reasons: ["store_lost: The data is gone."] };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    const [, code, message, , dismissible, , ways] = mockedShow.mock.calls[0]!;
+    expect(code).toBe("store_lost");
+    expect(message).toContain("data is gone");
+    expect(dismissible).toBe(false);
+    expect(ways?.textContent).toContain("Start fresh");
+    expect(storeLost.peek()).toBe(true);
+    mockedGet.mockResolvedValueOnce({ ok: true, status: 200, data: { status: "ok" } } as never);
+    await checkRuntimeHealth();
+    expect(mockedClear).toHaveBeenCalledWith("*", ["store_lost"]);
+    expect(storeLost.peek()).toBe(false);
+  });
+
+  it("names a job of marotte that hangs", async () => {
+    const reasons = [
+      "store_gone: A database went away.",
+      "loop_stalled: marotte no longer makes its nightly backup. Restart marotte.",
+      "loop_stalled: marotte no longer prunes the step logs. Restart marotte.",
+      "kiro-cli installing",
+    ];
+    const body = { status: "unhealthy", reasons };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    expect(mockedShow.mock.calls.map(([, code]) => code)).toEqual([
+      "loop_stalled",
+      "runtime_degraded",
+    ]);
+    expect(mockedShow.mock.calls[0]?.[2]).toBe(
+      "marotte no longer makes its nightly backup. Restart marotte. marotte no longer prunes the step logs. Restart marotte.",
+    );
+  });
+
+  it("has the other conditions shown at once at the start, and leaves each change to them", async () => {
+    const body = { status: "unhealthy", reasons: ["store_gone: A database went away."] };
+    mockedGet.mockResolvedValue({ ok: false, status: 503, data: null, error: "x", body });
+    initRuntimeHealth();
+    await vi.waitFor(() => {
+      expect(checkConditions).toHaveBeenCalledTimes(1);
+    });
+    dispatch({ type: "conditions_changed" });
+    await vi.waitFor(() => {
+      expect(mockedGet).toHaveBeenCalledTimes(2);
+    });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(checkConditions).toHaveBeenCalledTimes(1);
+    mockedGet.mockResolvedValue({ ok: true, status: 200, data: { status: "ok" }, error: "" });
+    await checkRuntimeHealth(); // ends the next probe and its wait
+  });
+
   it.each([
-    { reasons: ["chats cannot be opened"], line: "ready" },
-    { reasons: ["chats cannot be opened", "kiro-cli installing"], line: "kiro-cli installing" },
-    { reasons: ["chats cannot be opened", "sign-in required"], line: "kiro-cli signed out" },
-  ])(
-    "banners chats that do not open before every other fault: $reasons",
-    async ({ reasons, line }) => {
-      mockedGet.mockResolvedValueOnce({
-        ok: false,
-        status: 503,
-        data: null,
-        error: "HTTP 503",
-        body: { status: "unhealthy", reasons },
-      });
-      await checkRuntimeHealth();
-      expect(mockedShow).toHaveBeenCalledTimes(1);
-      const [, code, message, level, dismissible] = mockedShow.mock.calls[0]!;
-      expect(code).toBe("runtime_degraded");
-      expect(message).toContain("cannot open its chats");
-      expect(message).toContain("deleted nothing");
-      expect(level).toBe("error");
-      expect(dismissible).toBe(false);
-      expect(runtimeStatusLine()).toContain(line);
-    },
-  );
+    { reasons: ["store_unreadable: Look at it."], line: "ready" },
+    { reasons: ["folder_takes_nothing: Look at it.", "sign-in required"], line: "signed out" },
+  ])("says nothing against the runtime for $reasons", async ({ reasons, line }) => {
+    const body = { status: "unhealthy", reasons };
+    mockedGet.mockResolvedValueOnce({ ok: false, status: 503, data: null, error: "x", body });
+    await checkRuntimeHealth();
+    expect(mockedShow).not.toHaveBeenCalled();
+    expect(runtimeStatusLine()).toContain(line);
+  });
 
   it("does not read a kiro-cli install reason as a sign-in one", async () => {
     mockedGet.mockResolvedValueOnce({

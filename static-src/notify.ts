@@ -25,8 +25,8 @@ type PushState =
 
 let swRegistration: ServiceWorkerRegistration | null = null;
 let enabled = false;
-/** Seeded from KEYED_PUSH_DEFAULTS, so a config.json predating a kind behaves as
- *  the server does. */
+/** Seeded from KEYED_PUSH_DEFAULTS, so before the first answer a kind behaves as
+ *  on the server. */
 const kindEnabled = new Map<string, boolean>(Object.entries(KEYED_PUSH_DEFAULTS));
 let notifyUICallback: (() => void) | null = null;
 let pushState: PushState = { kind: "idle" };

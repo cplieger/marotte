@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/indexcost"
 	"github.com/cplieger/marotte/internal/kirosession"
 	"github.com/cplieger/marotte/internal/obs"
@@ -108,6 +109,7 @@ func (rt *Runtime) RunStepLogPrune(ctx context.Context, enabled func(context.Con
 			return
 		case <-t.C:
 			rt.pruneStepLogs(ctx, enabled(ctx))
+			beat.Turned(ctx)
 		}
 	}
 }

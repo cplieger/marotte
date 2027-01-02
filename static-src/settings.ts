@@ -17,9 +17,13 @@ import {
   settingsAsShown,
   showMemoryAnswer,
 } from "./persist.js";
-import type { SettingsSwitch } from "./persist.js";
 import type { EffectiveSettings } from "./persist.js";
 import { dayCount } from "./retention.js";
+import { agreesToDaysKept } from "./settings-fewer-days.js";
+import { initSettingsChanges } from "./settings-changes.js";
+import { saveOne } from "./settings-save-one.js";
+import { initBackupSettings } from "./settings-backups.js";
+import { initTimeZone } from "./settings-time-zone.js";
 import { loadChatBackups } from "./chat-backups.js";
 import type { DeviceMemory, KiroDefault } from "./wire/types.gen.js";
 import { cacheTheme, cachedTheme } from "./device-view.js";
@@ -28,22 +32,22 @@ import { applyThemeChoice, initThemeToggle } from "./theme.js";
 import type { ThemeStorage } from "./legacy-ui/theme.js";
 import { initSettingsTabs } from "./settings-tabs.js";
 import { initIntegrationsPanel, loadIntegrationsPanel } from "./settings-integrations.js";
-import type { IdentityVerdict } from "./identity.js";
+import { resolveIdentity, type IdentityVerdict } from "./identity.js";
 import { initPermissionsUI, initNativePolicyUI, loadNativePolicy } from "./permissions-ui.js";
 import { applyAgentDirs, initAgentDirsUI } from "./agent-dirs-ui.js";
 import { initMCP } from "./mcp-ui.js";
 import { initKnowledge, loadKnowledge } from "./knowledge.js";
 import { initKnowledgeTuningControls, paintKnowledgeTuning } from "./knowledge-tuning.js";
+import { initServerOptions, paintServerOptions } from "./server-options.js";
 import { saveControl } from "./save-control.js";
 import { apiGet } from "./api-client.js";
 import { loadVersions, getVersions } from "./versions.js";
-import { openConfigFile } from "./editor-openers.js";
 import { $, maybeEl } from "./dom.js";
 import { effect, el, signal, touch } from "@cplieger/reactive";
 import { adoptAPIKeySignIn, apiKeySignsIn, signInHealth } from "./signin-health.js";
 import { memoryModeError, setMemoryMode } from "./actions/memory-mode.js";
 import { skeletonTiming, type SkeletonTimingController } from "./legacy-ui/skeleton.js";
-import { showLoginModal } from "./modals.js";
+import { showKeyForm, showLoginModal } from "./modals.js";
 import type { SignInState } from "./wire/types.gen.js";
 import { initNotificationToggles } from "./settings-notifications.js";
 
@@ -51,6 +55,7 @@ import { showSaving, showSaved, showError } from "./save-indicator.js";
 import {
   DEFAULT_MODEL_KEY,
   logout,
+  removeAPIKey,
   setDefaultModel,
   setAgentCommandMemory,
   setEngineHeap,
@@ -92,7 +97,7 @@ function dispatchKiroSetting(key: string, value: string, input: HTMLInputElement
 
 export { loadSettings } from "./persist.js";
 
-// The VALUE lives in config.json. The cache lives in this browser's localStorage, owned byte-wise
+// The VALUE lives on the server. The cache lives in this browser's localStorage, owned byte-wise
 // by device-view.ts, and the POLICY is here — beside the value it mirrors, which is the only place
 // both halves are visible at once.
 
@@ -259,9 +264,6 @@ export function initGeneralPanelControls(): void {
   initInterruptModeControl();
   initHistoryWindowControl();
   initDefaultModelControl();
-  maybeEl("settings-open-config")?.addEventListener("click", () => {
-    void openConfigFile("config.json");
-  });
 }
 
 function paintInterruptMode(s: EffectiveSettings): void {
@@ -390,47 +392,44 @@ function initChatRetentionControls(): void {
     return;
   }
   const { daysInput, daysRow, foreverInput } = els;
-  const forever = { el: foreverInput, key: "chat_retention_days", on: -1 };
-  const persist = (value: number, ...boxes: SettingsSwitch[]): void => {
-    void patchSettings({ chat_retention_days: value }, ...boxes).then(() => {
-      // The settled write may have repainted the forever box.
-      daysRow?.classList.toggle("hidden", foreverInput.checked);
-      const shown = settingsAsShown();
-      if (shown !== null) {
-        paintHistoryWindow(shown);
-      }
-    });
+  /** Save `days`, asking first when something goes by them, and show what is saved. */
+  const save = async (days: number): Promise<void> => {
+    if (await saveOne("chats", "chat_retention_days", days, agreesToDaysKept)) {
+      lastDays = days >= 0 ? days : lastDays;
+    }
+    const shown = settingsAsShown();
+    if (shown !== null) {
+      applyChatRetention(shown);
+      paintDays(daysInput, shown);
+      paintHistoryWindow(shown);
+    }
   };
 
   daysInput.addEventListener("change", () => {
     if (foreverInput.checked) {
       return; // forever wins; the Days-kept row is hidden
     }
-    const paint = (shown: EffectiveSettings): void => {
-      paintDays(daysInput, shown);
-      paintHistoryWindow(shown);
-    };
     // An empty box is no 0: 0 deletes each chat at its close.
-    if (!/^\d+$/.test(daysInput.value)) {
-      const shown = settingsAsShown();
-      if (shown !== null) {
-        paint(shown);
-      }
+    if (/^\d+$/.test(daysInput.value)) {
+      void save(Number(daysInput.value));
       return;
     }
-    lastDays = Number(daysInput.value);
-    saveControl(daysInput, { chat_retention_days: lastDays }, paint);
+    const shown = settingsAsShown();
+    if (shown !== null) {
+      paintDays(daysInput, shown);
+      paintHistoryWindow(shown);
+    }
   });
   foreverInput.addEventListener("change", () => {
     daysRow?.classList.toggle("hidden", foreverInput.checked);
     if (foreverInput.checked) {
-      persist(-1, forever);
+      void save(-1);
       return;
     }
-    // With no number to go back to, the most: chats past it are deleted within minutes.
+    // With no number to go back to, the most the field offers.
     const days = lastDays ?? Number(daysInput.max);
     daysInput.value = String(days);
-    persist(days, forever);
+    void save(days);
   });
 }
 
@@ -468,6 +467,9 @@ export function initUI(): void {
   initSteeringEditor();
   initIntegrationsPanel();
   initGeneralPanelControls();
+  initSettingsChanges();
+  initTimeZone();
+  initBackupSettings();
   initLogoutButton();
   initNotificationToggles();
   initDiagnostics();
@@ -490,10 +492,20 @@ export function initPostAuthUI(): void {
 }
 
 function initLogoutButton(): void {
+  maybeEl("st-use-key")?.addEventListener("click", showKeyForm);
   bindLoadingState("settings.logout", $.logoutBtn);
+  bindLoadingState("settings.remove_api_key", $.logoutBtn);
   $.logoutBtn.addEventListener("click", () => {
     // The callback is injected because settings.ts imports that action, so importing renderIdentity
     // there would close a cycle.
+    if (keyedBy(lastVerdict)) {
+      void removeAPIKey.dispatch(undefined).then((r) => {
+        if (r !== null) {
+          void resolveIdentity().then(renderIdentity);
+        }
+      });
+      return;
+    }
     void logout.dispatch({ render: renderIdentity, prev: currentIdentity() });
   });
 }
@@ -511,6 +523,17 @@ async function loadAbout(): Promise<void> {
   }
   if (kiroEl !== null) {
     kiroEl.textContent = v.kiroCli === "" ? "—" : v.kiroCli;
+  }
+  const moved = maybeEl("moved-variables");
+  if (moved !== null) {
+    moved.classList.toggle("hidden", v.moved.length === 0);
+    const words = moved.querySelector(".banner-msg") ?? moved;
+    words.textContent =
+      v.moved.length === 0
+        ? ""
+        : "These environment variables do nothing any more: " +
+          v.moved.map((m) => `${m.name} (now ${m.place})`).join("; ") +
+          ". Enter here what they said, then remove them from marotte's environment.";
   }
 }
 
@@ -709,18 +732,33 @@ function bindHealthLine(): void {
   effect(() => {
     touch(signInHealth());
     paintAuthLine();
+    if (lastVerdict.state === "unavailable" && lastVerdict.apiKey === true) {
+      // The key signs in now, or another one is there.
+      void resolveIdentity().then((v) => {
+        if (v.state === "signed_in") {
+          renderIdentity(v);
+        }
+      });
+    }
   });
 }
 
 function paintAuthLine(): void {
   const state = signInHealth().peek()?.state ?? "none";
   const unhealthy = lastVerdict.state === "signed_in" ? HEALTH_LINE[state] : undefined;
-  setAuthLine(unhealthy ?? AUTH_LINE[lastVerdict.state]);
+  // A saved key that does not sign in says why.
+  const why =
+    lastVerdict.state === "unavailable" && lastVerdict.apiKey === true ? lastVerdict.reason : null;
+  setAuthLine(unhealthy ?? why ?? AUTH_LINE[lastVerdict.state]);
 }
 
 const TEXT_SIGN_OUT = "Log out";
-const TEXT_SIGN_OUT_API_KEY =
-  "marotte signs in with the KIRO_API_KEY environment variable. Remove it from marotte's environment to sign out.";
+const TEXT_REMOVE_API_KEY = "Log out: remove the API key";
+
+/** Whether an API key is saved, which signs in instead of an account; one that cannot be read counts. */
+function keyedBy(v: IdentityVerdict): boolean {
+  return v.state !== "signed_out" && (v.apiKey ?? false);
+}
 
 /** Paint the sidebar identity row, the status card's auth and sign-in lines, and Sign out. Takes the VERDICT rather
  *  than an email because three answers reach it and only one carries an address. */
@@ -736,11 +774,13 @@ export function renderIdentity(v: IdentityVerdict): void {
   setSignInRows(
     account === null ? [] : [account.method, account.startUrl, account.region, account.profile],
   );
-  // The server refuses a sign-out while the key signs the engine in.
-  const keyed = account?.apiKey === true;
+  const keyed = keyedBy(v);
   adoptAPIKeySignIn(keyed);
-  $.logoutBtn.disabled = keyed;
-  $.logoutBtn.setAttribute("data-tooltip", keyed ? TEXT_SIGN_OUT_API_KEY : TEXT_SIGN_OUT);
+  const useKey = maybeEl("st-use-key");
+  if (useKey !== null) {
+    useKey.textContent = keyed ? "Enter another API key" : "Use an API key";
+  }
+  $.logoutBtn.setAttribute("data-tooltip", keyed ? TEXT_REMOVE_API_KEY : TEXT_SIGN_OUT);
 }
 
 /** The account a verdict names, as one comparable key; the usage rows belong to it. */
@@ -1378,6 +1418,7 @@ function applyAgentCapabilities(s: EffectiveSettings): void {
   }
   paintCountInputs(s);
   paintKnowledgeTuning(s);
+  paintServerOptions(s);
   applyAutoCompaction(s);
   applyCompactionInstructions(s);
   paintSettingLocks();
@@ -1556,6 +1597,7 @@ function initAgentCapabilityControls(): void {
   });
   initCountControls();
   initKnowledgeTuningControls();
+  initServerOptions();
   initAutoCompactionControls();
   initCompactionInstructions();
 }

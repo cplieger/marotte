@@ -157,11 +157,11 @@ describe("configFilePath", () => {
       }),
     );
     const boot = loadVersions();
-    const path = configFilePath("config.json");
+    const path = configFilePath("tools.json");
     answer({ config_dir: "/data/marotte" });
     await boot;
 
-    await expect(path).resolves.toBe("/data/marotte/config.json");
+    await expect(path).resolves.toBe("/data/marotte/tools.json");
     expect(mocks.apiGet).toHaveBeenCalledTimes(1);
   });
 
@@ -180,6 +180,6 @@ describe("configFilePath", () => {
   ])("answers null when %s", async (_desc, body) => {
     const { configFilePath } = await import("./versions.js");
     mocks.apiGet.mockResolvedValue(body);
-    await expect(configFilePath("config.json")).resolves.toBeNull();
+    await expect(configFilePath("tools.json")).resolves.toBeNull();
   });
 });

@@ -1081,7 +1081,6 @@ describe("the Hooks tab: staying current", () => {
         restart: {
           pending: !untrusted,
           reasons: untrusted ? [] : ["workspace_trust"],
-          config_unreadable: false,
         },
         unavailable: false,
         untrusted,

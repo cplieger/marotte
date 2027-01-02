@@ -28,6 +28,7 @@ import {
   type FlowState,
 } from "./rule-flow-map.js";
 import { accountSite, atGitLab, leafPhrase, triggerPhrase } from "./rule-phrase.js";
+import { zoneInWords } from "./settings-time-zone.js";
 import type {
   AtTrigger,
   CondOp,
@@ -736,15 +737,13 @@ export function mountRuleFlow(host: HTMLElement, opts: RuleFlowOptions): RuleFlo
         setAt((a) => ({ ...a, time: v }));
       },
     );
-    const zone = cat.zone ?? "";
+    const zone = zoneInWords(cat.zone ?? "");
     return [
       days,
       which,
       labelled(n.id, "time", "Time", time),
       errorLine(`${n.id}-time`),
-      zone === ""
-        ? null
-        : el("p", { className: "section-hint" }, `${zone}, this server's time zone`),
+      zone === "" ? null : el("p", { className: "section-hint" }, zone),
     ];
   };
 

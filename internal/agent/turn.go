@@ -291,6 +291,9 @@ type turnRegistry struct {
 	// account is the account a prompt would run under now (signinLink.account); nil checks none. Set once at
 	// construction.
 	account func() resendAccount
+	// continueHeld reports that a person has yet to say yes to what marotte starts by itself; nil never holds. Set once at
+	// construction.
+	continueHeld func() bool
 	// onIdle runs, with no lock held, each time a chat leaves its last open turn or admission: an engine restart
 	// pending on quiescence re-checks there, and so does the chat's release check. Set once at construction.
 	onIdle func(marotte.ChatID, marotte.LiveRev)

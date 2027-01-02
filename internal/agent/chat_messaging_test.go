@@ -9,17 +9,17 @@ import (
 	"testing/synctest"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// twoChatsWithMessaging is two open chats, c1 and c2, on a runtime whose config.json has Messages between chats on.
+// twoChatsWithMessaging is two open chats, c1 and c2, on a runtime with Messages between chats on.
 func twoChatsWithMessaging(t *testing.T) (*Runtime, *testChatStore, [2]*sharedBridge) {
 	t.Helper()
-	configDir := t.TempDir()
-	writeSetting(t, configDir, settings.KeyChatMessaging, true)
+	set := testsupport.Settings(t, `{}`)
+	writeSetting(t, set, "chat_messaging_enabled", true)
 	cs := newTestChatStore(t)
 	h := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil),
-		cs, WithConfigDir(configDir))
+		cs, WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
 	var open [2]*sharedBridge
@@ -95,8 +95,8 @@ func TestChatMessaging_DoorStatesTheChatsChoice(t *testing.T) {
 		{name: "switch on, chat at its default", setting: true, off: false, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h, configDir := reopenFixture(t)
-			writeSetting(t, configDir, settings.KeyChatMessaging, tc.setting)
+			h, set := reopenFixture(t)
+			writeSetting(t, set, "chat_messaging_enabled", tc.setting)
 			if _, err := h.chatStore.Mutate(t.Context(), "c1", func(c *marotte.Chat, _ bool) bool {
 				c.MessagingOff = tc.off
 				return true
@@ -118,8 +118,8 @@ func TestChatMessaging_DoorStatesTheChatsChoice(t *testing.T) {
 // session already had.
 func openMessagingChat(t *testing.T) (*Runtime, *fakeBridge, int) {
 	t.Helper()
-	h, configDir := reopenFixture(t)
-	writeSetting(t, configDir, settings.KeyChatMessaging, true)
+	h, set := reopenFixture(t)
+	writeSetting(t, set, "chat_messaging_enabled", true)
 	sb, err := h.coord.openReleased(t.Context(), "c1", "")
 	if err != nil {
 		t.Fatalf("OpenBridge: %v", err)

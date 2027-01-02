@@ -992,8 +992,7 @@ body:has(> .uip-toast-stack > .uip-toast) .banner-stack {
 .banner-msg {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere; /* a path is a sentence's half, so it is never cut */
 }
 
 /* LAYOUT ONLY. THE SKIN IS `btn-small` (14-tools.css), carried by both flavours from
@@ -1017,6 +1016,23 @@ body:has(> .uip-toast-stack > .uip-toast) .banner-stack {
 
 .banner-detail {
   flex-basis: 100%;
+}
+
+/* The two ways on after a loss (lost-store.ts). */
+.lost-ways {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.lost-ways > p {
+  flex: 1 1 32ch;
+  margin: 0;
+}
+
+.lost-ways code {
+  overflow-wrap: anywhere;
 }
 
 /* Still arriving: a `.cp-code` block markdown.ts has not closed (`data-code-state`)

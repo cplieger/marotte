@@ -18,6 +18,7 @@ import (
 
 	"github.com/cplieger/go/core/textsafe"
 	"github.com/cplieger/go/keyenc"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/command"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/workflow"
@@ -230,8 +231,8 @@ func newRunAttention() *runAttention {
 	}
 }
 
-// loop ticks until done closes: the time-driven rules and any due delivery.
-func (a *runAttention) loop(done <-chan struct{}) {
+// loop ticks until done closes: the time-driven rules and any due delivery. ctx carries who watches it.
+func (a *runAttention) loop(ctx context.Context, done <-chan struct{}) {
 	t := time.NewTicker(attentionTickEvery)
 	defer t.Stop()
 	for {
@@ -240,6 +241,7 @@ func (a *runAttention) loop(done <-chan struct{}) {
 			return
 		case <-t.C:
 			a.tick()
+			beat.Turned(ctx)
 		}
 	}
 }

@@ -6,8 +6,6 @@ package command
 import (
 	"context"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -201,37 +199,20 @@ func TestCloseTab_SubtreeWithoutTheChatsTabDeletesNothing(t *testing.T) {
 	}
 }
 
-// TestCloseTab_RetentionDecidesWhetherTheRecordSurvives asserts that retention ON, an absent config.json, a stored
-// null and an unreadable one each delete nothing on a last-tab close.
+// Days kept 0 is in the tests above: here a chat stays with Days kept as it is at first, and while nobody knows what was
+// chosen (settings.Store.DaysKept).
 func TestCloseTab_RetentionDecidesWhetherTheRecordSurvives(t *testing.T) {
 	cases := []struct {
-		name      string
-		retention func(t *testing.T) retentionRead
+		name string
+		st   *settings.Store
 	}{
-		{name: "retention ON", retention: func(*testing.T) retentionRead { return retentionOn }},
-		{name: "absent config.json", retention: func(t *testing.T) retentionRead {
-			dir := t.TempDir()
-			return func(ctx context.Context) bool { return settings.RetentionEnabled(ctx, dir) }
-		}},
-		{name: "stored null retention", retention: func(t *testing.T) retentionRead {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"chat_retention_days":null}`), 0o600); err != nil {
-				t.Fatalf("write config.json: %v", err)
-			}
-			return func(ctx context.Context) bool { return settings.RetentionEnabled(ctx, dir) }
-		}},
-		{name: "unreadable config.json", retention: func(t *testing.T) retentionRead {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte("{ not json"), 0o600); err != nil {
-				t.Fatalf("write config.json: %v", err)
-			}
-			return func(ctx context.Context) bool { return settings.RetentionEnabled(ctx, dir) }
-		}},
+		{name: "at first", st: testsupport.Settings(t, `{}`)},
+		{name: "the settings could not be read", st: testsupport.UnreadSettings(t)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newChats(t)
-			h := newEscalationHost(t, store, tc.retention(t))
+			h := newEscalationHost(t, store, func(context.Context) bool { return tc.st.KeepsClosed() })
 			chat.WithBroadcaster(h.bus)(store)
 			seedSessionedRecord(t, store, "c-keep", "sess-keep")
 			opened, err := h.mem.OpenTab(t.Context(), marotte.OpenTab{Kind: marotte.TabKindChat, Ref: "c-keep"}, "op-o")

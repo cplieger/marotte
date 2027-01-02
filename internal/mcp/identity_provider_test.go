@@ -16,6 +16,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // acme is a complete organization provider as the card saves it.
@@ -488,8 +489,8 @@ func TestUpdateIdentityProvider_SignsTheEngineOutBeforeThePublish(t *testing.T) 
 // A provider change the engine refuses to sign out of, or one cancelled before it starts, keeps the stored
 // organization sign-in on disk; a sign-out that lands deletes it.
 func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
-	dir := t.TempDir()
-	secrets, err := secretstore.New(dir)
+	db := testsupport.SetupDB(t, secretstore.Part)
+	secrets, err := secretstore.New(t.Context(), db.Setup(), db.Keys())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,7 @@ func TestUpdateIdentityProvider_ARefusedChangeKeepsTheSignIn(t *testing.T) {
 	moved.TokenEndpoint = "https://other.example/token"
 	stored := func() bool {
 		t.Helper()
-		reopened, err := secretstore.New(dir)
+		reopened, err := secretstore.New(t.Context(), db.Setup(), db.Keys())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -732,9 +733,9 @@ func TestPutIdentityProvider_AnUnopenedStoreRefusesASetUpByItsOwnReason(t *testi
 		return nil, fmt.Errorf("open: %w", ErrGrantStoreUnopened)
 	})
 	rec := doJSON(t, mux, http.MethodPut, "/api/mcp/identity-provider", acme())
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "set up, changed or removed") ||
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" || !strings.Contains(rec.Body.String(), "set up, changed or removed") ||
 		strings.Contains(rec.Body.String(), "previous") {
-		t.Errorf("PUT = %d %s, want a 500 naming the unopened store", rec.Code, rec.Body.String())
+		t.Errorf("PUT = %d %s, want a 503 with Retry-After, naming the unopened store", rec.Code, rec.Body.String())
 	}
 	if got, _ := s.getIdentityProvider(); got != nil || !slices.Equal(asked, []bool{false}) {
 		t.Errorf("provider = %+v, hook asked %v; want none saved after one set-up ask", got, asked)

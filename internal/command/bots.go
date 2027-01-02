@@ -121,8 +121,6 @@ type botRoles struct {
 	runs botRunHold
 	// agents is what a save by an agent asks; nil refuses each.
 	agents agentBots
-	// configDir holds the settings.
-	configDir string
 	// stopTurn stops the Bot's live turn as the reader's Stop does (stopReaderTurn); nil stops nothing.
 	stopTurn func(ctx context.Context, chatID marotte.ChatID) (bool, error)
 	// pauses serialises one Bot's pauses and resumes, so a resume never runs before the pause it continues ends.
@@ -206,7 +204,7 @@ func lockedBotSave(ctx context.Context, roles *botRoles, chatID marotte.ChatID, 
 	if cur.Bot.SpecVersion != s.base {
 		return botWrite{}, StatusErrorReason(http.StatusConflict, reasonBotChanged, errBotChanged)
 	}
-	if err := limitAgent(ctx, roles, cur, s); err != nil {
+	if err := limitAgent(roles, cur, s); err != nil {
 		return botWrite{}, err
 	}
 	if err := planBotRules(s); err != nil {

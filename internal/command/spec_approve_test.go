@@ -15,10 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cplieger/go/core/filesafe"
-	"github.com/cplieger/go/core/filesafe/filesafetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/specapproval"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 type approvalCall struct{ dir, phase, hash, user string }
@@ -53,7 +52,7 @@ func seedSpec(t *testing.T, docs map[string]string) (Workspace, map[string]strin
 		sum := sha256.Sum256([]byte(body))
 		hashes[file] = hex.EncodeToString(sum[:])
 	}
-	return Workspace{Dir: root, ConfigDir: t.TempDir()}, hashes
+	return Workspace{Dir: root, Settings: testsupport.Settings(t, `{}`)}, hashes
 }
 
 // approveReq builds the command envelope with NO chat id: a spec is
@@ -284,29 +283,18 @@ func TestCmdApproveSpecPhase_RefusesWhenThereIsNoRecordToKeep(t *testing.T) {
 	}
 }
 
-// The store's own refusals reach the client as the class each one is: the decode
-// bound is a 409 the reader can act on, and a failed write is a 500 whose cause
-// stays in the log rather than on the wire. A write that recorded nothing names
-// approval_not_recorded; a failed rename may have published, so it names no reason.
-// None announces anything.
+// A failed save is a 500 whose cause stays in the log rather than on the wire. One that recorded nothing names
+// approval_not_recorded; one whose end nobody knows names no reason. Neither announces anything.
 func TestCmdApproveSpecPhase_SurfacesTheStoresOwnRefusals(t *testing.T) {
-	writeFailed := func(phase filesafe.WritePhase) error {
-		return fmt.Errorf("write approvals.json: %w",
-			filesafetest.WriteError(phase, errors.New("disk on fire")))
-	}
 	cases := map[string]struct {
 		err        error
 		wantStatus int
 		wantReason string
 	}{
-		"at the spec bound":       {specapproval.ErrTooMany, http.StatusConflict, "too_many_specs"},
-		"refused before the temp": {errors.New("disk on fire"), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"temp create failed":      {writeFailed(filesafe.PhaseTempCreate), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"temp write failed":       {writeFailed(filesafe.PhaseTempWrite), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"temp chmod failed":       {writeFailed(filesafe.PhaseTempChmod), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"temp sync failed":        {writeFailed(filesafe.PhaseTempSync), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"temp close failed":       {writeFailed(filesafe.PhaseTempClose), http.StatusInternalServerError, reasonApprovalNotRecorded},
-		"rename failed":           {writeFailed(filesafe.PhaseRename), http.StatusInternalServerError, ""},
+		"the save failed": {errors.New("disk on fire"), http.StatusInternalServerError, reasonApprovalNotRecorded},
+		"nobody knows how it ended": {
+			fmt.Errorf("%w: %w", specapproval.ErrUnsure, errors.New("disk on fire")), http.StatusInternalServerError, "",
+		},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

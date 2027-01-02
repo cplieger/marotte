@@ -245,15 +245,15 @@ func startKiroSettingsWatch(watch func() (func(), error)) (stop func()) {
 // engineSource is the agent engine's view of the kiro-cli runtime.
 type engineSource struct {
 	kiro  kiroRuntime
-	allow map[string]struct{}
+	allow kirorelease.EnvAllow
 }
 
 var _ agent.EngineSource = engineSource{}
 
-func (s engineSource) CLIPath() string               { return s.kiro.cliPath() }
-func (s engineSource) Installed() <-chan struct{}    { return s.kiro.installed }
-func (s engineSource) Env() []string                 { return s.kiro.env() }
-func (s engineSource) EnvAllow() map[string]struct{} { return s.allow }
+func (s engineSource) CLIPath() string                { return s.kiro.cliPath() }
+func (s engineSource) Installed() <-chan struct{}     { return s.kiro.installed }
+func (s engineSource) Env() []string                  { return s.kiro.env() }
+func (s engineSource) EnvAllow() kirorelease.EnvAllow { return s.allow }
 
 // engineBackend is the sign-in backend the agent engine runs.
 const engineBackend = kirosignin.ID

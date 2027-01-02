@@ -21,12 +21,16 @@ export const shownEngineStatus: ReadonlySignal<EngineStatus | null> = engineStat
 const REASON_KIRO_CLI_VERSION = "kiro_cli_version";
 const REASON_ACCOUNT_SWITCH = "account_switch";
 const REASON_SIGN_OUT = "sign_out";
+const REASON_API_KEY = "api_key";
 const REASON_IDENTITY_PROVIDER = "identity_provider";
+const REASON_SECRET_STORE = "secret_store";
 const NO_ROW: ReadonlySet<string> = new Set([
   REASON_KIRO_CLI_VERSION,
   REASON_ACCOUNT_SWITCH,
   REASON_SIGN_OUT,
+  REASON_API_KEY,
   REASON_IDENTITY_PROVIDER,
+  REASON_SECRET_STORE,
 ]);
 
 interface EngineRow {
@@ -81,6 +85,8 @@ const ENGINE_ROWS: ReadonlyMap<string, EngineRow> = new Map([
     { label: "High throughput optimizations", controlID: "flag-high-throughput" },
   ],
   ["workspace_trust", { label: "Workspace trust", controlID: "workspace-trust" }],
+  ["bridge_env", { label: "Variables that pass through", controlID: "bridge-env" }],
+  ["acp_args", { label: "Flags for kiro-cli", controlID: "acp-args" }],
 ]);
 
 /** The Settings row a restart reason names, or null for a reason with no row (a kiro-cli version, an account, a
@@ -91,8 +97,8 @@ export function reasonRow(reason: string): EngineRow | null {
 
 const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 
-/** The pending banner's sentence for `reasons`; `configUnreadable` says the restart waits for config.json. */
-export function restartPendingText(reasons: readonly string[], configUnreadable = false): string {
+/** The pending banner's sentence for `reasons`. */
+export function restartPendingText(reasons: readonly string[]): string {
   const version = reasons.includes(REASON_KIRO_CLI_VERSION);
   const account = reasons.includes(REASON_ACCOUNT_SWITCH);
   const signOut = reasons.includes(REASON_SIGN_OUT);
@@ -118,15 +124,18 @@ export function restartPendingText(reasons: readonly string[], configUnreadable 
       "The sign-out applies after the agent engine restarts: until then a reply that is running can still use the account.",
     );
   }
+  if (reasons.includes(REASON_API_KEY)) {
+    sentences.push("The change of the API key applies after the agent engine restarts.");
+  }
   if (provider) {
     sentences.push("The organization sign-in change applies after the agent engine restarts.");
   }
-  sentences.push(
-    configUnreadable
-      ? "config.json cannot be read, so the restart waits. After you fix the file, choose Restart now, or send a " +
-          "message or change a setting and it restarts by itself when nothing is running."
-      : "It restarts by itself when nothing is running.",
-  );
+  if (reasons.includes(REASON_SECRET_STORE)) {
+    sentences.push(
+      "marotte keeps the sign-ins of MCP servers again after the agent engine restarts.",
+    );
+  }
+  sentences.push("It restarts by itself when nothing is running.");
   return sentences.join(" ");
 }
 
@@ -225,7 +234,7 @@ const CAUSE_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   [
     "workspace_trust_unknown",
-    "marotte cannot tell which Workspace trust you chose: config.json cannot be read, or its workspace_trust is neither trusted nor untrusted. The engine starts once config.json reads.",
+    "marotte cannot tell which Workspace trust you chose: what is saved is neither Trusted nor Untrusted. Choose Workspace trust in Settings again.",
   ],
 ]);
 
@@ -349,19 +358,12 @@ function paintBanner(s: EngineStatus | null): void {
     clearBannerCodes(GLOBAL_BANNER, [PENDING_CODE]);
     return;
   }
-  showBanner(
-    GLOBAL_BANNER,
-    PENDING_CODE,
-    restartPendingText(s.restart.reasons, s.restart.config_unreadable),
-    "info",
-    false,
-    {
-      label: "Restart now",
-      onClick: () => {
-        void requestRestart();
-      },
+  showBanner(GLOBAL_BANNER, PENDING_CODE, restartPendingText(s.restart.reasons), "info", false, {
+    label: "Restart now",
+    onClick: () => {
+      void requestRestart();
     },
-  );
+  });
 }
 
 const HINT_CLASS = "engine-restart-hint";

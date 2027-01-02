@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/marotte/internal/beat"
 )
 
 const (
@@ -43,11 +44,18 @@ func (d *DB) Run(ctx context.Context) {
 		case more:
 			again = time.After(sweepRest)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-again:
-		case <-d.wake:
+		beat.Turned(ctx)
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-beat.Tick(ctx):
+				beat.Turned(ctx)
+			case <-again:
+				waits = false
+			case <-d.wake:
+				waits = false
+			}
 		}
 	}
 }

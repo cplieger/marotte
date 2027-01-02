@@ -8,6 +8,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // configurationStateMsg is a _kiro/configuration/state notification over a captured kiro-cli 2.28.0
@@ -91,7 +92,8 @@ func modelFallbackStateMsg(t *testing.T, view string) *marotte.RPCResponse {
 
 func TestConfigurationState_ModelFallbacksAnnounceOnChange(t *testing.T) {
 	t.Parallel()
-	h, _, _ := newTestHub(t)
+	// Off, so nothing is seeded, which would announce too.
+	h, _, _ := newTestHub(t, WithSettings(testsupport.Settings(t, `{"model_fallback_enabled": false}`)))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	dispatch := func(msg *marotte.RPCResponse) { h.dispatchWorkspace(t.Context(), "c1", nil, msg) }
 	fallbackOf := func(model string) marotte.ModelFallback {

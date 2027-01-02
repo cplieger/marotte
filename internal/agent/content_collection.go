@@ -3,29 +3,27 @@ package agent
 import (
 	"context"
 
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // resolveContentCollection resolves the value the engine gets: the organization lock, else the stored switch. A
 // content-collection lock also withdraws the telemetry opt-in; composeLocks decides which accounts get that lock.
-// readable is false only when no lock decides and stored is not config.json's current answer (current false).
-func resolveContentCollection(stored, current bool, locks map[string]marotte.GovernanceLock) (c marotte.ContentCollection, readable bool) {
+func resolveContentCollection(stored bool, locks map[string]marotte.GovernanceLock) marotte.ContentCollection {
 	if l, ok := locks[marotte.LockContentCollection]; ok {
-		return marotte.ContentCollection{Enabled: l.Value}, true
+		return marotte.ContentCollection{Enabled: l.Value}
 	}
-	return marotte.ContentCollection{Enabled: stored, OptIn: stored}, current
+	return marotte.ContentCollection{Enabled: stored, OptIn: stored}
 }
 
 // contentCollection is EngineOpts.ContentCollection, called at each initialize and live sync so a mid-spawn change is
-// not lost. Over an unreadable document it answers the last readable switch, unconfirmed, so a refresh keeps what the
-// engine holds.
-func (rt *Runtime) contentCollection(ctx context.Context) (marotte.ContentCollection, bool) {
-	locks := currentLocks(rt.config.GovernanceLocks)
-	if _, ok := locks[marotte.LockContentCollection]; ok {
-		return resolveContentCollection(false, true, locks)
+// not lost.
+func (rt *Runtime) contentCollection(context.Context) marotte.ContentCollection {
+	v := rt.lifecycle.settings.Now()
+	if !v.May(settingsapi.Shares) { // also where an organization turns it on
+		return marotte.ContentCollection{}
 	}
-	doc, src := rt.configDocument(ctx)
-	return resolveContentCollection(doc.engine.contentCollection, src == fromDocument, locks)
+	return resolveContentCollection(v.ContentCollection, currentLocks(rt.config.GovernanceLocks))
 }
 
 func (rt *Runtime) onGovernanceLocksChanged(ctx context.Context) {

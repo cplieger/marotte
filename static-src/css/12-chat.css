@@ -87,6 +87,7 @@
 .page-line {
   anchor-name: --chat-toolbar;
   display: flex;
+  flex-flow: row wrap;
   flex-shrink: 0;
   align-items: center;
   gap: var(--sp-2);
@@ -98,12 +99,14 @@
   color: var(--c-yellow);
   font-size: var(--fs-sm);
 
-  &[hidden] {
+  &[hidden],
+  & > [hidden] {
     display: none;
   }
 
+  /* On a phone a long text takes the row and its buttons stand below it. */
   & > span {
-    flex: 1;
+    flex: 1 1 14rem;
   }
 
   & > button {

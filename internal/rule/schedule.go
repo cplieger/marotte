@@ -6,7 +6,7 @@ import "time"
 // any valid trigger has a slot within two months.
 const maxScanDays = 62
 
-// NextDue answers a time trigger's next evaluation in now's zone, the server's; lastTurnEndedAt is
+// NextDue answers a time trigger's next evaluation in now's zone; lastTurnEndedAt is
 // Chat.LastTurnEndedAt and live says the Bot has a live turn. A due time already passed reads as now. A kind with no
 // schedule, and an idle trigger while live (the turn's end moves it), answer the zero time.
 func NextDue(t Trigger, st *TriggerState, lastTurnEndedAt int64, live bool, now time.Time) time.Time {

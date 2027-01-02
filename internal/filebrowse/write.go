@@ -11,7 +11,6 @@ import (
 
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/httpserver/v3"
-	"github.com/cplieger/marotte/internal/apicaller"
 	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/httpreply"
 	"github.com/cplieger/marotte/internal/logsafe"
@@ -126,12 +125,6 @@ func decodeWriteBody(w http.ResponseWriter, r *http.Request, l loc) (writeBody, 
 	return body, true
 }
 
-// ownerOnlyReply is the 403 body of an apicaller.RefusalError, the envelope the settings routes answer it with.
-type ownerOnlyReply struct {
-	Error  string `json:"error"`
-	Reason string `json:"reason"`
-}
-
 // staleError is an owner's check refusing the bytes on disk, which differ from the editor's.
 type staleError struct{ current []byte }
 
@@ -151,14 +144,9 @@ func writeOwned(w http.ResponseWriter, r *http.Request, l loc, owner Owner, body
 		}
 	}
 	content := []byte(body.Content)
-	written, err := owner.Replace(apicaller.Context(r), content, check)
+	written, err := owner.Replace(r.Context(), content, check)
 	if stale, ok := errors.AsType[*staleError](err); ok {
 		writeOwnedStale(w, l, stale.current, *body.FileID)
-		return
-	}
-	if refusal, ok := errors.AsType[apicaller.RefusalError](err); ok {
-		slog.Warn("filebrowse: owner-only save refused from a program", "path", logsafe.Field(l.abs))
-		httpserver.WriteJSONStatus(w, http.StatusForbidden, ownerOnlyReply{Error: refusal.Error(), Reason: apicaller.ReasonOwnerOnly})
 		return
 	}
 	if refusal, ok := errors.AsType[SaveRefusalError](err); ok {

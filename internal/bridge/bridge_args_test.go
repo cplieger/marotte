@@ -7,23 +7,12 @@ import (
 )
 
 // TestBuildACPArgs_SpawnArgsComeFromTheDeclaration pins the engine's argv: the v3 engine, then the sign-in backend's
-// declared arguments, once, and nothing else of marotte's. The operator's tail cannot add a second auth method,
-// because refuseReason filters it before it is appended.
+// declared arguments, once, and nothing else of marotte's.
 func TestBuildACPArgs_SpawnArgsComeFromTheDeclaration(t *testing.T) {
 	declared := []string{"--auth-method", "client"}
 	got := buildACPArgs(declared, false)
 	if want := []string{"acp", "--agent-engine", "v3", "--auth-method", "client"}; !slices.Equal(got, want) {
 		t.Errorf("buildACPArgs(%v) = %v, want %v", declared, got, want)
-	}
-	full := append(got, filterACPArgs([]string{"--auth-method", "external_idp", "--authMethod=external_idp", "-v"})...)
-	n := 0
-	for _, a := range full {
-		if a == flagAuthMethod || a == flagAuthMethodAlias || len(a) > len(flagAuthMethod) && a[:len(flagAuthMethod)+1] == flagAuthMethod+"=" {
-			n++
-		}
-	}
-	if n != 1 {
-		t.Errorf("argv %v carries %d auth-method flags, want exactly the declaration's one", full, n)
 	}
 	if bare := buildACPArgs(nil, false); !slices.Equal(bare, []string{"acp", "--agent-engine", "v3"}) {
 		t.Errorf("buildACPArgs(nil, false) = %v, want no auth method marotte did not get from a declaration", bare)
@@ -55,18 +44,26 @@ func TestBuildACPArgsWorkspaceTrust(t *testing.T) {
 		t.Errorf("buildACPArgs(%v, true) = %v, want %v", auth, got, want)
 	}
 	for _, a := range buildACPArgs(auth, false) {
-		if strings.HasPrefix(a, flagWorkspaceTrust) {
+		if strings.HasPrefix(a, workspaceTrustFlag) {
 			t.Errorf("buildACPArgs(%v, false) carries %q, want no trust argument", auth, a)
 		}
 	}
-	full := append(got, filterACPArgs([]string{"--workspace-trust", "trusted", "--workspace-trust=trusted", "-v"})...)
-	n := 0
-	for _, a := range full {
-		if strings.HasPrefix(a, flagWorkspaceTrust) {
-			n++
-		}
+}
+
+// TestBuildACPArgsPrecedesExtraArgs pins that a launch flag is an initial value, so it follows the derived args (kiro-cli
+// takes the last spelling) and switch_model / set_effort still win later.
+func TestBuildACPArgsPrecedesExtraArgs(t *testing.T) {
+	derived := buildACPArgs([]string{"--auth-method", "client"}, false)
+	extra := []string{"-v"}
+	full := append(slices.Clone(derived), extra...)
+
+	if len(full) <= len(derived) {
+		t.Fatalf("extra args did not append: %v", full)
 	}
-	if n != 1 {
-		t.Errorf("argv %v carries %d workspace-trust flags, want exactly marotte's one", full, n)
+	if full[len(full)-1] != "-v" {
+		t.Errorf("last arg = %q, want the operator flag last", full[len(full)-1])
+	}
+	if !slices.Equal(full[:len(derived)], derived) {
+		t.Errorf("derived prefix changed: %v, want %v", full[:len(derived)], derived)
 	}
 }

@@ -194,7 +194,7 @@ func retryEmptyTurnPrompt(ctx context.Context, roles *promptRoles, res Reservati
 		return retryTurn, nil
 	}
 	settleSteersAtStart(callCtx, roles, chatID, retryTurn)
-	setPromptMeta(callCtx, params, roles.workspace.ConfigDir, p, retryTurn)
+	setPromptMeta(params, roles.workspace.Settings.Now(), p, retryTurn)
 	reply, retryErr := sendTurnPrompt(callCtx, roles.sendGate, sb2, params, turn)
 	roles.turnOutcome.EndPromptCall(turn)
 	if retryErr != nil {
@@ -221,15 +221,6 @@ func retryEmptyTurnPrompt(ctx context.Context, roles *promptRoles, res Reservati
 	return retryTurn, nil
 }
 
-// Fails closed to false.
-func supervisedDefaultSetting(ctx context.Context, configDir string) bool {
-	var b bool
-	if !settings.FieldInto(ctx, configDir, settings.KeySupervisedDefault, &b) {
-		return false
-	}
-	return b
-}
-
 // promptEntry is the turn_open's prompt for a prompt or an empty retry: the
 // client's id, the text and the attachments, which for an image or document are
 // the only record of what was attached, since the path never reaches the text.
@@ -243,7 +234,7 @@ func promptEntry(p *marotte.PromptCommand, resends []string) *marotte.EntryPromp
 // The header fallback names, models and supervises a chat with no record; an existing record is
 // left alone.
 func openPromptTurn(ctx context.Context, roles *promptRoles, chatID marotte.ChatID, p *marotte.PromptCommand, l *launch) (string, error) {
-	supervisedDefault := supervisedDefaultSetting(ctx, roles.workspace.ConfigDir)
+	supervisedDefault := roles.workspace.Settings.Now().SupervisedDefault
 	model := roles.newModel.or(p.Model)
 	init := func(c *marotte.Chat) {
 		c.Name = marotte.DefaultChatName
@@ -740,26 +731,23 @@ func buildPromptParams(ctx context.Context, ws Workspace, sb SessionCaller, p *m
 	if p.MessageID != "" {
 		params["messageId"] = p.MessageID
 	}
-	setPromptMeta(ctx, params, ws.ConfigDir, p, turnID)
+	setPromptMeta(params, ws.Settings.Now(), p, turnID)
 	return params, inlineImageBlockCount(blocks) > 0
 }
 
 // setPromptMeta writes params' _meta for turnID's prompt, replacing any earlier attempt's: the tag names the
 // turn whose turn_start binds it, so a retry turn re-sending the same params needs its own.
-func setPromptMeta(ctx context.Context, params map[string]any, configDir string, p *marotte.PromptCommand, turnID string) {
+func setPromptMeta(params map[string]any, v *settings.Values, p *marotte.PromptCommand, turnID string) {
 	delete(params, "_meta")
-	if meta := kascap.PromptMeta(promptFacts(ctx, configDir, p, turnID)); len(meta) > 0 {
+	if meta := kascap.PromptMeta(promptFacts(v, p, turnID)); len(meta) > 0 {
 		params["_meta"] = map[string]any{"kiro": meta}
 	}
 }
 
-// promptFacts withholds the output style when it is the default, unset or not shaped like an id,
-// and from a prompt an agent reads (p.ForAgent). An id KAS does not serve rides; KAS reads it as
-// default.
-func promptFacts(ctx context.Context, configDir string, p *marotte.PromptCommand, turnID string) *kascap.Prompt {
-	var style string
-	read := !p.ForAgent && configDir != "" && settings.FieldInto(ctx, configDir, settings.KeyOutputStyle, &style)
-	if !read || !settings.ValidOutputStyle(style) || style == settings.OutputStyleDefault {
+// promptFacts withholds the output style when it is the default, and from a prompt an agent reads (p.ForAgent).
+func promptFacts(v *settings.Values, p *marotte.PromptCommand, turnID string) *kascap.Prompt {
+	style := v.OutputStyle
+	if p.ForAgent || style == settings.OutputStyleDefault {
 		style = ""
 	}
 	return &kascap.Prompt{OutputStyle: style, Label: p.DisplayText, Tag: turnID, Caller: senderLabel(p)}

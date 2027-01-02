@@ -5,6 +5,7 @@
   "GET /api/chats/{chat}/turns": null,
   "GET /api/chats/{chat}/turns/{id}?after": {"entries": "Entry[]", "open_entries": "OpenEntry[]", "subject": "SubjectStamp[]"},
   "GET /api/code-index": "CodeIndexView",
+  "GET /api/conditions": "Conditions",
   "GET /api/config-template": "ConfigTemplateResponse",
   "GET /api/config/standing": "ConfigStandingResponse",
   "GET /api/engine": "EngineStatus",

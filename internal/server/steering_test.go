@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -20,7 +19,7 @@ type fakeSteering struct{ path string }
 
 func (f fakeSteering) CustomPath() string { return f.path }
 
-func (fakeSteering) BotGuide(_ context.Context, id marotte.ChatID) string {
+func (fakeSteering) BotGuide(id marotte.ChatID) string {
 	return "guide of " + string(id)
 }
 

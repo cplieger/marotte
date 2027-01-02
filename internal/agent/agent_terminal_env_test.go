@@ -138,7 +138,7 @@ func TestTermEnv_ScreensCredentialShapedNames(t *testing.T) {
 func TestTermEnv_AllowlistPassesANameThrough(t *testing.T) {
 	testsupport.EmptyEnv(t)
 	t.Setenv("GITHUB_TOKEN", "needed")
-	env := termEnv(nil, map[string]struct{}{"GITHUB_TOKEN": {}})
+	env := termEnv(nil, func(name string) bool { return name == "GITHUB_TOKEN" })
 	if !slices.Contains(env, "GITHUB_TOKEN=needed") {
 		t.Errorf("termEnv with GITHUB_TOKEN allowed = %q, want it kept", env)
 	}

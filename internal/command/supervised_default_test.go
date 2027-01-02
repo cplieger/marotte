@@ -5,43 +5,29 @@ package command
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// An EMPTY doc writes no file at all, which is the fail-closed case.
-func supervisedConfigDir(t *testing.T, doc string) string {
-	t.Helper()
-	dir := t.TempDir()
-	if doc == "" {
-		return dir
-	}
-	if err := os.WriteFile(filepath.Join(dir, settings.Filename), []byte(doc), 0o600); err != nil {
-		t.Fatalf("write %s: %v", settings.Filename, err)
-	}
-	return dir
-}
-
 // newSupervisedMembership builds a coordinator whose SupervisedDefault is the
-// same reader prompt.go uses, over configDir. Mirrors what RegisterDefaults
+// setting prompt.go reads. Mirrors what RegisterDefaults
 // wires, so the two seed sites cannot disagree.
-func newSupervisedMembership(t *testing.T, chats testChats, configDir string) *Membership {
+func newSupervisedMembership(t *testing.T, chats testChats, doc string) *Membership {
 	t.Helper()
+	st := testsupport.Settings(t, doc)
 	return newMembership(&membershipDeps{
 		Teardown:          &recordingTeardown{},
 		Chats:             chats,
 		Sessions:          chats,
 		Runs:              &fakeRunOwner{},
-		SupervisedDefault: func(ctx context.Context) bool { return supervisedDefaultSetting(ctx, configDir) },
+		SupervisedDefault: func(context.Context) bool { return st.Now().SupervisedDefault },
 	})
 }
 
 // supervisedDefaultCases is the settings half every command shares: on, off, and
-// no settings file at all.
+// never chosen.
 var supervisedDefaultCases = []struct {
 	name string
 	doc  string
@@ -49,14 +35,14 @@ var supervisedDefaultCases = []struct {
 }{
 	{name: "the default is on", doc: `{"supervised_default":true}`, want: true},
 	{name: "the default is off", doc: `{"supervised_default":false}`, want: false},
-	{name: "no settings file", doc: "", want: false},
+	{name: "never chosen", doc: `{}`},
 }
 
 func TestCmdCreateChat_SeedsTheSupervisedDefault(t *testing.T) {
 	for _, tc := range supervisedDefaultCases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newChats(t)
-			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
+			mem := newSupervisedMembership(t, store, tc.doc)
 
 			body, err := cmdCreateChat(t.Context(), mem, createReq(t, "", marotte.CreateChatCommand{}))
 			if err != nil {
@@ -81,7 +67,7 @@ func TestCmdResumeSession_SeedsTheSupervisedDefault(t *testing.T) {
 	for _, tc := range supervisedDefaultCases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newChats(t)
-			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
+			mem := newSupervisedMembership(t, store, tc.doc)
 
 			if _, err := cmdResumeSession(t.Context(), mem, nil,
 				resumeReq(t, "c1", "sess_abc-123", "Earlier work")); err != nil {
@@ -132,7 +118,7 @@ func TestCmdForkChat_InheritsTheParentsSupervisedMode(t *testing.T) {
 			setSupervised(t, store, "c-parent", tc.parentSupervised)
 			br := &recordingBridge{sessionID: "sess_parent", result: map[string]any{"sessionId": "sess_t"}}
 			host := newForkHost(store, br, "c-parent")
-			mem := newSupervisedMembership(t, store, supervisedConfigDir(t, tc.doc))
+			mem := newSupervisedMembership(t, store, tc.doc)
 
 			if _, err := cmdForkChat(t.Context(), host, host, testWorkspace(t), mem,
 				forkReq(t, "c-tangent", "c-parent", "Reaper detour")); err != nil {

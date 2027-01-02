@@ -32,7 +32,9 @@ var (
 // toolsSlot owns the tools engine for the app's lifetime. A folder or a tools.json the engine cannot start over leaves
 // it down with a reason, and the next change of tools.json tries again. Safe for concurrent use.
 type toolsSlot struct {
-	build    func() (*toolbelt.Engine, error)
+	build func() (*toolbelt.Engine, error)
+	// follow gives a running engine the address of the catalog that is saved now.
+	follow   func(*toolbelt.Engine) error
 	engine   *toolbelt.Engine
 	down     error
 	manifest string
@@ -75,6 +77,23 @@ func (s *toolsSlot) startLocked() error {
 	}
 	s.down = errToolsStartFailed
 	return fmt.Errorf("tools engine: %w", err)
+}
+
+// catalogMoved lets a running engine fetch its catalog from the address that is saved now. One that is down reads the
+// address when it starts.
+func (s *toolsSlot) catalogMoved() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.engine == nil {
+		return
+	}
+	err := s.follow(s.engine)
+	if err == nil {
+		_, err = s.engine.RefreshCatalog()
+	}
+	if err != nil {
+		slog.Warn("tools: the catalog is not fetched from its new address", "error", logsafe.Field(err.Error()))
+	}
 }
 
 // restartLocked is startLocked after a change of tools.json, which has nobody to answer to.

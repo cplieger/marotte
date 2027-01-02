@@ -32,7 +32,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -44,7 +44,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 3,
@@ -68,7 +68,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -103,6 +103,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -215,7 +219,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -227,7 +231,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -251,7 +255,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -286,6 +290,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -398,7 +406,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -410,7 +418,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -434,7 +442,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -473,6 +481,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -605,7 +617,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -617,7 +629,7 @@
         },
         "GET /api/settings": {
           "count": 2,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -641,7 +653,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -684,6 +696,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -804,7 +820,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -816,7 +832,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -840,7 +856,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -871,6 +887,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -896,13 +916,13 @@
           "count": 12,
           "maxBytes": 5187
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -991,7 +1011,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1003,7 +1023,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1027,7 +1047,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1062,6 +1082,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1182,7 +1206,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1194,7 +1218,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1218,7 +1242,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1257,6 +1281,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1365,7 +1393,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1377,7 +1405,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1401,7 +1429,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1432,6 +1460,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1449,10 +1481,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -1460,6 +1488,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -1544,7 +1576,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1556,7 +1588,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1580,7 +1612,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1611,6 +1643,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1719,7 +1755,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1731,7 +1767,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1755,7 +1791,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1794,6 +1830,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -1894,7 +1934,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -1906,7 +1946,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -1930,7 +1970,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -1971,6 +2011,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2081,7 +2125,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -2093,7 +2137,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2117,7 +2161,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2156,6 +2200,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2173,10 +2221,6 @@
           "count": 1,
           "maxBytes": 1681
         },
-        "POST /api/events/view": {
-          "count": 1,
-          "maxBytes": 0
-        },
         "GET /api/chats/{chat}/turns": {
           "count": 1,
           "maxBytes": 604
@@ -2184,6 +2228,10 @@
         "GET /api/git/status-all": {
           "count": 1,
           "maxBytes": 5184
+        },
+        "POST /api/events/view": {
+          "count": 1,
+          "maxBytes": 0
         },
         "POST /api/events/alive": {
           "count": 1,
@@ -2276,7 +2324,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -2288,7 +2336,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2312,7 +2360,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2347,6 +2395,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2463,7 +2515,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -2475,7 +2527,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 5,
@@ -2499,7 +2551,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2534,6 +2586,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0
@@ -2605,7 +2661,7 @@
         },
         "GET /api/whoami": {
           "count": 1,
-          "maxBytes": 135
+          "maxBytes": 120
         },
         "GET /api/chats": {
           "count": 1,
@@ -2617,7 +2673,7 @@
         },
         "GET /api/settings": {
           "count": 1,
-          "maxBytes": 2096
+          "maxBytes": 2318
         },
         "POST /api/events/view": {
           "count": 4,
@@ -2641,7 +2697,7 @@
         },
         "GET /api/engine": {
           "count": 1,
-          "maxBytes": 348
+          "maxBytes": 322
         },
         "GET /api/config-template": {
           "count": 1,
@@ -2676,6 +2732,10 @@
     },
     "rest": {
       "routes": {
+        "GET /api/conditions": {
+          "count": 1,
+          "maxBytes": 17
+        },
         "POST /api/events/view": {
           "count": 1,
           "maxBytes": 0

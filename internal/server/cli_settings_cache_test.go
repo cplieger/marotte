@@ -14,6 +14,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/cplieger/marotte/internal/settings"
 )
 
 // kiroSettingsStore is a kiro-cli whose settings live in memory, answering as the pinned 3.5.0
@@ -126,7 +128,7 @@ func (f *kiroSettingsStore) RunStdoutCapped(ctx context.Context, _ int, args ...
 }
 
 func newSettingsServer(f *kiroSettingsStore) *Server {
-	return &Server{cliRunner: f, cliTimeouts: defaultCLITimeouts()}
+	return &Server{cliRunner: f, cliTimeouts: defaultCLITimeouts(), settings: settings.InMemory(settings.AgentDirs{})}
 }
 
 func readSettingsFrom(t *testing.T, s *Server, query string) map[string]string {

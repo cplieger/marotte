@@ -1,5 +1,6 @@
 // The one line below the title bar, in every view, for what holds for the whole page: the server cannot be reached, or
-// it is another one now and the page has to load anew. In both what the page shows has stopped.
+// it is another one now and the page has to load anew. In both what the page shows has stopped. While neither holds, it
+// has room for a standing question (setStanding).
 
 import { byId, maybeEl } from "./dom.js";
 import { formatClock, formatDateClock } from "./locale-time.js";
@@ -18,13 +19,48 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /** The page has to load anew, so the stream's state says nothing any more. */
 let ended = false;
 
-function show(text: string, button: string, onClick: () => void): void {
+interface LineButton {
+  readonly label: string;
+  readonly onClick: () => void;
+}
+
+/** What the line says while the server answers. */
+let standing: { readonly text: string; readonly buttons: readonly LineButton[] } | null = null;
+/** The line tells a loss, which goes before what stands. */
+let offline = false;
+
+function show(text: string, buttons: readonly LineButton[]): void {
   byId("page-line").hidden = false;
-  const btn = byId("page-line-btn");
-  btn.textContent = button;
-  btn.onclick = onClick;
+  for (const [i, id] of ["page-line-btn", "page-line-second"].entries()) {
+    const button = buttons[i];
+    const btn = byId(id);
+    btn.hidden = button === undefined;
+    btn.textContent = button?.label ?? "";
+    btn.onclick = button?.onClick ?? null;
+  }
   // Last: a live region tells only what changes while it is on the page.
-  byId("page-line-text").textContent = text;
+  const line = byId("page-line-text");
+  if (line.textContent !== text) {
+    line.textContent = text;
+  }
+}
+
+/** Show what stands, or nothing. */
+function rest(): void {
+  if (standing !== null) {
+    show(standing.text, standing.buttons);
+    return;
+  }
+  byId("page-line").hidden = true;
+  byId("page-line-text").textContent = "";
+}
+
+/** Ask something in every view until null takes it back. A loss, or that the page has to load anew, is told instead. */
+export function setStanding(text: string | null, buttons: readonly LineButton[] = []): void {
+  standing = text === null ? null : { text, buttons };
+  if (!offline && !ended) {
+    rest();
+  }
 }
 
 function offlineText(): string {
@@ -40,7 +76,8 @@ function wait(): void {
   clearTimeout(timer);
   if (!connected && !ended && !document.hidden) {
     timer = setTimeout(() => {
-      show(offlineText(), "Try again", reconnectStream);
+      offline = true;
+      show(offlineText(), [{ label: "Try again", onClick: reconnectStream }]);
     }, TOLD_AFTER_MS);
   }
 }
@@ -54,8 +91,8 @@ export function noteStream(status: ConnectionStatus): void {
   }
   if (connected) {
     clearTimeout(timer);
-    byId("page-line").hidden = true;
-    byId("page-line-text").textContent = "";
+    offline = false;
+    rest();
   } else if (was) {
     upUntil = Date.now();
     wait();
@@ -66,7 +103,7 @@ export function noteStream(status: ConnectionStatus): void {
 export function sayReload(text: string, reload: () => void): void {
   ended = true;
   clearTimeout(timer);
-  show(text, "Reload", reload);
+  show(text, [{ label: "Reload", onClick: reload }]);
 }
 
 // deadset:ignore DS1102 -- test seam: forgets the stream's state, its timer and that the page has ended
@@ -75,6 +112,8 @@ export function _resetForTest(): void {
   connected = false;
   upUntil = null;
   ended = false;
+  offline = false;
+  standing = null;
   const line = maybeEl("page-line");
   if (line !== null) {
     line.hidden = true;

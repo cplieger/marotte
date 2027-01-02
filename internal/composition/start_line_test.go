@@ -1,15 +1,18 @@
 package composition
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/cplieger/go/core/slogx/capture"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/logctl"
+	"github.com/cplieger/marotte/internal/store"
 	"github.com/cplieger/marotte/internal/version"
 )
 
@@ -42,36 +45,50 @@ func TestBuild_ARefusedStartSaysItsVersionFirst(t *testing.T) {
 	}
 }
 
-// A start whose folders another marotte holds ends right after the level is set, which is all this needs of one.
 func TestBuild_TakesTheDebugLevelFromTheSettings(t *testing.T) {
 	for _, tc := range []struct {
-		name, stored string
-		want         bool
+		name, general string
+		want          bool
 	}{
-		{name: "on", stored: `{"debug_logs":true}`, want: true},
-		{name: "off", stored: `{"debug_logs":false}`},
-		{name: "not stored", stored: `{}`},
-		{name: "not readable", stored: `{"debug_logs":`},
+		{name: "on", general: `{"debug_logs":true}`, want: true},
+		{name: "off", general: `{"debug_logs":false}`},
+		{name: "not stored"},
+		{name: "not readable", general: `{"debug_logs":`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := stampConfig(t)
-			if err := os.WriteFile(filepath.Join(cfg.ConfigDir, "config.json"), []byte(tc.stored), 0o600); err != nil {
-				t.Fatal(err)
+			if tc.general != "" {
+				storeSection(t, cfg.ConfigDir, "app", tc.general)
 			}
-			held, err := claimFolders(cfg)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer runtime.KeepAlive(held)
 			logctl.SetDebug(!tc.want)
 			t.Cleanup(func() { logctl.SetDebug(false) })
 
-			if _, err := Build(t.Context(), cfg, nil); err == nil || !strings.Contains(err.Error(), "refusing to start") {
-				t.Fatalf("Build over held folders = %v, want a refusal", err)
+			app, err := Build(t.Context(), cfg, fstest.MapFS{"static/index.html": {Data: []byte("x")}})
+			if err != nil {
+				t.Fatal(err)
 			}
+			defer app.Shutdown()
 			if got := logctl.Debug(); got != tc.want {
-				t.Errorf("debug after a start with %s = %v, want %v", tc.stored, got, tc.want)
+				t.Errorf("debug after a start with %s = %v, want %v", tc.general, got, tc.want)
 			}
 		})
+	}
+}
+
+// storeSection puts a section into the marotte.db of configDir, making both, as an earlier start left it.
+func storeSection(t *testing.T, configDir, section, body string) {
+	t.Helper()
+	db, err := store.Open(t.Context(), configDir, "test", setupParts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Setup().Save(t.Context(), func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `insert or replace into settings_sections values(?, ?, 'tag', '', '', 'x', 1, null)`, section, body)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
 	}
 }

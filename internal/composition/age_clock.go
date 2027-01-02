@@ -2,21 +2,31 @@ package composition
 
 import (
 	"context"
-	"encoding/json"
+	"database/sql"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
-	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/go/sqlitestore"
 )
 
+// agePart is the table of the clock in marotte.db: one row, times in Unix ms, wait_until 0 for none. A step a released
+// version has gone through is never edited.
+var agePart = sqlitestore.Part{
+	Name: "retention",
+	Steps: []sqlitestore.Step{{SQL: `
+create table retention_clock (
+  one        integer primary key check (one = 1),
+  last_look  integer not null,
+  wait_until integer not null
+) strict;
+`}},
+}
+
 const (
-	ageClockFile = "retention.json"
 	// clockGap is the pause between two looks after which the clock is not trusted with a deletion at once: marotte looks
 	// at least once an hour, so either it was off or the clock was moved.
-	clockGap = 48 * time.Hour
+	clockGap = 24 * time.Hour // as long as the day after a yes, or a sleeping machine would use that up
 	// clockWait is how long nothing goes by age then.
 	clockWait = 24 * time.Hour
 	// clockSave is how old the saved look may be.
@@ -24,10 +34,7 @@ const (
 )
 
 // clockLook is when marotte last looked at the clock, and until when nothing goes by age.
-type clockLook struct {
-	Last  time.Time `json:"last_look"`
-	Until time.Time `json:"wait_until,omitzero"`
-}
+type clockLook struct{ Last, Until time.Time }
 
 // next is the look at now after l. A pause right after a wait does not begin the next one, or a machine that sleeps for
 // days at a time would never delete anything; a wait that ends more than clockWait ahead was begun on a wrong clock.
@@ -41,22 +48,35 @@ func (l clockLook) next(now time.Time) clockLook {
 	return clockLook{Last: now}
 }
 
+// setupFile is marotte.db as the store has it.
+type setupFile interface {
+	Read(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
+	Save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error
+}
+
 // ageClock keeps what goes by age from going early after a long pause or a jump of the server's clock.
 type ageClock struct {
-	path        string
+	file        setupFile
 	look, saved clockLook
 	mu          sync.Mutex
 }
 
-// newAgeClock reads the last look from configDir; without one the first look begins a wait.
-func newAgeClock(configDir string) *ageClock {
-	c := &ageClock{path: filepath.Join(configDir, ageClockFile)}
-	data, err := os.ReadFile(c.path)
-	if err == nil {
-		err = json.Unmarshal(data, &c.saved)
-	}
-	if err != nil && !os.IsNotExist(err) {
-		slog.Warn("retention: the last look at the clock could not be read", "error", err)
+// newAgeClock reads the last look from f, which has agePart; without one the first look begins a wait.
+func newAgeClock(ctx context.Context, f setupFile) *ageClock {
+	c := &ageClock{file: f}
+	err := f.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) (err error) {
+		c.saved, _, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (l clockLook, err error) {
+			var last, until int64
+			err = rs.Scan(&last, &until)
+			if l.Last = time.UnixMilli(last); until != 0 {
+				l.Until = time.UnixMilli(until)
+			}
+			return l, err
+		}, `select last_look, wait_until from retention_clock`)
+		return err
+	})
+	if err != nil {
+		slog.Warn("retention: the last look at the clock could not be read, so nothing is deleted by age for a day", "error", err)
 		c.saved = clockLook{}
 	}
 	c.look = c.saved
@@ -81,12 +101,18 @@ func (c *ageClock) waits(ctx context.Context, now time.Time) bool {
 }
 
 func (c *ageClock) save(ctx context.Context) {
-	data, err := json.Marshal(c.look)
-	if err == nil {
-		_, err = filesafe.WriteFile(ctx, c.path, data, filesafe.WithMode(0o600))
+	until := int64(0)
+	if !c.look.Until.IsZero() {
+		until = c.look.Until.UnixMilli()
 	}
+	err := c.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+insert into retention_clock(one, last_look, wait_until) values(1, ?, ?)
+on conflict(one) do update set last_look = excluded.last_look, wait_until = excluded.wait_until`, c.look.Last.UnixMilli(), until)
+		return err
+	})
 	if err != nil {
-		slog.Warn("retention: the look at the clock could not be saved, so the next start waits a day", "error", err)
+		slog.Warn("retention: the look at the clock could not be saved", "error", err)
 		return
 	}
 	c.saved = c.look

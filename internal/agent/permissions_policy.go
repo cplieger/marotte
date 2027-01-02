@@ -161,7 +161,7 @@ func parseExplain(raw json.RawMessage) (*marotte.PolicyExplainResult, error) {
 func (st *Settings) PresetStores(ctx context.Context) ([]policyfile.PresetStore, error) {
 	cctx, cancel := st.engine.stallAware(ctx, presetStoresTimeout)
 	defer cancel()
-	raw, err := st.engine.presetStoresRaw(cctx, st.sessionRoots(ctx))
+	raw, err := st.engine.presetStoresRaw(cctx, st.sessionRoots())
 	if err != nil {
 		return nil, err
 	}

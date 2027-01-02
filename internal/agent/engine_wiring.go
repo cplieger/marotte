@@ -19,9 +19,10 @@ import (
 // engineHooks binds the engine owner to the runtime.
 func (rt *Runtime) engineHooks() engineHooks {
 	return engineHooks{
-		resolve: rt.resolveEngine,
-		spawned: rt.signin.engineSpawned,
-		trust:   rt.trustHook,
+		confirmed: rt.lifecycle.settings.WhenStarted(),
+		resolve:   rt.resolveEngine,
+		spawned:   rt.signin.engineSpawned,
+		trust:     rt.trustHook,
 		options: func(gen uint64) []bridge.Option {
 			return []bridge.Option{
 				bridge.WithGeneration(gen),
@@ -35,20 +36,15 @@ func (rt *Runtime) engineHooks() engineHooks {
 				}),
 			}
 		},
-		attach:    rt.attachEngineLane,
-		interrupt: rt.snapshotInterrupted,
-		claim:     rt.claimInterrupt,
-		resume:    rt.resumeInterrupted,
-		busy:      rt.engineBusy,
-		publish:   rt.publishEngineStatus,
-		ready:     rt.onEngineReady,
-		ended:     rt.onEngineEnded,
-		exit:      rt.onEngineExit,
-		configReadable: func(ctx context.Context) bool {
-			_, src := rt.configDocument(ctx)
-			return src == fromDocument
-		},
-		configHeld: rt.configDoc.held,
+		attach:     rt.attachEngineLane,
+		interrupt:  rt.snapshotInterrupted,
+		claim:      rt.claimInterrupt,
+		resume:     rt.resumeInterrupted,
+		busy:       rt.engineBusy,
+		publish:    rt.publishEngineStatus,
+		ready:      rt.onEngineReady,
+		ended:      rt.onEngineEnded,
+		exit:       rt.onEngineExit,
 		passClosed: func(id marotte.SessionID) { rt.reapSessions([]string{string(id)}) },
 	}
 }
@@ -286,7 +282,7 @@ func (rt *Runtime) onEngineEnded(gen uint64) {
 // included: its sign-in secrets, its code index statuses and its Kiro notices. A frame of gen a lane still holds is
 // refused when it is handled.
 func (rt *Runtime) onEngineExit(gen uint64) {
-	rt.inbound.secrets.EndGeneration(gen)
+	rt.inbound.secrets.Load().EndGeneration(gen)
 	rt.codeIndex.retire(gen + 1)
 	rt.retireKiroNotices(gen)
 }

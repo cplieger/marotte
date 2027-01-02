@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/go/sse/v3"
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/signin"
 	"github.com/cplieger/marotte/internal/testsupport"
@@ -60,7 +59,7 @@ type healthHub struct {
 func newHealthHub(t *testing.T, opts ...Option) *healthHub {
 	t.Helper()
 	b := newGateBackend()
-	vault := openVault(t, filemodetest.NewDisk(), b)
+	vault := openVault(t, noSignInDB(t), b)
 	p := &healthPush{}
 	h, cs, _ := newTestHub(t, append([]Option{WithSignIn(vault, gateBackendID), WithPush(p)}, opts...)...)
 	t.Cleanup(func() { shutdownHub(t, h) })
@@ -518,7 +517,7 @@ func TestSignInHealth_OnePushPerEpisode(t *testing.T) {
 func TestSignInHealth_APIKeyReadsOnlyEngineRefusals(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := newHealthHub(t, WithAPIKey(true))
+		s := newHealthHub(t, withAPIKey(t))
 		if got := s.h.SignInHealth().State; got != marotte.SignInOK {
 			t.Errorf("state with an API key = %q, want ok", got)
 		}
@@ -540,8 +539,8 @@ func TestSignInHealth_APIKeyReadsOnlyEngineRefusals(t *testing.T) {
 		if got := s.h.SignInHealth(); got.State != marotte.SignInSignedOut || got.Cause != marotte.SignInCauseAPIKeyRefused {
 			t.Errorf("health after an engine refusal = %s/%s, want signed_out/api_key_refused", got.State, got.Cause)
 		}
-		if p := s.push.signInPushes(); len(p) != 1 || !strings.Contains(p[0].Body, "KIRO_API_KEY") {
-			t.Errorf("sign-in pushes = %+v, want one naming the KIRO_API_KEY to replace", p)
+		if p := s.push.signInPushes(); len(p) != 1 || !strings.Contains(p[0].Body, "API key") {
+			t.Errorf("sign-in pushes = %+v, want one naming the API key to replace", p)
 		}
 		s.h.NoteEngineAccepted()
 		synctest.Wait()
@@ -556,7 +555,7 @@ func TestSignInHealth_TheGaugeFollowsTheLastMove_Concurrent(t *testing.T) {
 	if !testsupport.Alone(t) {
 		return
 	}
-	s := newHealthHub(t, WithAPIKey(true))
+	s := newHealthHub(t, withAPIKey(t))
 	for round := range 200 {
 		var wg sync.WaitGroup
 		for i := range 16 {

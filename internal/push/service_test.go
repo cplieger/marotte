@@ -2,20 +2,19 @@ package push
 
 import (
 	"encoding/base64"
+	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/cplieger/go/core/slogx/capture"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 func TestNew_GeneratesKeys(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 
 	if s.publicKey() == "" {
 		t.Fatal("public key is empty")
@@ -34,7 +33,7 @@ func TestNew_GeneratesKeys(t *testing.T) {
 
 // TestNew_ClientTimeout pins New's client timeout; pushClientTimeout owns why it is 15 s.
 func TestNew_ClientTimeout(t *testing.T) {
-	s := New(t.Context(), t.TempDir(), testSubject)
+	s := newService(t.Context(), t)
 	defer s.Close()
 
 	if s.client.Timeout != 15*time.Second {
@@ -43,8 +42,7 @@ func TestNew_ClientTimeout(t *testing.T) {
 }
 
 func TestSubscribeUnsubscribe(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	defer s.Close()
 
 	sub := marotte.PushSubscription{Endpoint: "https://push.example.com/1"}
@@ -56,15 +54,14 @@ func TestSubscribeUnsubscribe(t *testing.T) {
 		t.Error("expected subscribers after subscribe")
 	}
 
-	s.unsubscribe("https://push.example.com/1")
+	s.forget("https://push.example.com/1")
 	if s.HasSubscribers() {
 		t.Error("expected no subscribers after unsubscribe")
 	}
 }
 
 func TestSubscribe_OverwritesDuplicate(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	defer s.Close()
 
 	sub1 := marotte.PushSubscription{Endpoint: "https://push.example.com/1"}
@@ -109,7 +106,7 @@ func TestSubscribe_HostLogging(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := New(t.Context(), t.TempDir(), testSubject)
+			s := newService(t.Context(), t)
 			defer s.Close() // drain writeLoop before TempDir cleanup
 
 			// Install capture AFTER New so its "push: ready" line is excluded.
@@ -134,38 +131,40 @@ func TestSubscribe_HostLogging(t *testing.T) {
 func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 	sub := marotte.PushSubscription{Endpoint: "https://fcm.googleapis.com/fcm/send/1"}
 	cases := []struct {
-		name    string
-		kind    marotte.PushKind
-		enable  bool
-		sub     bool
-		healthy bool
-		want    bool
+		name   string
+		kind   marotte.PushKind
+		enable bool
+		sub    bool
+		off    bool
+		want   bool
 	}{
-		{name: "EnabledWithASubscription", kind: marotte.PushKindPRStatus, enable: true, sub: true, healthy: true, want: true},
-		{name: "SubscriptionButKindOff", kind: marotte.PushKindPRStatus, enable: false, sub: true, healthy: true},
-		{name: "KindOnButNoSubscription", kind: marotte.PushKindPRStatus, enable: true, sub: false, healthy: true},
-		{name: "UnhealthyService", kind: marotte.PushKindPRStatus, enable: true, sub: true, healthy: false},
-		{name: "UnknownKind", kind: marotte.PushKind("not_a_kind"), enable: true, sub: true, healthy: true},
+		{name: "EnabledWithASubscription", kind: marotte.PushKindPRStatus, enable: true, sub: true, want: true},
+		{name: "SubscriptionButKindOff", kind: marotte.PushKindPRStatus, enable: false, sub: true},
+		{name: "KindOnButNoSubscription", kind: marotte.PushKindPRStatus, enable: true, sub: false},
+		{name: "PushIsOff", kind: marotte.PushKindPRStatus, enable: true, sub: true, off: true},
+		{name: "UnknownKind", kind: marotte.PushKind("not_a_kind"), enable: true, sub: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			s := New(t.Context(), t.TempDir(), testSubject)
+			s := newService(t.Context(), t)
 			defer s.Close()
 			s.SetPreferences(map[marotte.PushKind]bool{tc.kind: tc.enable})
 			if tc.sub {
 				s.Subscribe(sub)
 			}
 			s.mu.Lock()
-			s.healthy = tc.healthy
+			if tc.off {
+				s.vapid.Store(nil)
+			}
 			s.mu.Unlock()
 			if got := s.Wants(tc.kind); got != tc.want {
-				t.Errorf("Wants(%q) with enabled=%v subscribed=%v healthy=%v = %v, want %v",
-					tc.kind, tc.enable, tc.sub, tc.healthy, got, tc.want)
+				t.Errorf("Wants(%q) with enabled=%v subscribed=%v off=%v = %v, want %v",
+					tc.kind, tc.enable, tc.sub, tc.off, got, tc.want)
 			}
 		})
 	}
 	t.Run("DefaultPreferenceIsOffForPRStatus", func(t *testing.T) {
-		s := New(t.Context(), t.TempDir(), testSubject)
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.Subscribe(sub)
 		if s.Wants(marotte.PushKindPRStatus) {
@@ -173,11 +172,11 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 		}
 	})
 	t.Run("UnsubscribingClosesIt", func(t *testing.T) {
-		s := New(t.Context(), t.TempDir(), testSubject)
+		s := newService(t.Context(), t)
 		defer s.Close()
 		s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindPRStatus: true})
 		s.Subscribe(sub)
-		s.unsubscribe(sub.Endpoint)
+		s.forget(sub.Endpoint)
 		if s.Wants(marotte.PushKindPRStatus) {
 			t.Error("Wants(pr_status) after the last subscription left = true, want false")
 		}
@@ -185,8 +184,7 @@ func TestService_WantsNeedsKindEnabledAndASubscription(t *testing.T) {
 }
 
 func TestSetPreferences(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 
 	s.mu.Lock()
 	if !s.prefs[marotte.PushKindAgentFinished] || !s.prefs[marotte.PushKindPermission] {
@@ -211,49 +209,10 @@ func TestSetPreferences(t *testing.T) {
 	s.mu.Unlock()
 }
 
-func TestLoadPreferences(t *testing.T) {
-	tests := []struct {
-		name     string
-		settings string // empty means no file written
-		wantAF   bool
-		wantPN   bool
-	}{
-		{"MissingFileKeepsDefaults", "", true, true},
-		{"MalformedJSONFallsBackToDefaults", `{not json`, true, true},
-		{"PartialJSONOnlyAgentFinished", `{"notify_agent_finished":false}`, false, true},
-		{"EmptyObjectKeepsDefaults", `{}`, true, true},
-		// The permission kind has no settings key, so a notify_permission value is read by nothing.
-		{"StaleNotifyPermissionIsIgnored", `{"notify_permission":false}`, true, true},
-		{"StaleKeyDoesNotBleedIntoAgentFinished", `{"notify_agent_finished":false,"notify_permission":false}`, false, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if tt.settings != "" {
-				if err := os.WriteFile(filepath.Join(dir, "config.json"),
-					[]byte(tt.settings), 0o644); err != nil {
-					t.Fatalf("write settings: %v", err)
-				}
-			}
-
-			s := New(t.Context(), dir, "mailto:test@example.com")
-
-			s.mu.Lock()
-			af, pn := s.prefs[marotte.PushKindAgentFinished], s.prefs[marotte.PushKindPermission]
-			s.mu.Unlock()
-			if af != tt.wantAF || pn != tt.wantPN {
-				t.Errorf("agentFinished=%v permissionNeeded=%v, want %v %v",
-					af, pn, tt.wantAF, tt.wantPN)
-			}
-		})
-	}
-}
-
 // TestClose_CancelsInternalContext verifies Close cancels the service's
 // internal context.
 func TestClose_CancelsInternalContext(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 
 	select {
 	case <-s.lifetime.Done():
@@ -272,76 +231,75 @@ func TestClose_CancelsInternalContext(t *testing.T) {
 
 // TestClose_IsIdempotent verifies a second Close does not panic.
 func TestClose_IsIdempotent(t *testing.T) {
-	dir := t.TempDir()
-	s := New(t.Context(), dir, "mailto:test@example.com")
+	s := newService(t.Context(), t)
 	s.Close()
 	s.Close()
 }
 
-func TestResolvePreferences_ResolvesEveryKeyedKindAgainstItsOwnDefault(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		body string
-		want map[marotte.PushKind]bool
-	}{
-		{
-			name: "no_file_takes_each_registry_default",
-			want: map[marotte.PushKind]bool{
-				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
-				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: true,
-				marotte.PushKindSignIn: true, marotte.PushKindBotRule: false,
-				marotte.PushKindBotSetup: true,
-			},
-		},
-		{
-			name: "each_stored_toggle_moves_only_its_kind",
-			body: `{"notify_run_outcome":false,"notify_pr_status":true,"notify_sign_in":false,"notify_bot_rule":true}`,
-			want: map[marotte.PushKind]bool{
-				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
-				marotte.PushKindPRStatus: true, marotte.PushKindRunOutcome: false,
-				marotte.PushKindSignIn: false, marotte.PushKindBotRule: true,
-				marotte.PushKindBotSetup: true,
-			},
-		},
-		{
-			name: "a_malformed_toggle_takes_its_kind_default",
-			body: `{"notify_agent_finished":"nonsense","notify_pr_status":"nonsense","notify_bot_rule":"nonsense"}`,
-			want: map[marotte.PushKind]bool{
-				marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true,
-				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: true,
-				marotte.PushKindSignIn: true, marotte.PushKindBotRule: false,
-				marotte.PushKindBotSetup: true,
-			},
-		},
-		{
-			name: "the_master_switch_off_silences_every_registered_kind",
-			body: `{"notifications_enabled":false,"notify_agent_finished":true,"notify_pr_status":true,"notify_bot_rule":true}`,
-			want: map[marotte.PushKind]bool{
-				marotte.PushKindAgentFinished: false, marotte.PushKindPermission: false,
-				marotte.PushKindPRStatus: false, marotte.PushKindRunOutcome: false,
-				marotte.PushKindSignIn: false, marotte.PushKindBotRule: false,
-				marotte.PushKindBotSetup: false,
-			},
-		},
+// A kind that is not in the registry is dropped before the wire, without a word. Only a permission ask may go without a
+// switch.
+func TestKinds_AreAllThereAndHaveTheirSwitch(t *testing.T) {
+	var got []string
+	for _, k := range Kinds() {
+		got = append(got, string(k.Kind))
+		if (k.On == nil) != (k.Kind == marotte.PushKindPermission) {
+			t.Errorf("%s: a switch of its own %v", k.Kind, k.On != nil)
+		}
+	}
+	want := marotte.PushKind("").Values()
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+}
+
+// A pull request's result and a Bot's automatic turn are off until they are chosen. A permission ask has no switch of
+// its own, since the turn waits for its answer. Each other kind moves with its own switch alone.
+func TestResolvePreferences(t *testing.T) {
+	defaults := map[marotte.PushKind]bool{
+		marotte.PushKindAgentFinished: true, marotte.PushKindPermission: true, marotte.PushKindRunOutcome: true,
+		marotte.PushKindSignIn: true, marotte.PushKindPRStatus: false, marotte.PushKindBotRule: false,
+		marotte.PushKindBotSetup: true,
+	}
+	for key, kind := range map[string]marotte.PushKind{
+		"": "", "notify_agent_finished": marotte.PushKindAgentFinished, "notify_run_outcome": marotte.PushKindRunOutcome,
+		"notify_sign_in": marotte.PushKindSignIn, "notify_pr_status": marotte.PushKindPRStatus, "notify_bot_rule": marotte.PushKindBotRule,
+		"notify_bot_setup": marotte.PushKindBotSetup,
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			d, _, err := settings.Read(t.Context(), seedConfig(t, tc.body))
-			if err != nil {
-				t.Fatalf("Setup: read %q: %v", tc.body, err)
-			}
-			got := ResolvePreferences(d)
-			if !maps.Equal(got, tc.want) {
-				t.Errorf("ResolvePreferences over %q = %v, want %v", tc.body, got, tc.want)
-			}
-			if len(got) != len(Kinds()) {
-				t.Errorf("ResolvePreferences carries %d kinds, want the registry's %d", len(got), len(Kinds()))
-			}
-		})
+		want, body := maps.Clone(defaults), `{"notifications_enabled": true}`
+		if key != "" {
+			want[kind] = !want[kind]
+			body = fmt.Sprintf(`{"notifications_enabled": true, %q: %v}`, key, want[kind])
+		}
+		if got := ResolvePreferences(testsupport.Settings(t, body).Now()); !maps.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", body, got, want)
+		}
+	}
+	for kind, on := range ResolvePreferences(testsupport.Settings(t, `{"notify_pr_status": true}`).Now()) {
+		if on {
+			t.Errorf("%s is on while notifications are off", kind)
+		}
+	}
+}
+
+func TestWants_FollowsTheSwitchOfTheKind(t *testing.T) {
+	s := newService(t.Context(), t)
+	defer s.Close()
+	if err := s.Subscribe(marotte.PushSubscription{Endpoint: chromeDevice}); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{true, false, true} {
+		s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindBotRule: on})
+		if s.Wants(marotte.PushKindBotRule) != on {
+			t.Errorf("Wants = %v with the switch %v", !on, on)
+		}
 	}
 }
 
 func TestPreferences_ReportsTheTogglesInForceAsACopy(t *testing.T) {
-	s := New(t.Context(), seedConfig(t, `{"notify_pr_status":true}`), "mailto:test@example.com")
+	s := newService(t.Context(), t)
+	s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindPRStatus: true})
 	t.Cleanup(s.Close)
 	s.SetPreferences(map[marotte.PushKind]bool{marotte.PushKindRunOutcome: false})
 

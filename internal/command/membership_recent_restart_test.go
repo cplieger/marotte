@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 )
 
 func TestRecent_TheWindowRunsOnAcrossARestart(t *testing.T) {
@@ -31,7 +30,7 @@ func TestRecent_TheWindowRunsOnAcrossARestart(t *testing.T) {
 			t.Fatalf("Setup: Recent() before the restart = %v, want [c-b c-a]", refsOf(before))
 		}
 
-		time.Sleep(settings.DefaultHistoryWindow - 2*time.Hour)
+		time.Sleep(testHistoryWindow - 2*time.Hour)
 		mem, st, bus := newTabbedMembership(t, store)
 		if got := st.Recent(); !slices.Equal(got, before) {
 			t.Fatalf("Recent() after the restart = %+v, want the previous boot's %+v", got, before)
@@ -89,7 +88,7 @@ func TestRecent_ARestartPastTheWindowLoadsNothing(t *testing.T) {
 			t.Fatalf("Setup: Recent() before the restart = %v, want [c-a]", got)
 		}
 
-		time.Sleep(settings.DefaultHistoryWindow)
+		time.Sleep(testHistoryWindow)
 		_, st, _ := newTabbedMembership(t, store)
 		if got := st.Recent(); len(got) != 0 {
 			t.Errorf("Recent() after a restart past the window = %+v, want empty", got)

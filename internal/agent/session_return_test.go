@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
+	"github.com/cplieger/marotte/internal/signin"
 )
 
 // KAS lets only a run's launching session drive it, so a chat that left that session while the run was still going
@@ -464,7 +464,7 @@ func TestEnsureResident_ARetryWhoseReloadAHoldDefersStillSpendsIt(t *testing.T) 
 func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T) {
 	t.Parallel()
 	b := newGateBackend()
-	vault := openVault(t, filemodetest.NewDisk(), b)
+	vault := openVault(t, noSignInDB(t), b)
 	h, _, br := returnHub(t, WithSignIn(vault, gateBackendID), fastGateRetries())
 	leaseLaunched(t, h, "wf_2", launchedSession)
 	br.setCallResult(methodKiroWorkflowList, kasRuns(t,
@@ -494,7 +494,10 @@ func TestSignInGate_TheReleaseOfHeldRunsTriesARefusedReturnOnceMore(t *testing.T
 	var tries atomic.Int32
 	onReleaseTry(t, h, func(resumeOutcome) { tries.Add(1) })
 
-	(&gateRun{h: h, br: br, vault: vault, b: b}).signIn(t)
+	// Not gateRun.signIn, which opens the gate itself, before the vault has told marotte to reload the chats.
+	if _, err := vault.StartSignIn(t.Context(), gateBackendID, signin.FlowParams{Flow: signin.FlowDevice}); err != nil {
+		t.Fatal(err)
+	}
 	waitUntil(t, "every try of both releases", func() bool { return tries.Load() >= 2*maxReleaseAttempts })
 	time.Sleep(quietWindow)
 

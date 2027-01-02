@@ -1,6 +1,6 @@
 // Package filebrowse serves the browser's file surface: browsing, reading, editing, uploading and
 // downloading. The browsable surface is an ALLOW-LIST of granted roots (/workspace, /config,
-// uploads, plus MAROTTE_BROWSE_ROOTS grants and the WithLiveRoots list), each kernel-confined
+// uploads, plus the WithLiveRoots list), each kernel-confined
 // through its own os.Root; a sensitive-path list additionally blocks the credential and state
 // files inside /config. URLs are container-absolute paths, and "/" lists the mounts.
 // Every route that takes a path runs it through resolveOrForbid, or resolveEntry for an action on
@@ -95,8 +95,7 @@ type Option func(*Handler)
 // answers the bytes it wrote once they are on disk: the save's answer ends only when Replace
 // returns, so a slow after-write effect goes to the owner's own worker. A file there whose bytes
 // the owner cannot read refuses a checked save with the read's error, unseen by check. A
-// SaveRefusalError answers 400 with its text, an apicaller.RefusalError 403 owner_only, and check's own error the stale
-// 409. ctx carries apicaller.Context, so apicaller.ProgramIn tells a program's save.
+// SaveRefusalError answers 400 with its text, and check's own error the stale 409.
 type Owner interface {
 	Replace(ctx context.Context, content []byte, check func(current []byte) error) (written []byte, err error)
 }
@@ -168,7 +167,7 @@ func (h *Handler) ownedAtOrAbove(abs string) string {
 
 // Root is one directory the file browser mounts. Label names it in a message about it, in place
 // of Dir, which is operator-supplied and must not reach the log: "KIRO_WORK_DIR" or
-// "MAROTTE_BROWSE_ROOTS entry 3", naming the setting and its position.
+// "browse_roots entry 3", naming the setting and its position.
 type Root struct {
 	Dir   string
 	Label string

@@ -185,6 +185,18 @@ func TestExec_RunsTheShellLowered(t *testing.T) {
 	}
 }
 
+func TestExec_TheCommandHasNoAPIKey(t *testing.T) {
+	cmd := exec.Command(agentShellLink(t), "-c", "env")
+	cmd.Env = append(os.Environ(), "KIRO_API_KEY=made-up-key", "KIRO_API_KEY_NAME=kept")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "made-up-key") || !strings.Contains(string(out), "KIRO_API_KEY_NAME=kept") {
+		t.Errorf("the command's environment = %q, want it without the key alone", out)
+	}
+}
+
 // tmux and login start $SHELL with "-bash" as argv[0], which must reach the launcher and then bash as a login shell.
 func TestExec_KeepsALoginShell(t *testing.T) {
 	cmd := exec.Command(agentShellLink(t), "-c", `shopt -q login_shell && echo login`)

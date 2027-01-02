@@ -47,12 +47,12 @@ describe("openConfigFile", () => {
   it("opens nothing and says why while the config directory is unknown", async () => {
     vi.mocked(configFilePath).mockResolvedValue(null);
 
-    await openConfigFile("config.json");
+    await openConfigFile("tools.json");
 
     expect(openEditorView).not.toHaveBeenCalled();
     expect(vi.mocked(toastError).mock.calls).toEqual([
       [
-        "Could not open config.json: the server did not say where its config directory is. Try again.",
+        "Could not open tools.json: the server did not say where its config directory is. Try again.",
       ],
     ]);
   });

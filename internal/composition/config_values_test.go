@@ -33,15 +33,6 @@ func assertNone(t *testing.T, what, out string, forbidden ...string) {
 	}
 }
 
-func TestBrowseRoots_ReportsRejectedEntriesByPosition(t *testing.T) {
-	logs := captureDefaultLogger(t)
-	roots := browseRoots("/work", "/config", "/srv/a:rel-"+marker+"::/"+"/../"+":/srv/b")
-	if len(roots) != 5 {
-		t.Errorf("browseRoots() = %v, want the three mounts and two grants", roots)
-	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS", `"rejected":"2 (not absolute), 4 (root grant defeats the allow-list)"`)
-}
-
 func TestAbsDir_DoesNotLogTheValue(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -123,13 +114,13 @@ func TestValidateConfig_RefusalsOmitTheValues(t *testing.T) {
 	}{
 		{
 			"a missing workspace",
-			Config{ConfigDir: config, WorkDir: filepath.Join(base, "work-"+marker)},
-			[]string{"KIRO_WORK_DIR", "no such file or directory"},
+			Config{ConfigDir: config, WorkDir: "/work-" + marker},
+			[]string{"KIRO_WORK_DIR", "no such file or directory", "not mounted"},
 		},
 		{
 			"a missing config folder",
-			Config{ConfigDir: filepath.Join(base, "gone-"+marker), WorkDir: base},
-			[]string{"KIRO_CONFIG_DIR", "no such file or directory"},
+			Config{ConfigDir: "/gone-" + marker, WorkDir: base},
+			[]string{"KIRO_CONFIG_DIR", "no such file or directory", "not mounted"},
 		},
 		{
 			"a workspace that holds the config folder",
@@ -147,13 +138,13 @@ func TestValidateConfig_RefusalsOmitTheValues(t *testing.T) {
 	}
 }
 
-func TestBrowseRoots_UnopenableEntryIsNamedByItsPosition(t *testing.T) {
-	logs := captureDefaultLogger(t)
-	roots := browseRoots(t.TempDir(), t.TempDir(), ":rel:/missing-"+marker)
-	if _, err := filebrowse.New(filebrowse.Sensitive{}, roots); err != nil {
-		t.Fatalf("filebrowse.New() error = %v, want the standard mounts opened", err)
+// A folder that nobody mounted is the first thing that goes wrong, so the line says which and what to write.
+func TestValidateConfig_NamesAFolderThatIsNotMounted(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "config")
+	err := validateConfig(t.Context(), &Config{ConfigDir: gone, WorkDir: "/workspace-of-no-one"})
+	if want := `KIRO_CONFIG_DIR: no such file or directory: ` + gone + ` is not mounted. Add this line to compose.yaml, under volumes: - "/opt/appdata/marotte/config:` + gone + `"`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("validateConfig = %v, want %q", err, want)
 	}
-	assertValueFree(t, "logs", logs.String(), "MAROTTE_BROWSE_ROOTS entry 3: lstat: no such file or directory")
 }
 
 func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {
@@ -164,9 +155,6 @@ func TestAdditionalDirRoots_LabelsEachByItsStoredPosition(t *testing.T) {
 	}
 	if len(roots) != len(want) || roots[0] != want[0] || roots[1] != want[1] {
 		t.Errorf("additionalDirRoots() = %v, want %v", roots, want)
-	}
-	if got := additionalDirRoots([]string{"/srv/b"}, []int{1}, os.ErrPermission); got != nil {
-		t.Errorf("additionalDirRoots() with a read error = %v, want nil", got)
 	}
 }
 

@@ -227,9 +227,8 @@
 }
 
 /* The message takes the row's slack, which is what pushes the action to the end.
-   Deliberately NOT `.banner-msg`'s ellipsis: a banner states a condition in one
-   line, while a toast's text carries the server's own reason, so it wraps rather
-   than hiding the half that says what went wrong. */
+   A toast's text carries the server's own reason, so it wraps rather than hiding
+   the half that says what went wrong. */
 .uip-toast-msg {
   flex: 1;
   min-width: 0;
@@ -381,6 +380,11 @@
   color: var(--c-text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.uip-ask > .uip-ask-details {
+  margin-block: var(--sp-3) 0;
+  font-size: var(--fs-sm);
 }
 
 /* A question whose title says everything has no body. */

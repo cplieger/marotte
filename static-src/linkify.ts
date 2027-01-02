@@ -16,7 +16,7 @@ const CONFIG_ROOT = "/config";
 
 /**
  * Roots an absolute path must start under, the mounts `/api/file` can open, so `/etc/*.conf` in shell
- * output is not linked. An extra `MAROTTE_BROWSE_ROOTS` mount is
+ * output is not linked. A folder added to the file browser (browse_roots) is
  * missed, the safe direction.
  */
 function linkableRoots(): readonly string[] {

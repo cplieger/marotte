@@ -874,6 +874,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Why nobody is signed in can be a sentence. */
+[id="st-auth"] {
+  max-inline-size: 28ch;
+  white-space: normal;
+}
+
 /* Context popup: a taller card with labeled rows. Replaces the old
  * horizontal strip that was hard to scan. Each row is a label on the
  * left, value on the right, monospace-aligned. */

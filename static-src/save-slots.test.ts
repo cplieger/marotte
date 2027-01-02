@@ -19,6 +19,7 @@ const EXPECTED_KEYS = [
   "notify_pr_status",
   "notify_run_outcome",
   "notify_sign_in",
+  "vapid_subject",
   // Chat and run retention — one value, two controls, so one slot on the section title
   "chat_retention_days",
   // Its step-log prune switch (settings.ts panelSwitches)
@@ -69,6 +70,10 @@ const EXPECTED_KEYS = [
   "cloudformation_safety_check",
   "output_style",
   "terminal_command_timeout_ms",
+  "time_zone",
+  "backup_hour",
+  "backups_nightly",
+  "backups_by_hand",
   // Data sharing: marotte's content-collection switch and kiro-cli's telemetry
   "content_collection_enabled",
   "telemetry.enabled",
@@ -82,7 +87,11 @@ const EXPECTED_KEYS = [
   "agent_command_memory_mib",
   // Agent engine (workspace-trust.ts)
   "workspace_trust",
-  // Permissions
+  // Permissions, the text boxes of server-options.ts first, and the tool catalog beside the tools
+  "browse_roots",
+  "bridge_env",
+  "acp_args",
+  "tool_catalog_url",
   "supervised_default",
   "bot_auto_approve",
   "bots_by_agents_enabled",

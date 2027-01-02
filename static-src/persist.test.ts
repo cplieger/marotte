@@ -683,7 +683,7 @@ describe("settings reads in flight", () => {
     expect(answers, "no read follows a refusal no event explains").toHaveLength(1);
   });
 
-  it("takes a reset config.json's later epoch, and then refuses the old epoch's settings", async () => {
+  it("takes a restarted server's later epoch, and then refuses the old epoch's settings", async () => {
     noteSettingsEvent(v(5));
     const before = refreshSettings();
     await settle();
@@ -691,7 +691,7 @@ describe("settings reads in flight", () => {
     expect((await before)?.settings_revision).toBe(5);
 
     const load = loadSettings();
-    // config.json was replaced, so its next write started a later epoch at 1.
+    // The server was started again.
     noteSettingsEvent(v(1, 2));
     const refresh = refreshSettings();
     await settle();

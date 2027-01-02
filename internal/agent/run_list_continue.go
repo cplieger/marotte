@@ -14,6 +14,9 @@ var autoContinueDelays = [...]time.Duration{
 	time.Minute, 5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour,
 }
 
+// heldContinue is how soon a continue looks again whether a person has said yes.
+const heldContinue = 10 * time.Second
+
 // autoContinue reports marotte's continue of a chat turn that failed on a model throttle.
 func (e *runEntry) autoContinue() bool { return e.origin == marotte.RunFromThrottle }
 
@@ -34,6 +37,9 @@ func (l *runList) gateCheck(e *runEntry, f *orderFacts) (bool, time.Time) {
 	if e.auto != nil {
 		if due := l.queueContinue(e, f); f.now.Before(due) {
 			return false, due
+		}
+		if f.continueHeld != nil && f.continueHeld() {
+			return false, f.now.Add(heldContinue)
 		}
 	}
 	if f.gate == nil {

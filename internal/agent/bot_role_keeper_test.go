@@ -508,40 +508,25 @@ func TestBotRole_APromptWaitingOnACutReassertIsRefusedToBeSentAgain(t *testing.T
 	}
 }
 
-// TestBotRole_AFailedRoleRefusesPromptsUntilADoorResetsIt pins that a failed role lasts until the next door reset:
-// while a held config.json defers the reload the refusal marked, a prompt is refused unsent with the Bot's sentence and
-// no set_mode is retried; once config.json reads, the next prompt's door reloads the session and runs on the role.
-func TestBotRole_AFailedRoleRefusesPromptsUntilADoorResetsIt(t *testing.T) {
+// TestBotRole_AFailedRoleLastsUntilTheNextDoor pins that the prompt after a failed role reloads the session, asks its new
+// generation for the role and runs there, never on the session KAS refused it on.
+func TestBotRole_AFailedRoleLastsUntilTheNextDoor(t *testing.T) {
 	br := reporting(marotte.BotRoleID, marotte.DefaultModeID, "kiro_spec", marotte.BotRoleID)
 	br.setCallErr(marotte.MethodSetMode, context.DeadlineExceeded)
 	reload := reporting(marotte.BotRoleID, marotte.DefaultModeID, "kiro_spec", marotte.BotRoleID)
 	reload.chunksOnCall = map[string][]string{marotte.MethodPrompt: {"done"}}
 	h, cs := switchedBot(t, br, nil, reload)
 	waitForCalls(t, br, marotte.MethodSetMode, 1)
-	h.coord.configHeld = func() bool { return true }
 
 	runPrompt(t, h, cs, "c1", "m2")
 
-	if got := closesOf(t, logOf(t, cs, "c1"))[1].FailureReason; got != botRoleMessage {
-		t.Errorf("m2's turn_close failure_reason = %q, want %q", got, botRoleMessage)
-	}
-	if sessionClosed(br) {
-		t.Fatal("the session was reloaded while config.json did not read")
+	if !sessionClosed(br) {
+		t.Error("the session KAS refused the role on was kept")
 	}
 	if n := br.callCount(marotte.MethodPrompt); n != 1 {
 		t.Errorf("%d prompts reached the session off its role, want only m1", n)
 	}
-	if got := setModeParams(br); len(got) != 1 {
-		t.Errorf("session/set_mode modeIds = %v, want no retry before a door resets the keeper", got)
-	}
-
-	h.coord.configHeld = func() bool { return false }
-	runPrompt(t, h, cs, "c1", "m3")
-
-	if !sessionClosed(br) {
-		t.Error("the session KAS refused the role on was kept once config.json read")
-	}
 	if n := reload.callCount(marotte.MethodPrompt); n != 1 {
-		t.Errorf("%d prompts reached the reloaded session, want m3", n)
+		t.Errorf("%d prompts reached the reloaded session, want m2", n)
 	}
 }

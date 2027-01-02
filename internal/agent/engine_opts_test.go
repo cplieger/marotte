@@ -4,20 +4,21 @@ import (
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
-// localSessionsRuntime is a runtime whose config directory holds body.
-func localSessionsRuntime(t *testing.T, body string) (*Runtime, string) {
+// localSessionsRuntime is a runtime with the settings of body.
+func localSessionsRuntime(t *testing.T, body string) (*Runtime, *settings.Store) {
 	t.Helper()
-	dir := t.TempDir()
+	set := testsupport.Settings(t, `{}`)
 	cs := newTestChatStore(t)
 	h := newRuntimeOn(t.Context(), t.TempDir(), fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs,
-		WithConfigDir(dir))
+		WithSettings(set))
 	cs.wire(h)
 	t.Cleanup(func() { shutdownHub(t, h) })
-	writeAgentSettings(t, dir, body)
-	settleConfig(t, dir)
-	return h, dir
+	testsupport.Set(t, set, body)
+	return h, set
 }
 
 // TestChatSessionOpts_LocalSessionsFollowTheSettingButNotBots pins Chats can start chats onto a chat's door, and off
@@ -40,7 +41,7 @@ func TestChatSessionOpts_LocalSessionsFollowTheSettingButNotBots(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h, _ := localSessionsRuntime(t, tc.body)
-			if got := h.chatSessionOpts(t.Context(), tc.rec, &sessionAsk{}, nil).Features.LocalSessions; got != tc.want {
+			if got := h.chatSessionOpts(tc.rec, &sessionAsk{}, nil).Features.LocalSessions; got != tc.want {
 				t.Errorf("chatSessionOpts(%s).Features.LocalSessions = %v, want %v", tc.body, got, tc.want)
 			}
 		})
@@ -51,14 +52,13 @@ func TestChatSessionOpts_LocalSessionsFollowTheSettingButNotBots(t *testing.T) {
 // for resident chats to reload onto it.
 func TestSessionFingerprint_LocalSessionsFlipChangesIt(t *testing.T) {
 	t.Parallel()
-	h, dir := localSessionsRuntime(t, `{"chat_local_sessions_enabled": false}`)
-	off, ok := h.sessionFingerprint(t.Context())
+	h, set := localSessionsRuntime(t, `{"chat_local_sessions_enabled": false}`)
+	off, ok := h.sessionFingerprint()
 	if !ok {
 		t.Fatal("no session fingerprint")
 	}
-	writeAgentSettings(t, dir, `{"chat_local_sessions_enabled": true}`)
-	settleConfig(t, dir)
-	on, ok := h.sessionFingerprint(t.Context())
+	testsupport.Set(t, set, `{"chat_local_sessions_enabled": true}`)
+	on, ok := h.sessionFingerprint()
 	if !ok {
 		t.Fatal("no session fingerprint")
 	}
@@ -73,11 +73,10 @@ func TestChatSessionOpts_CarriesCompactionInstructions(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ body, want string }{
 		{`{"compaction_instructions": "keep file paths"}`, "keep file paths"},
-		{`{"compaction_instructions": 7}`, ""},
 		{`{}`, ""},
 	} {
 		h, _ := localSessionsRuntime(t, tc.body)
-		if got := h.chatSessionOpts(t.Context(), &marotte.Chat{ID: "c1"}, &sessionAsk{}, nil).CompactionInstructions; got != tc.want {
+		if got := h.chatSessionOpts(&marotte.Chat{ID: "c1"}, &sessionAsk{}, nil).CompactionInstructions; got != tc.want {
 			t.Errorf("chatSessionOpts(%s).CompactionInstructions = %q, want %q", tc.body, got, tc.want)
 		}
 	}

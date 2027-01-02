@@ -1565,7 +1565,7 @@ func TestNewSession_RepairsWhenTheDoorWasIgnored(t *testing.T) {
 	}
 }
 
-// A malformed level never reaches the door (config.json is user-editable). Shape only: a well-formed unknown tier
+// A malformed level never reaches the door. Shape only: a well-formed unknown tier
 // flows.
 func TestNewSession_OmitsAMalformedLevelFromTheDoor(t *testing.T) {
 	b := NewEngine("/nonexistent", "/work")
@@ -1913,7 +1913,7 @@ func TestLoadSession_SendsNoEffortWhenTheChatChoseNone(t *testing.T) {
 	}
 }
 
-// A malformed level never reaches the wire (config.json is user-editable); well-formed tiers flow whatever their name.
+// A malformed level never reaches the wire; well-formed tiers flow whatever their name.
 func TestEnsureEffort_DropsAMalformedLevel(t *testing.T) {
 	for _, level := range []string{"", "HIGH", "max ", "9max"} {
 		t.Run(level, func(t *testing.T) {

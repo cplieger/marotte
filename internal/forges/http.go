@@ -511,6 +511,7 @@ func writeLoginError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, errSignInTimedOut):
 		httpserver.WriteJSONStatus(w, http.StatusGatewayTimeout, httpreply.ErrorJSONWithCode(err.Error(), codeSignInTimedOut))
+	case httpreply.WriteAway(w, "the account could not be saved", err):
 	default:
 		httpserver.WriteJSONStatus(w, http.StatusInternalServerError, httpreply.ErrorJSON(logsafe.Field(err.Error())))
 	}
@@ -525,7 +526,7 @@ func writeOpsError(w http.ResponseWriter, r *http.Request, err error) {
 		writeForgeAPIError(w, ferr)
 		return
 	}
-	if writeContextError(w, err) {
+	if writeContextError(w, err) || httpreply.WriteAway(w, "", err) {
 		return
 	}
 	slog.Debug("forges: ops error", "error", logsafe.Field(err.Error()))

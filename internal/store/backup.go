@@ -17,21 +17,41 @@ const BackupDir = "backups"
 // appName begins the name of each backup, and is the program's name in what the command store says.
 const appName = "marotte"
 
-// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
+// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself. Its KeyGone
+// says so as well of a marotte that has never sealed anything, but nobody uses one without a sign-in.
 func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.Config {
 	return backup.Config{
-		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir), Keep: BackupsKept(true),
+		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir),
+		KeyGone: func() bool {
+			_, err := readKey(context.Background(), filepath.Join(configDir, keyPath))
+			return err != nil
+		},
 	}
 }
 
-// BackupsKept is how many backups stay, for backup.Backups.SetKeep: the chats have gigabytes, so two of each kind. With
-// nightly off none is made at night.
-func BackupsKept(nightly bool) map[string]backup.Keep {
-	chats, setup := backup.Keep{Nightly: 2, ByHand: 2, ByKey: backup.None}, backup.Keep{ByKey: backup.None}
-	if !nightly {
-		chats.Nightly, setup.Nightly = backup.None, backup.None
+const (
+	// manyBackups are more than anybody makes, for when none may go.
+	manyBackups = 10_000
+	// setupBackups of marotte.db stay at least, which has a few kilobytes.
+	setupBackups = 7
+)
+
+// BackupsKept is how many backups of the chats stay, for backup.Backups.SetKeep: 0 when none is made, and below 0 when none
+// may go. Of marotte.db at least setupBackups do.
+func BackupsKept(nightly, byHand int) map[string]backup.Keep {
+	kept := func(n, least int) int {
+		switch {
+		case n == 0:
+			return backup.None
+		case n < 0:
+			return manyBackups
+		}
+		return max(n, least)
 	}
-	return map[string]backup.Keep{ChatsFile: chats, setupFile: setup}
+	return map[string]backup.Keep{
+		ChatsFile: {Nightly: kept(nightly, 1), ByHand: kept(byHand, 1), ByKey: backup.None},
+		setupFile: {Nightly: kept(nightly, setupBackups), ByHand: kept(byHand, setupBackups), ByKey: backup.None},
+	}
 }
 
 // Backups are the backups of d. before runs ahead of each, and keyID names the key the secrets in it are sealed with.
@@ -39,6 +59,7 @@ func (d *DB) Backups(before func(context.Context) error, keyID func() string) (*
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
 	c.Store = d.cfg
 	c.Before, c.KeyID = before, keyID
+	c.KeyGone = func() bool { return !d.keys.goneSince(context.Background()).IsZero() }
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
 		defer d.mu.RUnlock()

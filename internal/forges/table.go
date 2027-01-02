@@ -33,7 +33,7 @@ create table forge_connections (
   credential text
 ) strict;
 `}},
-	Secret: []string{"forge_connections.client_key", "forge_connections.credential"},
+	Secret: []string{"forge_connections.client_key", "forge_connections.credential"}, Sealed: []string{"forge_connections.client_key", "forge_connections.credential"},
 }
 
 // file is marotte.db as the store has it.
@@ -108,18 +108,6 @@ func (t *table) rows(ctx context.Context) (all []row, err error) {
 	return all, err
 }
 
-// holdsSecrets says whether a row holds a sealed text, whether it opens or not.
-func (t *table) holdsSecrets(ctx context.Context) (holds bool, err error) {
-	err = t.file.Read(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
-		_, holds, err = sqlitestore.One(ctx, tx, func(rs *sql.Rows) (n int, err error) {
-			err = rs.Scan(&n)
-			return n, err
-		}, `select 1 from forge_connections where client_key is not null or credential is not null limit 1`)
-		return err
-	})
-	return holds, err
-}
-
 // Load answers the credential of connection id. While the file cannot be read it is an error, never "not there".
 func (t *table) Load(ctx context.Context, id string) (s creds.Stored, found bool, err error) {
 	var credential sql.NullString
@@ -167,7 +155,7 @@ func (t *table) connect(ctx context.Context, s *forgewire.Saving, r *record) err
 	if err != nil {
 		return errors.Join(forgewire.ErrNothingSaved, err)
 	}
-	return t.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	return t.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		now, found, err := sqlitestore.One(ctx, tx, func(rs *sql.Rows) (b int64, err error) {
 			err = rs.Scan(&b)
 			return b, err
@@ -209,10 +197,20 @@ func (t *table) put(ctx context.Context, r *record, binding int64) error {
 
 // remove deletes the row of connection id at binding. One that is gone is no error.
 func (t *table) remove(ctx context.Context, id string, binding int64) error {
-	return t.file.Save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
+	return t.save(ctx, func(ctx context.Context, tx *sqlitestore.Tx) error {
 		_, err := tx.ExecContext(ctx, `delete from forge_connections where id = ? and binding = ?`, id, binding)
 		return err
 	})
+}
+
+// save is file.Save for forgewire, which takes an error for an unknown end unless it is told that nothing was saved. Nobody
+// knows that only where the file had to shut.
+func (t *table) save(ctx context.Context, fn func(context.Context, *sqlitestore.Tx) error) error {
+	err := t.file.Save(ctx, fn)
+	if err != nil && t.file.Err() == nil {
+		err = errors.Join(forgewire.ErrNothingSaved, err)
+	}
+	return err
 }
 
 // changed says whether a statement changed a row.

@@ -335,14 +335,14 @@ describe("settings sync ordering", () => {
     await settled();
   });
 
-  it("adopts a reset config.json's later epoch, and refuses the old epoch's settings after it", async () => {
+  it("adopts a restarted server's later epoch, and refuses the old epoch's settings after it", async () => {
     settingsEvent(5);
     await settled();
     gets[0]?.answer(dirsAt(5, ["/data", "/five"]));
     await settled();
     expect(chipLabels()).toEqual(["/data", "/five"]);
 
-    // config.json was replaced, so its next write started a later epoch at 1.
+    // The server was started again.
     settingsEvent(1, 2);
     await settled();
     gets[1]?.answer(dirsAt(1, ["/data", "/reset"], 2));

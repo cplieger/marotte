@@ -1,0 +1,1 @@
+{"route":"GET /api/conditions","url":"/api/conditions","decoder":"Conditions","body":{"conditions":[]}}

@@ -153,8 +153,8 @@ func TestSignOut_AFullDiskKeepsEverything(t *testing.T) {
 	h.signedIn(t, kindGitHub, "", "ghp_made-up", "")
 	empty := fillDisk(t, h.m)
 
-	if rec := h.do(t, http.MethodDelete, githubRowPath, ""); rec.Code != http.StatusInternalServerError {
-		t.Errorf("DELETE on a full disk = %d %s, want 500", rec.Code, rec.Body)
+	if rec := h.do(t, http.MethodDelete, githubRowPath, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("DELETE on a full disk = %d %s, want 503", rec.Code, rec.Body)
 	}
 	empty()
 	if got := viewFor(t, h.m, ghID); got.Status != forgeConnected {

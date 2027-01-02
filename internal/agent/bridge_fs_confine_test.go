@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/cplieger/go/core/filesafe"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // escapeStage is one staged ancestor swap: work/sub/f.txt plus an outside file the agent must not reach.
@@ -56,7 +57,7 @@ func stageAncestorSwap(t *testing.T) escapeStage {
 	if err != nil {
 		t.Fatalf("resolveInsideWorkDir(%q) = %v, want nil", target, err)
 	}
-	confined, err := rt.lifecycle.confine(t.Context(), target, fsWrite)
+	confined, err := rt.lifecycle.confine(target, fsWrite)
 	if err != nil {
 		t.Fatalf("confine(%q) = %v, want nil", target, err)
 	}
@@ -214,7 +215,7 @@ func TestConfinedRead_RefusesFIFO(t *testing.T) {
 	}
 	rt, _ := hubForFSTest(t, work)
 
-	target, err := rt.lifecycle.confine(t.Context(), fifo, fsRead)
+	target, err := rt.lifecycle.confine(fifo, fsRead)
 	if err != nil {
 		t.Fatalf("confine(%q) = %v, want nil", fifo, err)
 	}
@@ -235,7 +236,7 @@ func TestConfinedWrite_RefusesFIFO(t *testing.T) {
 	}
 	rt, _ := hubForFSTest(t, work)
 
-	target, err := rt.lifecycle.confine(t.Context(), fifo, fsWrite)
+	target, err := rt.lifecycle.confine(fifo, fsWrite)
 	if err != nil {
 		t.Fatalf("confine(%q) = %v, want nil", fifo, err)
 	}
@@ -269,7 +270,7 @@ func TestConfinedWrite_SymlinkPlantedAfterConfineDoesNotReachVictim(t *testing.T
 	}
 	rt, _ := hubForFSTest(t, work)
 
-	confined, err := rt.lifecycle.confine(t.Context(), target, fsWrite)
+	confined, err := rt.lifecycle.confine(target, fsWrite)
 	if err != nil {
 		t.Fatalf("confine(%q) = %v, want nil", target, err)
 	}
@@ -309,8 +310,8 @@ func TestConfinedWrite_SymlinkPlantedAfterConfineDoesNotReachVictim(t *testing.T
 // With no workspace root the handlers refuse rather than fall back to ambient os calls.
 func TestConfine_RefusesWithoutRoot(t *testing.T) {
 	t.Parallel()
-	lt := &lifetime{workDir: t.TempDir()}
-	if _, err := lt.confine(t.Context(), "f.txt", fsWrite); !errors.Is(err, errNoWorkRoot) {
+	lt := &lifetime{workDir: t.TempDir(), settings: testsupport.Settings(t, `{}`)}
+	if _, err := lt.confine("f.txt", fsWrite); !errors.Is(err, errNoWorkRoot) {
 		t.Errorf("confine with nil workRoot err = %v, want errNoWorkRoot", err)
 	}
 }

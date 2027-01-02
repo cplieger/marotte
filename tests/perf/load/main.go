@@ -1,9 +1,9 @@
 // Command load brings what a config folder holds as files into its database: the chats, their sub-agents, the logs of
-// the workflows, the open tabs, Recently closed and the leases of the running workflows, as a version before SQLite or
-// synth/fixtures.py left them. It reads the rows back and compares them with the files, and leaves the files as they
-// are. Every chat counts as used now, so none goes by age before Days kept is over once more. It makes the database
-// itself and refuses a folder that has one. With -index the text index of the search over all chats is made too, which
-// a running marotte otherwise makes beside its other work.
+// the workflows, the open tabs, Recently closed, the leases of the running workflows and whether the nightly backup is
+// on, as a version before SQLite or synth/fixtures.py left them. It reads the rows back and compares them with the
+// files, and leaves the files as they are. Every chat counts as used now, so none goes by age before Days kept is over
+// once more. It makes the database itself and refuses a folder that has one. With -index the text index of the search
+// over all chats is made too, which a running marotte otherwise makes beside its other work.
 //
 // Usage: load [-index] <config folder>
 package main
@@ -28,6 +28,7 @@ import (
 
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/store"
 )
 
@@ -58,7 +59,7 @@ func run(ctx context.Context, dir string, index bool) (err error) {
 	if _, there := os.Lstat(filepath.Join(dir, store.DirName)); !errors.Is(there, fs.ErrNotExist) {
 		return errors.Join(there, fmt.Errorf("%s has a database: load makes a new one only", dir))
 	}
-	db, err := store.Open(ctx, dir, "load")
+	db, err := store.Open(ctx, dir, "load", settings.Parts...)
 	if err != nil {
 		return err
 	}
@@ -70,7 +71,7 @@ func run(ctx context.Context, dir string, index bool) (err error) {
 	if err := errors.Join(l.each(ctx, "chats", l.chat), l.each(ctx, "runs", l.workflow)); err != nil {
 		return err
 	}
-	if err := errors.Join(l.openTabs(ctx), l.running(ctx)); err != nil {
+	if err := errors.Join(l.openTabs(ctx), l.running(ctx), l.nightlyBackup(ctx)); err != nil {
 		return err
 	}
 	if index {
@@ -86,6 +87,21 @@ func run(ctx context.Context, dir string, index bool) (err error) {
 		l.chats, l.children, l.runs, l.lines, l.recounted, l.torn)
 	fmt.Printf("%d open tabs, %d recently closed, %d running workflows\n", l.tabs, l.recent, l.leases)
 	return nil
+}
+
+// nightlyBackup saves whether the nightly backup is on, as config.json has it. No other setting is taken over.
+func (l *loader) nightlyBackup(ctx context.Context) error {
+	patch := map[string]json.RawMessage{}
+	if _, err := l.document("config.json", &patch); err != nil {
+		return err
+	}
+	on, set := patch[settings.KeyNightlyBackup]
+	if !set {
+		return nil
+	}
+	st := settings.Open(ctx, l.db.Setup(), settings.AgentDirs{}, settings.Past{HasData: true})
+	_, err := st.Patch(ctx, settings.ByProgram, map[string]json.RawMessage{settings.KeyNightlyBackup: on})
+	return err
 }
 
 // document reads the JSON file name of the config folder into v, false when there is none.

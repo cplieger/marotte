@@ -21,6 +21,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/runlease"
 	"github.com/cplieger/marotte/internal/subject"
+	"github.com/cplieger/marotte/internal/testsupport"
 )
 
 // The transport is github.com/cplieger/go/sse's and tested there; these pin marotte's layer: emit and its
@@ -517,14 +518,14 @@ func TestHandleSSE_OnlyAReconnectAppliesNotificationTogglesEditedWhileTheStreamW
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cs := newTestChatStore(t)
-			configDir := t.TempDir()
+			set := testsupport.Settings(t, `{}`)
 			rec := newLiveRecorder(t)
 			h := newRuntimeOn(context.Background(), t.TempDir(),
-				fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithConfigDir(configDir), WithPush(rec))
+				fakeEngineOf(func() engineSession { return newFakeBridge() }, nil), cs, WithSettings(set), WithPush(rec))
 			cs.wire(h)
 			h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c1"})
 			h.bus.emit(marotte.ServerEvent{Type: "chat_updated", ChatID: "c2"})
-			rewriteConfigByHand(t, configDir, `{"notify_pr_status":true}`)
+			testsupport.Set(t, set, `{"notify_pr_status":true,"notifications_enabled":true}`)
 
 			connectOnce(t, h, func(r *http.Request) {
 				if tc.lastEventID {

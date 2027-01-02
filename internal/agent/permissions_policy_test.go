@@ -120,7 +120,7 @@ func TestPolicyExplainRequiresTarget(t *testing.T) {
 // stores is sessionless (KAS answers a sessionId -32602) and asks about exactly the roots a chat door opens over.
 func TestPresetStores_SendsSessionRootsWithoutSession(t *testing.T) {
 	f := newAgentRootsFixture(t)
-	h, _, br := newTestHubIn(t, f.work, WithConfigDir(f.config))
+	h, _, br := newTestHubIn(t, f.work, WithConfigDir(f.config), WithSettings(f.set))
 	t.Cleanup(func() { shutdownHub(t, h) })
 	br.callResults = map[string]json.RawMessage{methodKiroPermissionsPresetStores: json.RawMessage(`{"stores":[` +
 		`{"scope":"user","file":"/u/settings/permissions.yaml","read":{"ok":true,"presets":[]}},` +

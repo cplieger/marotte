@@ -2,6 +2,7 @@
 package composition
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,19 +17,23 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/cplieger/forgeapi/v3"
 	"github.com/cplieger/go/core/filesafe"
 	"github.com/cplieger/go/core/lifecycle"
+	"github.com/cplieger/go/core/sealed"
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/kirocli"
+	"github.com/cplieger/go/storewire/settingsapi"
 	"github.com/cplieger/marotte/internal/agent"
 	"github.com/cplieger/marotte/internal/auth"
+	"github.com/cplieger/marotte/internal/beat"
 	"github.com/cplieger/marotte/internal/buildstamp"
 	"github.com/cplieger/marotte/internal/chat"
 	"github.com/cplieger/marotte/internal/chat/archive"
 	"github.com/cplieger/marotte/internal/filebrowse"
-	"github.com/cplieger/marotte/internal/filemode"
 	"github.com/cplieger/marotte/internal/forges"
 	"github.com/cplieger/marotte/internal/git"
 	"github.com/cplieger/marotte/internal/kirorelease"
@@ -61,6 +66,7 @@ import (
 
 // App holds all wired-up services for the marotte server.
 type App struct {
+	again          *atomic.Bool
 	Runtime        *agent.Runtime
 	Server         *server.Server
 	purgeScheduler *archive.PurgeScheduler
@@ -75,8 +81,6 @@ type App struct {
 	stopKiroSeed func()
 	// stopKiroSettingsWatch stops the kiro-cli cli.json watch and waits for a report in flight.
 	stopKiroSettingsWatch func()
-	// stopConfigWatch stops the config.json watch and waits for a pass or effect in flight.
-	stopConfigWatch func()
 	// stopToolsWatch stops the tools.json watch between ticks.
 	stopToolsWatch func()
 	// stopPRPoller stops the PR-status poller and waits for its goroutine.
@@ -106,7 +110,11 @@ type App struct {
 	stopStoreSweep  func()
 	stopSearchIndex func()
 	stopBackups     func()
-	closeStore      func()
+	// stopKeyLook stops the look for a key file that was put back.
+	stopKeyLook func()
+	// stopConditions stops the look for what is wrong with marotte.
+	stopConditions func()
+	closeStore     func()
 	// stopRuleEngine stops the Bots' rule engine and waits for its pass in flight.
 	stopRuleEngine func()
 	// stopToolsSteering waits for the boot's environment.md regeneration, which reads the tools engine.
@@ -140,20 +148,18 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return nil, fmt.Errorf("config validation failed:\n  %w", err)
 	}
 
+	again := new(atomic.Bool)
 	// The app's lifetime: Build's ctx is context.Background() in production, so every
 	// component whose work must not outlive the process is parented on appCtx.
 	appCtx, stopApp := context.WithCancel(ctx)
 	built := false
 	defer cancelUnless(&built, stopApp)
 
-	logctl.SetDebug(settings.DebugLogs(ctx, cfg.ConfigDir))
-
 	// The three paths a boot's blast radius derives from, on one line. KIRO_HOME decides whose KAS
 	// session trees a sweep may delete and does not follow the config dir. After Install, or it
 	// bypasses logfmt.
 	slog.Info("boot paths resolved",
 		"config_dir", cfg.ConfigDir, "work_dir", cfg.WorkDir, "kiro_home", workspace.KiroHome())
-	logBridgeEnvPosture(cfg)
 	logNotifyPosture(cfg)
 
 	// Before the first write into any root: every writer below would otherwise run in a second
@@ -169,17 +175,38 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// than a missing server. Below Install because its early returns log synchronously.
 	kiro := startKiroCLI(ctx, cfg)
 
-	steer := newSteering(cfg, kiro.cliPath)
-	regenerateSteering(ctx, steer.Generate)
-
 	stopSlowStart := saySlowStart(cfg.ListenAddr, slowStart)
 	defer cancelUnless(&built, stopSlowStart)
-	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, forges.Part)
+	db, err := store.Open(ctx, cfg.ConfigDir, version.Build, setupParts...)
 	if err != nil {
 		return nil, fmt.Errorf("refusing to start: %w", err)
 	}
 	closeStore := func() { shutdownWithin("the chats' database", db.Close) }
 	defer cancelUnless(&built, closeStore)
+	if db.Lost() {
+		hint, left := db.LostText(ctx)
+		slog.Error("the data is gone: until a person has chosen on the page between a backup and a fresh start, no agent and no Bot starts, no backup is made and nothing is deleted", "left", left, "hint", hint)
+	}
+	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
+	set, chatsCame := openSettings(ctx, db, cfg, agentDirs)
+	// Without the key marotte starts all the same, and who needs it says why.
+	key := newKeyFile(ctx, db)
+	seal, err := db.Keys().Sealer(ctx)
+	if err != nil {
+		seal = sealed.NewEphemeral() // the places in a list of the calls need one until the next start
+	}
+	settingsCalls, err := set.Handler(seal)
+	if err != nil {
+		return nil, fmt.Errorf("the calls of the settings: %w", err)
+	}
+	envAllow := func(name string) bool { return slices.Contains(set.Now().BridgeEnv, name) }
+	logctl.SetDebug(set.Now().DebugLogs)
+	rule.SetZone(set.Now().Zone())
+	steer := newSteering(cfg, kiro.cliPath, func() []string {
+		granted, _, _ := agentDirs.Assess(set.Now().AdditionalDirectories)
+		return granted
+	}, func() bool { return set.Now().BotsByAgents })
+	regenerateSteering(ctx, steer.Generate)
 	versions := &subject.Versions{}
 	chatStore, err := chat.NewStore(db, chatsDir(cfg.ConfigDir), chat.WithVersions(versions))
 	if err != nil {
@@ -187,30 +214,33 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}
 	// Before the rule engine and the page, either of which can start a Bot's turn.
 	restoreMemories(ctx, db, chatStore.Dir())
+	own := newOwnLoops() // after all that can take long with a large database, or a lease ends before its job begins
 	// The sign-in the agent engine is answered from, on the app's lifetime: its poll and renewals outlive a request.
-	vault := signin.Open(appCtx, cfg.ConfigDir, filemode.OS(), signinBackends()...)
+	vault := signin.Open(own.watch(appCtx, loopSignIn), db.Setup(), db.Keys(), signinBackends()...)
+	// A key that signs in waits for the yes to settings nobody here has confirmed.
+	vault.KeepAPIKeyBack(func() bool { return !set.Now().May(settingsapi.Trusts) })
 	startQASignIn(appCtx, vault, engineBackend)
-	apiKey := apiKeyReachesEngine(cfg)
 
 	mcpStore, err := mcp.New(appCtx, cfg.ConfigDir, nil,
-		mcp.WithWaitForReady(func(ctx context.Context) (bool, bool) {
-			return settings.MCPWaitForReady(ctx, cfg.ConfigDir)
+		mcp.WithWaitForReady(func(context.Context) (bool, bool) {
+			v := set.Now()
+			return v.MCPWaitForReady, v.Known()
 		}),
-		mcp.WithEnvProbe(kiroCLIEnvProbe(cfg.BridgeEnvAllow)))
+		mcp.WithEnvProbe(kiroCLIEnvProbe(envAllow)))
 	if err != nil {
 		return nil, err
 	}
 
 	powersMgr := powers.NewManager(
 		powers.NewCatalog(),
-		mcpStore, kiro.cliPath, kiro.env, cfg.BridgeEnvAllow,
+		mcpStore, kiro.cliPath, kiro.env, envAllow,
 		filepath.Join(workspace.KiroHome(), "powers", "installed"),
 	)
 
 	leaseStore := openRunLeaseStore(ctx, db)
 
 	presence := push.NewPresence()
-	pushSvc := push.New(appCtx, cfg.ConfigDir, cfg.VapidSub, push.WithPresence(presence))
+	pushSvc := push.New(appCtx, set, db.Setup(), db.Keys(), push.WithPresence(presence))
 
 	removes := removesIn(appCtx, roots, cfg.ConfigDir, workspace.KiroHome())
 	// The second argument is whom this reaper answers for; only the workspace root is correct.
@@ -218,31 +248,27 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// Closed by the server once its listener has bound; the destructive session sweep
 	// waits on it. Created here because the sweep starts before the server is built.
 	listenerBound := make(chan struct{})
-	tabStore := openTabStore(ctx, db, cfg.ConfigDir)
-	approvalStore := openSpecApprovalStore(cfg.ConfigDir)
+	tabStore := openTabStore(ctx, db, set.Now().HistoryWindow())
+	approvalStore := specapproval.NewStore(db.Setup())
 	lockedSettings := new(lateLockSink)
-	static, err := fs.Sub(staticFS, "static")
+	static, build, err := servedBundle(staticFS)
 	if err != nil {
 		return nil, err
 	}
-	build, err := buildstamp.Read(static)
-	if err != nil {
-		return nil, fmt.Errorf("bundle build stamp: %w", err)
-	}
 	// Before the deny list: the SSH directory it protects is the one the gate opened.
 	home := os.Getenv("HOME")
-	sshRunner := sshhosts.NewRunner(cfg.BridgeEnvAllow)
+	sshRunner := sshhosts.NewRunner(envAllow)
 	sshDir, sshOff := openSSHDir(appCtx, home, os.Getuid(), sshRunner, sshhosts.DirSeams{})
 	sshDirs, sshFiles := sshProtected(home, sshDir, cfg.BrowseRoots)
 	sensitive := browseSensitive(cfg.ConfigDir, workspace.KiroHome(), sshDirs, sshFiles)
-	h := agent.New(appCtx, cfg.WorkDir, engineSource{kiro: kiro, allow: cfg.BridgeEnvAllow}, chatStore,
-		agent.WithSignIn(vault, engineBackend), agent.WithAPIKey(apiKey),
-		agent.WithConfigDir(cfg.ConfigDir), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
+	set.CheckRootsWith(func(label, dir string) error { return sensitive.CheckRoot(filebrowse.Root{Label: label, Dir: dir}) })
+	h := agent.New(own.watch(appCtx, loopRuns), cfg.WorkDir, engineSource{kiro: kiro, allow: envAllow}, chatStore,
+		agent.WithSignIn(vault, engineBackend),
+		agent.WithConfigDir(cfg.ConfigDir), agent.WithSettings(set), agent.WithStore(db), agent.WithMCPConfig(mcpStore), agent.WithPush(pushSvc),
 		agent.WithSensitive(sensitive),
 		agent.WithKASMCPRenderer(mcpStore),
 		agent.WithDebugLogs(logctl.Debug, logctl.SetDebug),
 		agent.WithPresence(presence),
-		agent.WithACPArgs(cfg.ACPArgs),
 		agent.WithTelemetryOffEnv(cfg.TelemetryOffVar),
 		agent.WithBuild(build),
 		agent.WithPowers(powersMgr),
@@ -257,19 +283,19 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithBroadcaster(h)(chatStore)
 	chat.WithEpoch(h.Epoch)(chatStore)
 	warmChats(ctx, tabStore, chatStore)
-	stopStoreSweep := runBackground(appCtx, "deleted chats' entries", db.Run)
+	stopStoreSweep := runBackground(own.watch(appCtx, loopChats), "deleted chats' entries", db.Run)
 	stopSearchIndex := runBackground(appCtx, "chat search index", chatStore.RunIndex)
 	stopBotFiles := runBackground(appCtx, "bot files", func(ctx context.Context) { syncBotFiles(ctx, chatStore) })
-	stopRecentExpiry := runBackground(appCtx, "recently closed expiry", h.Membership().RunRecentExpiry)
+	stopRecentExpiry := runBackground(own.watch(appCtx, loopClosed), "recently closed expiry", h.Membership().RunRecentExpiry)
 	// The manager notifies nothing before the routes serve, the keeper runs or a forge snapshot
 	// is read, all after forgeNotify is wired below; forgeNotifier.notify logs a call that comes earlier.
 	forgeNotify := &forgeNotifier{hub: h}
 	socket := adminSocket(cfg.ConfigDir)
-	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), forgeNotify.notify)
+	forgesManager := forges.NewManager(cfg.ConfigDir, socket, db.Setup(), db.Keys(), forgeNotify.notify)
 	forgesManager.Load(ctx)
 	h.SetGitAccounts(gitAccounts(forgesManager))
 	h.SetGitLook(forgesManager.Look)
-	stopRuleEngine := startRuleEngine(appCtx, chatStore, h)
+	stopRuleEngine := startRuleEngine(own.watch(appCtx, loopRules), chatStore, h, set.WhenStarted())
 	// Once at boot, so a Power installed from a shell before this start gets its
 	// servers with no tab open; the runtime renders it again on every lock change.
 	h.SyncPowers(ctx)
@@ -277,7 +303,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// On the APP's lifetime, never Build's, or the sweep outlives App.Shutdown; backgrounded because a boot must
 	// not wait.
 	stopLeaseSweep := startLeaseSweep(appCtx, h.Runs().BootSweep, h.EngineReady())
-	stopSessionSweep := startSessionSweep(appCtx, sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db), listenerBound)
+	stopSessionSweep := startSessionSweep(own.watch(appCtx, loopKiroSession), sessionReaper, sessionHolders(chatStore, h), storeMadeAt(db, chatsCame), listenerBound)
 
 	mcpRegistry := mcp.NewRegistryProxy()
 	mcpPrewarm := prewarm.NewRunner(appCtx, mcpStore)
@@ -306,52 +332,50 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		return steering.MCPSnapshot{Servers: h.MCPSnapshot()}
 	})
 	h.SetMCPOnChange(func() { regenerateSteering(appCtx, steer.Generate) })
-	steer.SetMemoryOn(func() bool {
-		m := h.Config().DeviceMemory()
-		return m != nil && m.Mode != marotte.DeviceMemoryOff
-	})
+	steer.SetMemoryOn(deviceMemoryOn(h))
 	healer := &kasHealer{heal: mcpStore.HealKASConfig, afterHeal: h.SyncPowers, every: kasHealInterval}
-	h.SetPreSessionOpen(func(ctx context.Context) error {
-		if rErr := renderForTrust(ctx, steer); rErr != nil {
-			return rErr
-		}
-		healer.healOnce(ctx, "session_open")
-		return nil
-	})
+	h.SetPreSessionOpen(beforeSessionOpen(steer, healer))
 	stopKASHeal := runBackground(appCtx, "kas mcp config heal", healer.run)
 	h.SetChatSteering(steer.ChatDocs)
 
 	adminMux := http.NewServeMux()
 	forgesManager.RegisterGit(adminMux)
+	key.changed = func(ctx context.Context) error {
+		return errors.Join(vault.Reload(ctx), h.ReopenSecretStore(ctx), pushSvc.Reload(ctx), forgesManager.Reload(ctx))
+	}
+	key.registerNewKey(adminMux)
 	stopAdmin := serveAdmin(socket, adminMux)
 
-	backups, err := newChatBackups(db, chatStore,
-		func(ctx context.Context) bool { return settings.NightlyBackup(ctx, cfg.ConfigDir) }, forgesManager.KeyID)
+	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(ctx, db.Setup()), removes: removes}
+	backups, err := newChatBackups(db, chatStore, stores.backups(set), func() *time.Location { return set.Now().Zone() }, db.Keys().ID)
 	if err != nil {
 		return nil, err
 	}
-	obs.ReadChatBackup(backups.failing)
-	stopBackups := runBackground(appCtx, "nightly backup of the chats", backups.run)
+	watch := watchConditions(ctx, cfg, db, backups, own, h.Broadcast)
+	key.seen = watch.Again
+	stopKeyLook := runBackground(own.watch(appCtx, loopKeyFile), "key file", key.run)
+	stopConditions := runBackground(own.watch(appCtx, loopConditions), "what is wrong with marotte", watch.Run)
+	stopBackups := runBackground(own.watch(appCtx, loopBackup), "nightly backup of the chats", backups.run)
 
-	tools, err := wireToolsEngine(cfg, h, newToolsGitHub(forgesManager.GitHub))
+	tools, err := wireToolsEngine(cfg, func() string { return set.Now().ToolCatalogURL }, h, newToolsGitHub(forgesManager.GitHub))
 	if err != nil {
 		return nil, err
 	}
 	stopToolsSteering := wireToolsSteering(appCtx, tools, steer)
 
-	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(cfg.BridgeEnvAllow))
+	gitHandler := git.NewHandler(cfg.WorkDir, git.WithShowMax(filebrowse.WholeFileMax), git.WithEnvAllow(envAllow))
 	ensureUploadDir()
-	agentDirs := settings.AgentDirs{Workspace: cfg.WorkDir, Config: cfg.ConfigDir}
-	configWatch := newConfigWatch(cfg.ConfigDir, h)
 	userHome, _ := os.UserHomeDir()
 	fileChange := &fileChanges{hub: h, tabs: h.Membership(), slash: h, standing: h, workDir: cfg.WorkDir, kiroHome: workspace.KiroHome(), home: userHome}
-	fileOpts := append(ownedFileOptions(ownedFileDeps{Config: configWatch, Tools: tools, Dirs: agentDirs}),
-		filebrowse.WithLiveRoots(func(ctx context.Context) []filebrowse.Root {
-			return additionalDirRoots(agentDirs.Granted(ctx))
+	// The agent's file tools never reach tools.json: no workspace or additional directory may cover the config directory.
+	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots,
+		filebrowse.WithOwner(tools.manifest, tools),
+		filebrowse.WithLiveRoots(func(context.Context) []filebrowse.Root {
+			v := set.Now()
+			return append(listRoots(settings.KeyBrowseRoots, v.BrowseRoots, nil), additionalDirRoots(agentDirs.Assess(v.AdditionalDirectories))...)
 		}),
 		filebrowse.WithChangeNotify(fileChange.changed),
 		filebrowse.WithOpenInEditor(h.Membership().EditorTabAt))
-	fileHandler, err := filebrowse.New(sensitive, cfg.BrowseRoots, fileOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +384,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	proxies := trustedProxies(appCtx, cfg.TrustedProxies)
 	authHandler := auth.NewHandler(vault, engineBackend,
 		auth.WithTrustedProxies(proxies),
-		auth.WithAPIKey(apiKey),
 		auth.WithSignInHealth(h.SignInHealth))
 	forgesHTTP := forges.NewHTTPHandler(forgesManager)
 
@@ -369,8 +392,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	forgesHTTP.SetPoller(prPoller)
 	forgeSteer := forgeNotify.wire(appCtx, prPoller, forgesManager, steer)
 	forgeSteer.kick()
-	stopPRPoller := runBackground(ctx, "pr status poller", prPoller.Run)
-	stopForgeKeeper := runBackground(ctx, "forge credential keeper", forges.NewKeeper(forgesManager).Run)
+	stopPRPoller := runBackground(own.watch(ctx, loopPRs), "pr status poller", prPoller.Run)
+	stopForgeKeeper := runBackground(own.watch(ctx, loopGitSignIns), "forge credential keeper", forges.NewKeeper(forgesManager).Run)
 
 	// The transcript GET reads both. Injected post-construction because the store cannot import
 	// the agent.
@@ -378,12 +401,20 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
-	stores := retentionStores{reaper: sessionReaper, clock: newAgeClock(cfg.ConfigDir), removes: removes}
-	purgeScheduler := wireRetention(appCtx, cfg, chatStore, h, &stores)
-	purgeScheduler.Start(appCtx)
-	stopStepPrune := runBackground(appCtx, "step-log prune", func(ctx context.Context) {
-		h.RunStepLogPrune(ctx, func(c context.Context) bool { return stores.byAge(c) && pruneStepLogs(c, cfg.ConfigDir) })
+	told := settledRuntime{Runtime: h, tools: tools}
+	set.OnReadAgain(func(ctx context.Context, changed []string) {
+		asked(ctx, db) // the start could not say it
+		told.SettingsWritten(ctx, changed)
 	})
+	runsThatGo := h.RunsThatGo
+	if !removes {
+		runsThatGo = nil
+	}
+	set.CountsBackups(backups.tooMany)
+	set.CountsLosses(countsLosses(chatStore, sessionReaper, runsThatGo))
+	purgeScheduler := wireRetention(appCtx, set, chatStore, h, &stores)
+	purgeScheduler.Start(own.watch(appCtx, loopRetention))
+	stopStepPrune := runBackground(own.watch(appCtx, loopStepLogs), "step-log prune", func(ctx context.Context) { h.RunStepLogPrune(ctx, stores.prunesStepLogs(set)) })
 
 	previewSigner, err := preview.NewSigner()
 	if err != nil {
@@ -394,7 +425,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	srv := server.New(
 		server.WithSteering(steer),
-		server.WithAgent(h),
+		server.WithAgent(told),
 		server.WithChats(chatStore),
 		server.WithGit(gitHandler),
 		server.WithFiles(fileHandler),
@@ -412,6 +443,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithTools(tools),
 		server.WithAccountUsage(h),
 		server.WithChatBackups(backups.page),
+		server.WithKeyFile(key),
 		server.WithPolicy(h.Config()),
 		server.WithGovernanceLocks(h.Config()),
 		server.WithKiroDefaults(h.Config()),
@@ -420,14 +452,18 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		// profile that was in force before it.
 		server.WithPolicyReload(h),
 		server.WithStaticFS(static),
-		server.WithKiroCLI(kiro.cliPath, kiro.env, cfg.BridgeEnvAllow),
+		server.WithKiroCLI(kiro.cliPath, kiro.env, envAllow),
 		server.WithKiroVersion(kiro.version),
+		server.WithMovedVariables(movedStillSet()),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
-		server.WithChatsUnavailable(func() bool { return db.Err() != nil }),
+		server.WithConditions(func() []health.Condition { return own.now(watch) }, slices.Concat(watch.Checks(), own.checks())),
+		server.WithStartFresh(func(ctx context.Context) error { return startFresh(ctx, db, again) }),
 		server.WithAuthUnavailable(h.SignInRefused),
 		server.WithListenAddr(cfg.ListenAddr),
 		server.WithConfigDir(cfg.ConfigDir),
+		server.WithSettings(set),
+		server.WithSettingsCalls(settingsCalls),
 		server.WithSensitive(sensitive),
 		server.WithKASNode(func() string {
 			return cfg.KASLookup.Find(workspace.KiroCLI{Binary: kiro.cliPath(), Version: kiro.version()}).Node
@@ -447,16 +483,17 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	// not be kept for the first read.
 	stopKiroSettingsWatch := startKiroSettingsWatch(srv.WatchKiroSettings)
 	stopKiroSeed := startKiroSettingsSeed(appCtx, kiro.installed, srv.SeedKiroSettings)
-	stopConfigWatch := startConfigWatch(appCtx, configWatch)
-	stopToolsWatch := startToolsWatch(appCtx, tools)
+	stopToolsWatch := startToolsWatch(own.watch(appCtx, loopTools), tools)
 
 	// Backgrounded: the walk covers every folder below configDir, the home and the installed tools
 	// included, and can take minutes there. Nothing at boot reads its result.
 	stopTempSweep := runBackground(appCtx, "stale temp cleanup", func(ctx context.Context) {
 		sweepStaleTemps(ctx, cfg.ConfigDir, cfg.WorkDir)
 	})
+	go own.run(appCtx)
 	built = true
 	return &App{
+		again:                 again,
 		Runtime:               h,
 		Server:                srv,
 		purgeScheduler:        purgeScheduler,
@@ -466,7 +503,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopLeaseSweep:        stopLeaseSweep,
 		stopKiroSeed:          stopKiroSeed,
 		stopKiroSettingsWatch: stopKiroSettingsWatch,
-		stopConfigWatch:       stopConfigWatch,
 		stopToolsWatch:        stopToolsWatch,
 		stopPRPoller:          stopPRPoller,
 		stopForgeKeeper:       stopForgeKeeper,
@@ -482,6 +518,8 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		stopStoreSweep:        stopStoreSweep,
 		stopSearchIndex:       stopSearchIndex,
 		stopBackups:           stopBackups,
+		stopKeyLook:           stopKeyLook,
+		stopConditions:        stopConditions,
 		closeStore:            closeStore,
 		stopRuleEngine:        stopRuleEngine,
 		stopToolsSteering:     stopToolsSteering,
@@ -496,6 +534,75 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	}, nil
 }
 
+// servedBundle is the page's files and the stamp of their build.
+func servedBundle(staticFS fs.FS) (static fs.FS, build string, err error) {
+	if static, err = fs.Sub(staticFS, "static"); err != nil {
+		return nil, "", err
+	}
+	if build, err = buildstamp.Read(static); err != nil {
+		return nil, "", fmt.Errorf("bundle build stamp: %w", err)
+	}
+	return static, build, nil
+}
+
+func deviceMemoryOn(h *agent.Runtime) func() bool {
+	return func() bool {
+		m := h.Config().DeviceMemory()
+		return m != nil && m.Mode != marotte.DeviceMemoryOff
+	}
+}
+
+func beforeSessionOpen(steer *steering.Generator, healer *kasHealer) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := renderForTrust(ctx, steer); err != nil {
+			return err
+		}
+		healer.healOnce(ctx, "session_open")
+		return nil
+	}
+}
+
+// openSettings opens the settings, which a person has to confirm when something here is older than they are or came with
+// a restore. chatsCame says the latter; in doubt it is true.
+func openSettings(ctx context.Context, db *store.DB, cfg *Config, dirs settings.AgentDirs) (set *settings.Store, chatsCame bool) {
+	unasked, err := db.Unasked(ctx)
+	unasked = unasked || err != nil
+	set = settings.Open(ctx, db.Setup(), dirs, settings.Past{
+		// The file of the version before counts as a sign alone.
+		HasData: !db.Created() || isThere(filepath.Join(cfg.ConfigDir, "config.json")) || holdsAnything(chatsDir(cfg.ConfigDir)) || holdsAnything(filepath.Join(workspace.KiroHome(), kirocli.SessionsDirName)),
+		Unasked: unasked,
+	})
+	if err == nil && set.Known() {
+		asked(ctx, db)
+	}
+	if unasked {
+		// Also for the starts after this one: the command has done it for a restore, and nobody for a file that was copied in.
+		err = errors.Join(err, store.Remade(ctx, cfg.ConfigDir))
+	}
+	if err != nil {
+		slog.Warn("settings: whether the chats came with a restore is not known; the next start asks again", "error", err)
+	}
+	return set, unasked
+}
+
+// asked says that a person is asked about the settings over the chats of db.
+func asked(ctx context.Context, db *store.DB) {
+	if err := db.Asked(ctx); err != nil {
+		slog.Warn("settings: that you were asked about them could not be saved, so the next start asks again", "error", err)
+	}
+}
+
+func isThere(path string) bool {
+	_, err := os.Lstat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// holdsAnything reports whether dir has an entry; in doubt it does.
+func holdsAnything(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return len(entries) > 0 || err != nil && !errors.Is(err, fs.ErrNotExist)
+}
+
 // browseSensitive is the deny list the file browser, its search and exports, the preview, the docs scanner, prompt
 // mentions and attachments, and the agent's file and search requests share:
 // the config dir's entries, SSH's paths, and kiro-cli's key folder (the gateway key) wherever KIRO_HOME points.
@@ -503,6 +610,19 @@ func browseSensitive(configDir, kiroHome string, dirs, files []string) filebrows
 	dirs = append(slices.Clone(dirs), filepath.Join(kiroHome, "keys"))
 	return filebrowse.NewSensitive(configDir).WithProtectedDirs(dirs...).WithProtectedFiles(files...)
 }
+
+// startFresh takes a person's word to begin with nothing, and ends marotte for a start with files that open (App.Again).
+func startFresh(ctx context.Context, db *store.DB, again *atomic.Bool) error {
+	if err := db.StartFresh(ctx); err != nil {
+		return err
+	}
+	slog.Info("marotte begins with nothing in the place of the data that is gone, and starts again")
+	again.Store(true)
+	return syscall.Kill(os.Getpid(), syscall.SIGTERM)
+}
+
+// Again says that marotte ended to start again.
+func (a *App) Again() bool { return a.again != nil && a.again.Load() }
 
 // Run starts the HTTP server and blocks until shutdown, which the server handles itself.
 func (a *App) Run() error {
@@ -523,10 +643,8 @@ func (a *App) Run() error {
 // position is load-bearing. Every member is treated as optional: a panic on a service never
 // started would abort the teardown of the rest.
 func (a *App) Shutdown() {
-	// First: the config watch's stop waits for an effect in flight, which pushes to the runtime;
-	// the tools watch's tick reaches the engine Close ends.
-	callIfSet(a.stopConfigWatch)
 	callIfSet(a.stopSlowStart) // still up when Run was never reached
+	// Early: its tick reaches the engine Close ends.
 	callIfSet(a.stopToolsWatch)
 	callIfSet(a.stopPRPoller)
 	callIfSet(a.stopForgeKeeper)
@@ -566,9 +684,12 @@ func (a *App) Shutdown() {
 	callIfSet(a.stopStoreSweep)
 	callIfSet(a.stopSearchIndex)
 	callIfSet(a.stopBackups)
-	callIfSet(a.closeStore)
-	// After the runtime's teardown, which may still call the vault: a renewal's save lands before exit.
+	callIfSet(a.stopKeyLook)
+	callIfSet(a.stopConditions)
+	// After the runtime's teardown, which may still call the vault, and before the database closes: the vault saves a
+	// renewal last.
 	callIfSet(a.waitSignIn)
+	callIfSet(a.closeStore)
 	// With stopToolsSteering and for its reason: a sync's Generate queues behind the boot
 	// regeneration and reads the engine Close ends.
 	callIfSet(a.stopForgeSteering)
@@ -623,71 +744,24 @@ func cancelUnless(built *bool, cancel context.CancelFunc) {
 	}
 }
 
-// chatRetention resolves the purge window on every pass: 0 = off, -1 = forever, N > 0 = purge after
-// N days. A config.json that cannot be read answers 0 rather than the default, which a malformed
-// file could otherwise use to override a stored -1, and so does a value settings.ReadRetentionDays
-// refuses (runRetention warns about it); an absent key, or a file the config watch settled as
-// absent, keeps the default.
-func chatRetention(ctx context.Context, configDir string) time.Duration {
-	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
-	if err != nil {
-		if !isCtxErr(err) {
-			slog.Error("chat retention: config.json cannot be read; purged nothing this pass rather than applying the default window",
-				"key", settings.KeyChatRetentionDays,
-				"default_days", settings.DefaultChatRetentionDays, "error", err)
-		}
-		return 0
-	}
-	if refused != "" || days <= 0 {
+// chatRetention is the purge window: 0 deletes nothing, more deletes what is older. Days kept 0 deletes at the close, and
+// -1 never.
+func chatRetention(ctx context.Context, st *settings.Store) time.Duration {
+	days, ok := st.DaysKept(ctx)
+	if !ok || days <= 0 {
 		return 0
 	}
 	return time.Duration(days) * 24 * time.Hour
 }
 
-// runRetention resolves how the run purge and the run-log sweep treat finished runs: disabled for
-// keep-forever and for a config.json that cannot be read; otherwise every finished run, whatever its chat, ages out
-// N days after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits). An absent key takes the
-// default, as chatRetention does. A value settings.ReadRetentionDays refuses removes nothing by age.
-func runRetention(ctx context.Context, configDir string) agent.RunRetention {
-	days, refused, err := settings.ReadRetentionDays(ctx, configDir)
-	if err != nil {
-		return agent.RunRetention{}
-	}
-	warnRefusedDays(refused)
-	if refused != "" || days < 0 {
+// runRetention says how the run purge and the run-log sweep treat finished runs: every one, whatever its chat, ages out
+// Days kept after its end (agent.PurgeFinishedRuns owns the settle a zero window still waits), none under Keep forever.
+func runRetention(ctx context.Context, st *settings.Store) agent.RunRetention {
+	days, ok := st.DaysKept(ctx)
+	if !ok || days < 0 {
 		return agent.RunRetention{}
 	}
 	return agent.RunRetention{Window: time.Duration(days) * 24 * time.Hour, Enabled: true}
-}
-
-// refusedDaysWarned is the refused Days kept text last warned about, so a pass every few minutes
-// warns once per stored value; nil while the stored value is valid.
-var refusedDaysWarned atomic.Pointer[string]
-
-func warnRefusedDays(refused string) {
-	if refused == "" {
-		refusedDaysWarned.Store(nil)
-		return
-	}
-	if last := refusedDaysWarned.Swap(&refused); last == nil || *last != refused {
-		// The key, never the value: settings logs no stored value.
-		slog.Warn("run retention: Days kept in config.json is not a valid number of days; removing nothing by age",
-			"key", settings.KeyChatRetentionDays)
-	}
-}
-
-// pruneStepLogs reads the step-log prune's switch on every evaluation: an absent key is on
-// (settings.DefaultPruneStepLogs), and a config.json that cannot be read, or a value that is not a boolean, prunes
-// nothing. Days kept does not gate it.
-func pruneStepLogs(ctx context.Context, configDir string) bool {
-	on, ok, err := settings.FieldStrict[bool](ctx, configDir, settings.KeyPruneStepLogs)
-	if err != nil {
-		return false
-	}
-	if !ok {
-		return settings.DefaultPruneStepLogs
-	}
-	return on
 }
 
 // cleanupStaleTemps is a var so a test can hold the cleanup open.
@@ -846,16 +920,32 @@ func forgeSnapshot(m *forges.Manager) steering.ForgeSnapshot {
 
 // wireToolsEngine starts the tools engine in its slot. An error is a failure the boot stops on;
 // a survivable one leaves the slot down with its reason.
-func wireToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
+func wireToolsEngine(cfg *Config, catalogURL func() string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
-		return buildToolsEngine(cfg, h, github)
+		return buildToolsEngine(cfg, catalogURL(), h, github)
 	})
+	tools.follow = func(e *toolbelt.Engine) error {
+		return e.SetRefresh(cmp.Or(catalogURL(), defaultCatalogURL), cfg.ToolCatalogRefresh)
+	}
 	toolsDir, _ := cfg.Tools.use()
 	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
 	if err := tools.start(); err != nil {
 		return nil, err
 	}
 	return tools, nil
+}
+
+// settledRuntime lets the tools engine hear of a save of the settings too.
+type settledRuntime struct {
+	*agent.Runtime
+	tools *toolsSlot
+}
+
+func (r settledRuntime) SettingsWritten(ctx context.Context, keys []string) {
+	r.Runtime.SettingsWritten(ctx, keys)
+	if slices.Contains(keys, settings.KeyToolCatalogURL) {
+		r.tools.catalogMoved()
+	}
 }
 
 // bakedCommands are commands the Dockerfile's runtime stage installs; the engine reports which of
@@ -865,15 +955,18 @@ var bakedCommands = []string{
 	"openssl", "tar", "bash",
 }
 
+// defaultCatalogURL is where the catalog comes from when nobody set another place. A var for the tests.
+var defaultCatalogURL = toolbelt.DefaultCatalogURL
+
 // A failed enqueue only logs, since installed tools persist on the volume. A toolbelt.New failure
 // is returned as is, for the slot to classify.
-func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader) (*toolbelt.Engine, error) {
+func buildToolsEngine(cfg *Config, catalogURL string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolbelt.Engine, error) {
 	toolsDir, err := cfg.Tools.use()
 	if err != nil {
 		return nil, err
 	}
 	catalogRefresh := &toolbelt.CatalogRefresh{
-		URL:      cfg.ToolCatalogURL,
+		URL:      cmp.Or(catalogURL, defaultCatalogURL),
 		Require:  cfg.ToolCatalogRequire,
 		Interval: cfg.ToolCatalogRefresh,
 	}
@@ -930,10 +1023,11 @@ func buildToolsEngine(cfg *Config, h *agent.Runtime, github toolbelt.ForgeReader
 	return toolsEngine, nil
 }
 
-func newSteering(cfg *Config, kiroCLI func() string) *steering.Generator {
+func newSteering(cfg *Config, kiroCLI func() string, additionalDirs func() []string, botsByAgents func() bool) *steering.Generator {
 	toolsDir, _ := cfg.Tools.use()
 	return steering.New(steering.Config{
 		WorkDir: cfg.WorkDir, ConfigDir: cfg.ConfigDir, ToolsDir: toolsDir, ServerAddr: cfg.LocalAddr, KiroCLI: kiroCLI,
+		AdditionalDirs: additionalDirs, BotsByAgents: botsByAgents,
 	})
 }
 
@@ -1073,22 +1167,12 @@ func ensureUploadDir() {
 	}
 }
 
-// openTabStore opens the open-tab set under the History window config.json holds in dir, ALWAYS returning a store: no
-// store would take the four tab commands down.
-func openTabStore(ctx context.Context, db *store.DB, dir string) *tabs.Store {
-	st, err := tabs.NewStore(ctx, db, settings.HistoryWindow(ctx, dir))
+// openTabStore opens the open-tab set under the History window, ALWAYS returning a store: no store would take the four tab
+// commands down.
+func openTabStore(ctx context.Context, db *store.DB, window time.Duration) *tabs.Store {
+	st, err := tabs.NewStore(ctx, db, window)
 	if err != nil {
 		slog.Error("the open tabs could not be read; none is shown and none can be opened until marotte starts again", "error", err)
-	}
-	return st
-}
-
-// openSpecApprovalStore opens the spec-phase approval record, ALWAYS returning a store: no store
-// would take the approve command down.
-func openSpecApprovalStore(dir string) *specapproval.Store {
-	st, err := specapproval.NewStore(dir)
-	if err != nil {
-		slog.Warn("spec approvals file not loaded", "error", err)
 	}
 	return st
 }
@@ -1127,10 +1211,20 @@ func openRunLeaseStore(ctx context.Context, db *store.DB) *runlease.Store {
 
 // startRuleEngine builds the Bots' rule engine over the chat store and the runtime, wires it into the runtime, and
 // runs it until ctx ends.
-func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runtime) (stop func()) {
+func startRuleEngine(ctx context.Context, chats ruleengine.Store, h *agent.Runtime, confirmed <-chan struct{}) (stop func()) {
 	eng := ruleengine.New(h.RuleDeps(chats))
 	h.SetRuleEngine(eng)
 	return runBackground(ctx, "rule engine", func(bctx context.Context) {
+		for waits := true; waits; { // no Bot acts before
+			select {
+			case <-confirmed:
+				waits = false
+			case <-beat.Tick(bctx):
+				beat.Turned(bctx)
+			case <-bctx.Done():
+				return
+			}
+		}
 		if err := eng.Run(bctx); err != nil {
 			slog.Error("the rule engine stopped", "error", err)
 		}
@@ -1183,7 +1277,10 @@ func sessionHolders(chats *chat.Store, residents *agent.Runtime) kirosession.Hol
 }
 
 // storeMadeAt is when the chats' store was made, for the session sweep, and this start when nobody knows.
-func storeMadeAt(db *store.DB) time.Time {
+func storeMadeAt(db *store.DB, chatsCame bool) time.Time {
+	if chatsCame { // the ones they took the place of can come back
+		return time.Now()
+	}
 	at, err := db.MadeAt()
 	if err != nil {
 		slog.Warn("when the chats' database was made cannot be read, so Kiro sessions from before this start stay", "error", err)
@@ -1281,7 +1378,7 @@ func (l *lateLockSink) bind(ctx context.Context, apply func(context.Context)) {
 // read after DropListenerEnv, minus the bridge's credential screen. A withheld name reads withheld whether
 // or not it is set, since setting it would not reach kiro-cli. A value starting with "()" is one KAS
 // refuses to expand.
-func kiroCLIEnvProbe(allow map[string]struct{}) mcp.EnvProbe {
+func kiroCLIEnvProbe(allow kirorelease.EnvAllow) mcp.EnvProbe {
 	return func(name string) mcp.EnvRefCause {
 		if kirorelease.Withholds(name, allow) {
 			return mcp.EnvRefWithheld

@@ -193,7 +193,7 @@ func TestWireToolsEngineDegradesOnRootIntegrityRefusal(t *testing.T) {
 			want := labelsOf(configDir, toolsDir, tc.plant(t, configDir, toolsDir))
 
 			logs := captureDefaultLogger(t)
-			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, ownCatalog, testRuntime(t), nil)
 			if err != nil {
 				t.Fatalf("an unfit root stopped the boot; a dev box whose volume drifted cannot be repaired from inside a container that will not start: %v", err)
 			}
@@ -279,7 +279,7 @@ func TestBoot_StartsOverFoldersOthersCanWrite(t *testing.T) {
 			logs := captureDefaultLogger(t)
 			cfg := &Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}, ToolCatalogPath: filepath.Join(t.TempDir(), "absent.json")}
 
-			tools, err := wireToolsEngine(cfg, testRuntime(t), nil)
+			tools, err := wireToolsEngine(cfg, ownCatalog, testRuntime(t), nil)
 			if err != nil {
 				t.Fatalf("wireToolsEngine = %v, want the engine", err)
 			}
@@ -352,7 +352,7 @@ func TestAppShutdownToleratesTheDegradedEngine(t *testing.T) {
 	}
 	captureDefaultLogger(t)
 
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, testRuntime(t), nil)
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, ownCatalog, testRuntime(t), nil)
 	if err != nil {
 		t.Fatalf("wireToolsEngine over an unfit root = %v, want the degraded slot", err)
 	}
@@ -381,7 +381,7 @@ func TestWireToolsEngineKeepsOtherFailuresFatal(t *testing.T) {
 	configDir, _ := fitTree(t)
 	logs := captureDefaultLogger(t)
 
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir}, testRuntime(t), nil)
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir}, ownCatalog, testRuntime(t), nil)
 
 	if err == nil {
 		t.Fatal("a missing tools dir was absorbed into a tool-less boot; only an unfit root or an unusable tools.json may degrade")

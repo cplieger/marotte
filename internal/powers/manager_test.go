@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cplieger/marotte/internal/kirorelease"
 )
 
 func TestManager_TheCLIInheritsTheEnvironmentUnderTheOverlay(t *testing.T) {
@@ -76,11 +78,11 @@ func TestManager_ARefusalCountsTheBytesKiroCLIWrote(t *testing.T) {
 func TestManager_TheCLIGetsTheScreenedEnvironment(t *testing.T) {
 	t.Setenv("FOO_TOKEN", "leak")
 	for name, tc := range map[string]struct {
-		allow map[string]struct{}
+		allow kirorelease.EnvAllow
 		want  string
 	}{
 		"no allowlist":      {want: ""},
-		"FOO_TOKEN allowed": {allow: map[string]struct{}{"FOO_TOKEN": {}}, want: "leak"},
+		"FOO_TOKEN allowed": {allow: func(name string) bool { return name == "FOO_TOKEN" }, want: "leak"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

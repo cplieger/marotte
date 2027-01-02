@@ -112,12 +112,11 @@ func TestWriteMemory_NamesEachRepoTag(t *testing.T) {
 }
 
 // TestWriteMemory_FollowsTheDeviceDefault pins that the section follows the memoryOn callback, kiro-cli's device
-// Memory choice, and not config.json: a stale memory_mode left there renders nothing.
+// Memory choice.
 func TestWriteMemory_FollowsTheDeviceDefault(t *testing.T) {
 	workDir := t.TempDir()
 	writeRepo(t, workDir, "marotte", "git@github.com:cplieger/marotte.git", false)
 	cfg := t.TempDir()
-	mustWrite(t, filepath.Join(cfg, "config.json"), `{"memory_mode":"learn"}`)
 	for _, tc := range []struct {
 		name string
 		on   func() bool

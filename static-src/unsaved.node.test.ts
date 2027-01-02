@@ -15,6 +15,11 @@ const COMMITTED = "page-reload.ts commits a focused field before any reload";
 const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#prompt-input":
     "composer-state.ts saves the draft 600 ms after the last keystroke, sent at once before a reload; a draft the server refused holds the reload (refused-saves.ts), and so does text or a file staged with no chat open",
+  "#notify-contact": `server-options.ts saves it on change; ${COMMITTED}`,
+  "#browse-roots": `server-options.ts saves it on change; ${COMMITTED}`,
+  "#bridge-env": `server-options.ts saves it on change; ${COMMITTED}`,
+  "#acp-args": `server-options.ts saves it on change; ${COMMITTED}`,
+  "#tool-catalog-url": `server-options.ts saves it on change; ${COMMITTED}`,
   "#knowledge-include-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-exclude-patterns": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
   "#knowledge-chunk-size": `knowledge-tuning.ts saves it on change; ${COMMITTED}`,
@@ -22,6 +27,8 @@ const SAVES_AS_IT_CHANGES: Readonly<Record<string, string>> = {
   "#knowledge-max-files": `settings.ts saves it on change; ${COMMITTED}`,
   "#compaction-instructions": `settings.ts saves it on change; ${COMMITTED}`,
   "#chat-retention-days": `settings.ts saves it on change; ${COMMITTED}`,
+  "#backups-nightly": `settings-backups.ts saves it on change; ${COMMITTED}`,
+  "#backups-by-hand": `settings-backups.ts saves it on change; ${COMMITTED}`,
   "#chat-message-delivery-limit": `settings.ts saves it on change; ${COMMITTED}`,
   "#shell-command-timeout": `settings.ts saves it on change; ${COMMITTED}`,
   "#engine-heap-mib": `settings.ts saves it on change; ${COMMITTED}`,
@@ -62,6 +69,7 @@ const HELD_BY: Readonly<Record<string, string>> = {
   "#run-composer-input": "run-view.ts",
   "#subagent-composer-input": "subagent-view.ts",
   "#modal-provider": "modals.ts",
+  "#modal-api-key": "modals.ts",
   "#modal-region": "modals.ts",
   "#mcp-raw-input": "mcp-panels.ts",
   "#mcp-remote-name": "mcp-panels.ts",

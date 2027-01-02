@@ -36,7 +36,7 @@ func waitShown(t *testing.T, st *tabs.Store, want []string, after string) {
 
 func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	set := testsupport.Settings(t, `{}`)
 	now := time.Now()
 	cs := newTestChatStore(t)
 	db := testsupport.ChatDB(t, cs.Dir())
@@ -50,13 +50,13 @@ func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	if err := db.Save(t.Context(), func(ctx context.Context, c *store.Change) error { return c.PutTabs(ctx, nil, recent) }); err != nil {
 		t.Fatalf("Setup: save Recently closed: %v", err)
 	}
-	st, err := tabs.NewStore(t.Context(), db, settings.DefaultHistoryWindow)
+	st, err := tabs.NewStore(t.Context(), db, testHistoryWindow)
 	if err != nil {
 		t.Fatalf("Setup: tabs.NewStore: %v", err)
 	}
 	br := newFakeBridge()
 	rt := newRuntimeOn(context.Background(), t.TempDir(), fakeEngineOf(func() engineSession { return br }, laneOf(br)), cs,
-		WithTabs(st), WithConfigDir(dir))
+		WithTabs(st), WithSettings(set))
 	cs.wire(rt)
 	t.Cleanup(func() { shutdownHub(t, rt) })
 	awaitBoot(rt)
@@ -72,15 +72,15 @@ func TestSettingsWritten_ReappliesTheHistoryWindow(t *testing.T) {
 	})
 	waitShown(t, st, []string{"c-10h"}, "under the default 24h")
 
-	writeSetting(t, dir, settings.KeyHistoryWindowHours, 6)
+	writeSetting(t, set, settings.KeyHistoryWindowHours, 6)
 	rt.SettingsWritten(t.Context(), []string{settings.KeyHistoryWindowHours})
 	waitShown(t, st, []string{}, "after history_window_hours 6")
 
-	writeSetting(t, dir, settings.KeyHistoryWindowHours, 72)
-	rt.SettingsWritten(t.Context(), nil)
-	waitShown(t, st, []string{"c-10h", "c-30h"}, "after history_window_hours 72 with unknown keys")
+	writeSetting(t, set, settings.KeyHistoryWindowHours, 72)
+	rt.SettingsWritten(t.Context(), []string{settings.KeyHistoryWindowHours})
+	waitShown(t, st, []string{"c-10h", "c-30h"}, "after history_window_hours 72")
 
-	writeSetting(t, dir, settings.KeyChatRetentionDays, 1)
+	writeSetting(t, set, settings.KeyChatRetentionDays, 1)
 	rt.SettingsWritten(t.Context(), []string{settings.KeyChatRetentionDays})
 	waitShown(t, st, []string{"c-10h"}, "after chat_retention_days 1 caps 72h at a day")
 }

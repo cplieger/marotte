@@ -37,11 +37,11 @@ type chatEngine interface {
 	// session reads only at open moved, and pushes the engine each live setting it has not
 	// confirmed. Call it once the write has landed.
 	ReconcileSessionSettings(ctx context.Context)
-	// SettingsWritten is the one after-write rule for a config.json write: keys are the keys it
-	// changed, nil when any may have. Call it once the write has landed.
+	// SettingsWritten is what follows a save of the settings; keys are those whose value changed. Call it once the save
+	// has landed.
 	SettingsWritten(ctx context.Context, keys []string)
-	// SecurityProfileChoice is the Settings profile a new chat is pinned to, and whether one is saved.
-	SecurityProfileChoice(ctx context.Context) (id string, saved bool)
+	// SecurityProfileChoice is the profile in Settings, and whether one is saved.
+	SecurityProfileChoice() (id string, saved bool)
 }
 
 // governanceLocks is the administrator's lock map as this package reads it, to
@@ -78,7 +78,7 @@ type defaultModelSource interface {
 type SteeringGenerator interface {
 	CustomPath() string
 	// BotGuide is what an agent of chatID reads before it sets up a Bot.
-	BotGuide(ctx context.Context, chatID marotte.ChatID) string
+	BotGuide(chatID marotte.ChatID) string
 }
 
 // AccountUsageProvider fetches account usage (plan, credits, quota) via KAS's

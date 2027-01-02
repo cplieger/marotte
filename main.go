@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 
 	"github.com/cplieger/marotte/internal/agentshell"
 	"github.com/cplieger/marotte/internal/composition"
@@ -55,6 +56,7 @@ func runMain() int {
 	if code, ran := runSubcommand(os.Args[1:]); ran {
 		return code
 	}
+	environ := os.Environ() // as marotte found it, for a start again
 	cfg := composition.ConfigFromEnv()
 	if err := composition.DropListenerEnv(); err != nil {
 		slog.Warn("config: children may inherit the listener settings", "error", err)
@@ -75,6 +77,19 @@ func runMain() int {
 		slog.Error("build", "error", err)
 		return 1
 	}
+	if code := serve(app); code != 0 || !app.Again() {
+		return code
+	}
+	self, err := os.Executable()
+	if err == nil {
+		err = syscall.Exec(self, os.Args, environ) //nolint:gosec // G204: marotte itself, as it was started
+	}
+	slog.Error("marotte ended to start again and cannot; start it", "error", err)
+	return 1
+}
+
+// serve runs app to its end.
+func serve(app *composition.App) int {
 	defer app.Shutdown()
 	if err := app.Run(); err != nil {
 		return 1
@@ -91,8 +106,8 @@ func runSubcommand(args []string) (code int, ran bool) {
 	switch args[0] {
 	default:
 		// The word is not repeated: it can be a secret that stands in the wrong place.
-		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s, %s and %s\n",
-			composition.HealthCommand, composition.StoreCommand, version.Command)
+		fmt.Fprintf(os.Stderr, "marotte: no such command. Without one marotte starts. Its commands are %s, %s, %s and %s\n",
+			composition.HealthCommand, composition.StoreCommand, composition.AdminCommand, version.Command)
 		return 2, true
 	case version.Command:
 		fmt.Println(version.Build)
@@ -103,6 +118,8 @@ func runSubcommand(args []string) (code int, ran bool) {
 		return composition.RunPaths(os.Stdout, os.Stderr), true
 	case composition.HealthCommand:
 		return composition.RunHealth(os.Stderr), true
+	case composition.AdminCommand:
+		return composition.RunAdmin(context.Background(), args[1:], os.Stdout, os.Stderr), true
 	case composition.StoreCommand:
 		return composition.RunStore(context.Background(), args[1:], os.Stdout, os.Stderr), true
 	}

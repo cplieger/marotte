@@ -326,8 +326,8 @@ function adopt(s: EffectiveSettings, from: Source): boolean {
 }
 
 /** Take a settings read's payload. True when settings-state.accepts adopts it, so the caller may
- *  apply it; false when it is older than settings this page holds. A deleted or restored
- *  config.json serves a lower version, refused here until the write after it starts a later epoch. */
+ *  apply it; false when it is older than settings this page holds. The server's version
+ *  only rises, a restart's included. */
 export function adoptSettings(s: EffectiveSettings): boolean {
   return adopt(s, "read");
 }

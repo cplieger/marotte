@@ -110,7 +110,7 @@ func (h *signInHealth) accountChanged() {
 
 // standing reads the vault, ok false when the vault answers no ask (none wired, or the API key signs the engine in).
 func (h *signInHealth) standing() (signin.Standing, bool) {
-	if h.link.vault == nil || h.link.apiKey {
+	if h.link.vault == nil || h.link.keyed() {
 		return signin.Standing{}, false
 	}
 	return h.link.vault.Standing(h.link.backend), true
@@ -120,7 +120,7 @@ func (h *signInHealth) standing() (signin.Standing, bool) {
 func (h *signInHealth) verdict(now time.Time, refused bool) (state marotte.SignInState, cause marotte.SignInCause, since time.Time, wait time.Duration) {
 	st, vaulted := h.standing()
 	switch {
-	case !vaulted && refused && h.link.apiKey:
+	case !vaulted && refused && h.link.keyed():
 		return marotte.SignInSignedOut, marotte.SignInCauseAPIKeyRefused, time.Time{}, 0
 	case !vaulted && refused:
 		return marotte.SignInSignedOut, marotte.SignInCauseRefused, time.Time{}, 0

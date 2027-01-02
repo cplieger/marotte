@@ -22,9 +22,9 @@ func TestSensitive_DefaultRootKeepsEveryExistingEntry(t *testing.T) {
 		{Path: "/config/backups/", IsDir: true},
 		{Path: "/config/keys/", IsDir: true},
 		{Path: "/config/admin/", IsDir: true},
+		{Path: "/config/mcp.json", Family: true},
 		{Path: "/config/push-subs.json"},
 		{Path: "/config/vapid-keys.json"},
-		{Path: "/config/mcp.json", Family: true},
 		{Path: "/config/mcp-secrets.json", Family: true},
 		{Path: "/config/forge-store/", IsDir: true},
 		{Path: "/config/forge-connections.json", Family: true},
@@ -178,10 +178,6 @@ func TestBrowseRootRefusesKernelTrees(t *testing.T) {
 	}
 	for _, root := range []string{"/proc", "/proc/self", "/sys/x", "/dev", link} {
 		t.Run(root, func(t *testing.T) {
-			roots, invalid := ParseBrowseRoots(root)
-			if len(roots) != 0 || len(invalid) != 1 || !strings.Contains(invalid[0], "kernel trees cannot be browsed") {
-				t.Errorf("ParseBrowseRoots(%q) = %v, %v; want one kernel-tree refusal", root, roots, invalid)
-			}
 			mounts, errs := openMounts(testRoots(root))
 			for _, m := range mounts {
 				_ = m.root.Close()
@@ -190,9 +186,6 @@ func TestBrowseRootRefusesKernelTrees(t *testing.T) {
 				t.Errorf("openMounts(%q) = %d mounts, %v; want one kernel-tree refusal", root, len(mounts), errs)
 			}
 		})
-	}
-	if roots, invalid := ParseBrowseRoots("/procfs:/devices"); len(roots) != 2 || len(invalid) != 0 {
-		t.Errorf("a sibling name sharing a prefix = %v, %v; want both kept", roots, invalid)
 	}
 }
 
@@ -295,5 +288,32 @@ func TestMovedProtectedDirUnderBrowseRoot(t *testing.T) {
 	})
 	if rec := getReq(t, h, "/api/files?path="+prefix); rec.Code != http.StatusOK {
 		t.Errorf("the browse root itself = %d; want 200", rec.Code)
+	}
+}
+
+// A saved folder that opens nothing has to be refused when it is entered: a link to what no root may be, and what the
+// deny list hides as a whole.
+func TestCheckRoot(t *testing.T) {
+	base := t.TempDir()
+	home, data := filepath.Join(base, "home"), filepath.Join(base, "data")
+	for _, dir := range []string{filepath.Join(home, "notes"), filepath.Join(data, "keys")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, to := range map[string]string{"root": "/", "proc": "/proc/self", "house": filepath.Join(home, "notes"), "good": data} {
+		if err := os.Symlink(to, filepath.Join(base, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deny := NewSensitive(filepath.Join(base, "config")).WithProtectedDirs(home, filepath.Join(data, "keys"))
+	for name, want := range map[string]string{
+		"data": "", "good": "", "root": "cannot be a root", "proc": "kernel trees cannot be browsed",
+		"home": "keeps this folder out", "home/notes": "keeps this folder out", "house": "keeps this folder out", "data/keys": "keeps this folder out",
+	} {
+		err := deny.CheckRoot(Root{Dir: filepath.Join(base, name), Label: "browse_roots entry 1"})
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "browse_roots entry 1: ")) {
+			t.Errorf("CheckRoot(%s) = %v, want %q", name, err, want)
+		}
 	}
 }

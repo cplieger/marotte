@@ -119,6 +119,7 @@ const m = vi.hoisted(() => {
     initGovernance: vi.fn(),
     initRuntimeHealth: vi.fn(),
     initEngineStatus: vi.fn(),
+    initSettingsConfirm: vi.fn(),
     initWorkspaceTrust: vi.fn(),
     initStatusVersions: vi.fn(),
     loadVersions: vi.fn(),
@@ -224,8 +225,12 @@ vi.mock("./chat.js", () => ({
   showRequiredPageFailure: m.showRequiredPageFailure,
 }));
 vi.mock("./governance.js", () => ({ initGovernance: m.initGovernance }));
-vi.mock("./runtime-health.js", () => ({ initRuntimeHealth: m.initRuntimeHealth }));
+vi.mock("./runtime-health.js", () => ({
+  initRuntimeHealth: m.initRuntimeHealth,
+  checkRuntimeHealth: () => Promise.resolve(),
+}));
 vi.mock("./engine-status.js", () => ({ initEngineStatus: m.initEngineStatus }));
+vi.mock("./settings-confirm.js", () => ({ initSettingsConfirm: m.initSettingsConfirm }));
 vi.mock("./workspace-trust.js", () => ({ initWorkspaceTrust: m.initWorkspaceTrust }));
 vi.mock("./status.js", () => ({
   initStatusVersions: m.initStatusVersions,
@@ -461,6 +466,21 @@ describe("the identity verdict gates one row", () => {
     expect(m.toastError).toHaveBeenCalledWith(
       expect.stringContaining("timed out"),
       expect.objectContaining({ label: "Retry" }),
+    );
+  });
+
+  it("leaves an unavailable whoami to the banner while marotte's data is gone", async () => {
+    m.resolveIdentity.mockResolvedValue({ state: "unavailable", reason: "timed out" });
+
+    const { startBoot } = await freshBoot();
+    const { storeLost } = await import("./lost-store.js");
+    storeLost.value = true;
+    await startBoot({ applyRoute: m.applyRoute });
+    storeLost.value = false;
+
+    expect(m.toastError).not.toHaveBeenCalledWith(
+      expect.stringContaining("timed out"),
+      expect.anything(),
     );
   });
 
@@ -1240,6 +1260,7 @@ describe("a boot inside a reload loop", () => {
     expect(m.initGovernance).toHaveBeenCalledTimes(1);
     expect(m.initRuntimeHealth).toHaveBeenCalledTimes(1);
     expect(m.initEngineStatus).toHaveBeenCalledTimes(1);
+    expect(m.initSettingsConfirm).toHaveBeenCalledTimes(1);
     expect(m.initWorkspaceTrust).toHaveBeenCalledTimes(1);
     // The live-runs inventory is not fetched: the `connected` handshake states it.
     expect(m.refetchLiveRuns).not.toHaveBeenCalled();

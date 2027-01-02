@@ -966,3 +966,25 @@ func TestEngine_DropsAnEventWhoseEvaluationPanics(t *testing.T) {
 		})
 	})
 }
+
+// A rule at an hour goes by the time zone in the settings, and a change moves its next run at once. Not parallel: the
+// zone holds for the process.
+func TestEngine_AnotherTimeZoneMovesTheNextRunAtOnce(t *testing.T) {
+	was := rule.Zone()
+	t.Cleanup(func() { rule.SetZone(was) })
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		rule.SetZone(time.UTC)
+		ahead := time.FixedZone("three hours ahead", 3*60*60)
+		clock := h.t0.Add(2 * time.Hour).In(ahead).Format("15:04")
+		h.seedBot("b1", armedRule("r1", specOf("Tidy", nil, atT("t1", clock)), h.at(0)))
+		h.start()
+		h.advance(time.Hour)
+		rule.SetZone(ahead)
+		h.eng.ZoneMoved()
+		h.advance(time.Hour - time.Second)
+		h.wantSent("a second early", 0)
+		h.advance(time.Second)
+		h.wantSent("at the hour of the new zone", 1)
+	})
+}

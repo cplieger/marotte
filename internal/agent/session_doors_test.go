@@ -8,9 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cplieger/marotte/internal/filemode/filemodetest"
 	"github.com/cplieger/marotte/internal/marotte"
-	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/signin"
 )
 
@@ -133,11 +131,11 @@ func reloadMarked(h *Runtime, chatID marotte.ChatID) bool {
 
 func TestSettings_SessionDoorMoveReloadsSessionsAndNeverRestarts(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
-	writeSetting(t, dir, settings.KeyBackgroundJobs, false)
+	writeSetting(t, set, "background_jobs", false)
 	h.ReconcileSessionSettings(t.Context())
 	if !reloadMarked(h, "c1") {
 		t.Error("a session-door move left the resident session unmarked")
@@ -150,12 +148,12 @@ func TestSettings_SessionDoorMoveReloadsSessionsAndNeverRestarts(t *testing.T) {
 
 func TestSettings_EngineDoorMoveMakesRestartPending(t *testing.T) {
 	t.Parallel()
-	h, dir, src := restartFixture(t)
+	h, set, src := restartFixture(t)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
 		t.Fatalf("OpenBridge: %v", err)
 	}
 	executingLease(t, h, "wf_1")
-	pendRestart(t, h, dir, 1024)
+	pendRestart(t, h, set, 1024)
 	if st := h.engine.status(); !st.Restart.Pending || !slices.Equal(st.Restart.Reasons, []marotte.EngineReason{reasonHeap}) {
 		t.Errorf("status = %+v, want a restart pending for %s", st.Restart, reasonHeap)
 	}
@@ -201,7 +199,7 @@ func (*flowBackend) Poll(context.Context, signin.DeviceStart, signin.Choose) (si
 
 func TestSignIn_AnotherBackendsSignInLeavesTheEngineSessionsAlone(t *testing.T) {
 	t.Parallel()
-	vault := openVault(t, filemodetest.NewDisk(), &flowBackend{id: "test"}, &flowBackend{id: "other"})
+	vault := openVault(t, noSignInDB(t), &flowBackend{id: "test"}, &flowBackend{id: "other"})
 	h, _ := reopenFixture(t, WithSignIn(vault, "test"))
 	awaitBoot(h)
 	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
@@ -232,72 +230,5 @@ func TestSignIn_AnotherBackendsSignInLeavesTheEngineSessionsAlone(t *testing.T) 
 	signIn("test")
 	if !reloadMarked(h, "c1") {
 		t.Error("the engine backend's first sign-in left the resident session unmarked")
-	}
-}
-
-func TestUnreadableConfig_AResidentSessionIsNotMarkedUntilTheRepairMovesAValue(t *testing.T) {
-	t.Parallel()
-	dir := writeSettings(t, `{"background_jobs":false}`)
-	h := reopenFixtureIn(t, dir, nil)
-	awaitBoot(h)
-	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-
-	rewriteConfigByHand(t, dir, `{"background_jobs":`)
-	h.ReconcileSessionSettings(t.Context())
-	if reloadMarked(h, "c1") {
-		t.Error("an unreadable config.json marked the open chat to reload onto the defaults")
-	}
-	rewriteConfigByHand(t, dir, `{"background_jobs":false}`)
-	h.ReconcileSessionSettings(t.Context())
-	if reloadMarked(h, "c1") {
-		t.Error("a repair to the same document marked the open chat to reload")
-	}
-	rewriteConfigByHand(t, dir, `{"background_jobs":true}`)
-	h.ReconcileSessionSettings(t.Context())
-	if !reloadMarked(h, "c1") {
-		t.Error("a repair that moved background jobs left the open chat unmarked")
-	}
-}
-
-// A chat marked before config.json broke keeps its session until the file reads again, then reloads once.
-func TestUnreadableConfig_AMarkedSessionWaitsForConfigToReadBeforeItReloads(t *testing.T) {
-	t.Parallel()
-	h, dir, _ := restartFixture(t)
-	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-		t.Fatalf("OpenBridge: %v", err)
-	}
-	sb1 := h.bridge.mgr.get("c1")
-	writeSetting(t, dir, settings.KeyBackgroundJobs, false)
-	h.ReconcileSessionSettings(t.Context())
-	if !reloadMarked(h, "c1") {
-		t.Fatal("Setup: a background jobs move left the open chat unmarked")
-	}
-
-	rewriteConfigByHand(t, dir, `{"background_jobs":`)
-	if _, err := h.coord.openReleased(t.Context(), "c1", ""); err != nil {
-		t.Fatalf("OpenBridge over an unreadable config.json: %v", err)
-	}
-	if h.bridge.mgr.get("c1") != sb1 {
-		t.Error("the marked chat reloaded while config.json cannot be read")
-	}
-	if !reloadMarked(h, "c1") {
-		t.Error("the marked chat lost its mark while config.json cannot be read")
-	}
-
-	rewriteConfigByHand(t, dir, `{"background_jobs":false}`)
-	sb2, err := h.coord.openReleased(t.Context(), "c1", "")
-	if err != nil {
-		t.Fatalf("OpenBridge after the repair: %v", err)
-	}
-	if sb2 == sb1 {
-		t.Fatal("the marked chat did not reload once config.json reads again")
-	}
-	if reloadMarked(h, "c1") {
-		t.Error("the reloaded chat is still marked")
-	}
-	if so := fakeOf(sb2).lastSessionOpts(); so == nil || so.Features.BackgroundJobs {
-		t.Errorf("the reload's door = %+v, want background jobs off", so)
 	}
 }

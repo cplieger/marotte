@@ -88,7 +88,8 @@
   }
 }
 
-[id="modal-sso-form"] {
+[id="modal-sso-form"],
+[id="modal-key-form"] {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -105,6 +106,12 @@
   border-radius: var(--r);
   font-size: var(--fs-sm);
   font-family: var(--font-sans);
+}
+
+.modal-hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-tertiary);
 }
 
 .modal-status {

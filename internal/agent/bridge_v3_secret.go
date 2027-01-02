@@ -17,36 +17,46 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/mcp"
 	"github.com/cplieger/marotte/internal/secretstore"
+	"github.com/cplieger/marotte/internal/store"
 )
 
-// openSecretStore opens the one store every engine generation's sessions share, nil without a config dir or when
+// openSecretStore opens the one store every engine generation's sessions share, nil without a database or when
 // it cannot open: then the engine is not offered `_meta.kiro.secretStorage` and MCP OAuth re-registers per spawn.
-// The error is the failed open's, nil without a config dir.
-func openSecretStore(configDir string) (*secretstore.Store, error) {
-	if configDir == "" {
+func openSecretStore(ctx context.Context, db *store.DB) (*secretstore.Store, error) {
+	if db == nil {
 		return nil, nil
 	}
-	s, err := secretstore.New(configDir)
-	if err != nil {
-		slog.Error("secretstore: open failed; MCP credentials will not persist", "error", err)
-		return nil, err
-	}
-	return s, nil
+	return secretstore.New(ctx, db.Setup(), db.Keys())
 }
 
-// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a config
-// dir. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
+// ReopenSecretStore opens the store that could not be opened, once the key file is another one. The engine is offered it
+// at its next start, which comes as soon as it is idle.
+func (rt *Runtime) ReopenSecretStore(ctx context.Context) error {
+	if rt.inbound.secrets.Load() != nil {
+		return nil
+	}
+	s, err := openSecretStore(ctx, rt.db)
+	if s != nil {
+		rt.inbound.secrets.Store(s)
+		rt.engine.reconcile(rt.lifecycle.shutdownCtx)
+	}
+	return err
+}
+
+// IdentityProviderChange is what fences every stored organization session for a provider change, nil without a
+// database. A change from a configured or held provider restarts the engine as it ends (engineGrantChange). After a failed
 // open it refuses every change, a first set-up included: the file may still hold the previous provider's grant, which the next start that
 // opens it would serve beside the new provider.
 func (rt *Runtime) IdentityProviderChange() func(hadProvider bool) (mcp.GrantChange, error) {
-	if rt.inbound.secretsErr != nil {
-		return func(bool) (mcp.GrantChange, error) { return nil, mcp.ErrGrantStoreUnopened }
-	}
-	if rt.inbound.secrets == nil {
+	if rt.db == nil {
 		return nil
 	}
 	return func(hadProvider bool) (mcp.GrantChange, error) {
-		change := rt.inbound.secrets.BeginIdentityProviderChange(hadProvider)
+		secrets := rt.inbound.secrets.Load()
+		if secrets == nil {
+			return nil, mcp.ErrGrantStoreUnopened
+		}
+		change := secrets.BeginIdentityProviderChange(hadProvider)
 		if !hadProvider {
 			return change, nil
 		}
@@ -70,8 +80,8 @@ func (c *engineGrantChange) DeleteSessions(ctx context.Context) error {
 }
 
 // End lifts the fence, then restarts the engine after a deletion. The refresh comes first so the fenced generation's
-// reason is queued whatever the restart answers: held over an unreadable config.json, or a restart already under way
-// whose next generation began before the fence ended, it applies when the engine is next idle.
+// reason is queued whatever the restart answers: when one is under way already whose next generation began before the
+// fence ended, it applies when the engine is next idle.
 func (c *engineGrantChange) End() {
 	c.IdentityProviderChange.End()
 	if !c.deleted {
@@ -79,7 +89,7 @@ func (c *engineGrantChange) End() {
 	}
 	ctx := c.rt.lifecycle.shutdownCtx
 	c.rt.engine.refresh(ctx)
-	if err := c.rt.engine.confirmRestart(ctx); err != nil {
+	if err := c.rt.engine.confirmRestart(); err != nil {
 		slog.Info("organization provider changed; the agent engine restarts once it can", "error", err)
 	}
 }
@@ -88,7 +98,7 @@ func (c *engineGrantChange) End() {
 // ended (EngineReasonIdentityProvider).
 func (rt *Runtime) identityProviderFenced() bool {
 	_, gen := rt.engine.current()
-	return rt.inbound.secrets.IdentityProviderFenced(gen)
+	return rt.inbound.secrets.Load().IdentityProviderFenced(gen)
 }
 
 // secretKeyParams is the shape of a get/delete request: `{key}`.
@@ -117,14 +127,14 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 	}
 	switch msg.Method {
 	case methodKiroSecretGet:
-		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets, gen, msg.Params), nil)
+		in.respondBridge(ctx, chatID, origin, msg, secretGetResult(in.secrets.Load(), gen, msg.Params), nil)
 		return true
 	case methodKiroSecretStore:
-		result, err := secretStoreResult(ctx, in.secrets, gen, msg.Params)
+		result, err := secretStoreResult(ctx, in.secrets.Load(), gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	case methodKiroSecretDelete:
-		result, err := secretDeleteResult(ctx, in.secrets, gen, msg.Params)
+		result, err := secretDeleteResult(ctx, in.secrets.Load(), gen, msg.Params)
 		in.respondBridge(ctx, chatID, origin, msg, result, err)
 		return true
 	default:
@@ -133,12 +143,12 @@ func (in *inbound) handleKiroSecretRequest(ctx context.Context, chatID marotte.C
 }
 
 // A miss and a nil store both answer null, never an error.
-func secretGetResult(store *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
+func secretGetResult(secrets *secretstore.Store, gen uint64, params json.RawMessage) secretGetBody {
 	p := decodeSecretKey(params)
-	if store == nil || p.Key == "" {
+	if secrets == nil || p.Key == "" {
 		return secretGetBody{}
 	}
-	v, ok := store.Get(gen, p.Key)
+	v, ok := secrets.Get(gen, p.Key)
 	if !ok {
 		return secretGetBody{}
 	}
@@ -147,7 +157,7 @@ func secretGetResult(store *secretstore.Store, gen uint64, params json.RawMessag
 
 // secretStoreResult answers `_kiro/secret/store` with `{}`, or an error: KAS rethrows it into
 // MCP connect, so a full disk surfaces instead of an empty read-back.
-func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
+func secretStoreResult(ctx context.Context, secrets *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	var p secretStoreParams
 	if params != nil {
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -158,12 +168,12 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/store: key is required"}
 	}
-	if store == nil {
+	if secrets == nil {
 		// Unreachable unless the peer calls a method it was not offered: answered as a protocol error.
 		slog.Warn("v3 secret store: no store configured, credential not persisted", "key", p.Key)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: no credential store configured"}
 	}
-	if err := store.Set(ctx, gen, p.Key, p.Value); err != nil {
+	if err := secrets.Set(ctx, gen, p.Key, p.Value); err != nil {
 		// Key only: the value is a secret.
 		logSecretWriteFailure("v3 secret store: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/store: " + err.Error()}
@@ -172,16 +182,16 @@ func secretStoreResult(ctx context.Context, store *secretstore.Store, gen uint64
 }
 
 // secretDeleteResult answers `_kiro/secret/delete` with `{}`, or an error KAS rethrows. An absent key succeeds.
-func secretDeleteResult(ctx context.Context, store *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
+func secretDeleteResult(ctx context.Context, secrets *secretstore.Store, gen uint64, params json.RawMessage) (map[string]any, error) {
 	p := decodeSecretKey(params)
 	if p.Key == "" {
 		return nil, &marotte.RPCError{Code: -32602, Message: "secret/delete: key is required"}
 	}
-	if store == nil {
+	if secrets == nil {
 		// Nothing was stored, so the key is already absent.
 		return map[string]any{}, nil
 	}
-	if err := store.Delete(ctx, gen, p.Key); err != nil {
+	if err := secrets.Delete(ctx, gen, p.Key); err != nil {
 		logSecretWriteFailure("v3 secret delete: persist failed", p.Key, err)
 		return nil, &marotte.RPCError{Code: -32603, Message: "secret/delete: " + err.Error()}
 	}

@@ -14,7 +14,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/measure/v3"
+	"github.com/cplieger/go/sqlitestore/backup"
+	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/version"
 )
 
@@ -45,15 +48,8 @@ var throughputOffReasons = []string{
 // signInStates are the names marotte.SignInState gives the Kiro sign-in's state.
 var signInStates = []string{"ok", "failing", "signed_out", "none"}
 
-// The reasons a sign-in save fails.
-const (
-	// SignInStagedCopyLeft is a save refused because an earlier save's staged copy is still on disk.
-	SignInStagedCopyLeft = "staged_copy_left"
-	// SignInWriteFailed is a save whose write to the sign-in file failed.
-	SignInWriteFailed = "write_failed"
-)
-
-var signInSaveReasons = []string{SignInStagedCopyLeft, SignInWriteFailed}
+// signInWriteFailed is the one reason a sign-in save fails.
+const signInWriteFailed = "write_failed"
 
 // The answers the floor gives an automatic Bot turn's permission ask for the absent user.
 const (
@@ -122,7 +118,7 @@ var (
 			"Kiro sign-in outage.", measure.UnitCount, []string{"class"},
 		measure.WithSeed(each(promptFailureClasses)...))
 	signInSaveFailures = measure.NewLabeledCounter("signin_save_failures_total",
-		"Sign-in changes the sign-in file could not take, by backend and reason.", measure.UnitCount,
+		"Sign-in changes that could not be saved, by backend and reason.", measure.UnitCount,
 		[]string{"backend", labelReason})
 	signInState = measure.NewLabeledGauge("signin_state",
 		"1 for the Kiro sign-in's current state and 0 for the others: ok, failing (renewals have failed for 2 "+
@@ -185,13 +181,28 @@ var (
 		"Index-write lines in the agent engine's log that marotte could not read.", measure.UnitCount)
 	chatBackupDesc = measure.NewGaugeDesc("chat_backup_failing",
 		"1 while the last nightly backup of the chats failed or is missing, else 0.", measure.UnitNone, nil)
-	// chatBackupFailing is read at each scrape, so a backup that hangs shows as missing with time alone.
-	chatBackupFailing = measure.NewCollector(func(_ context.Context, e *measure.Emitter) error {
-		read := chatBackupRead.Load()
-		e.Emit(chatBackupDesc, flag(read != nil && (*read)()))
+	chatBackupFailing = measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
+		active, _, err := conditionsNow(ctx)
+		if err != nil {
+			return err
+		}
+		e.Emit(chatBackupDesc, flag(slices.ContainsFunc(active, noGoodBackup)))
 		return nil
 	}, chatBackupDesc)
-	chatBackupRead       atomic.Pointer[func() bool]
+	conditionDesc = measure.NewGaugeDesc("condition",
+		"1 while the condition with this code and instance id stands, else 0.", measure.UnitNone, []string{"code", "id"})
+	conditionSeries = measure.NewCollector(func(ctx context.Context, e *measure.Emitter) error {
+		active, ids, err := conditionsNow(ctx)
+		if err != nil {
+			return err
+		}
+		for _, s := range conditions.Codes.Series(active, ids) {
+			e.Emit(conditionDesc, flag(s.Active), s.Code, s.ID)
+		}
+		return nil
+	}, conditionDesc)
+	conditionRead        atomic.Pointer[ConditionRead]
+	errorsLogged         = measure.NewErrorsLogged()
 	unownedSessionFrames = measure.NewCounter("unowned_session_frames_total",
 		"Session frames from the agent engine that no chat, workflow step or sub-agent owned, so marotte dropped or "+
 			"refused them.", measure.UnitCount)
@@ -203,7 +214,7 @@ func init() {
 		retentionRemoved,
 		retentionRemovalFailures, retentionDeadline, retentionLastSuccess, engineIndexWrite, retentionLastPrune,
 		retentionLastPruneSteps, retentionSignalMissing, retentionSignalParseFailures, chatBackupFailing,
-		unownedSessionFrames)
+		conditionSeries, errorsLogged, unownedSessionFrames)
 	buildInfo.Set(version.Build)
 }
 
@@ -241,16 +252,11 @@ func EngineExited(cause string) { engineExits.Inc(cause) }
 // PromptFailed counts one failed prompt under class, one of promptFailureClasses.
 func PromptFailed(class string) { promptFailures.Inc(class) }
 
-// SignInBackend pre-sets the sign-in save failure series of a backend at zero, for every reason.
-func SignInBackend(backend string) {
-	for _, r := range signInSaveReasons {
-		signInSaveFailures.Add(0, backend, r)
-	}
-}
+// SignInBackend pre-sets the sign-in save failure series of a backend at zero.
+func SignInBackend(backend string) { signInSaveFailures.Add(0, backend, signInWriteFailed) }
 
-// SignInSaveFailed counts one failed sign-in save of backend under reason, SignInStagedCopyLeft or
-// SignInWriteFailed.
-func SignInSaveFailed(backend, reason string) { signInSaveFailures.Inc(backend, reason) }
+// SignInSaveFailed counts one failed sign-in save of backend.
+func SignInSaveFailed(backend string) { signInSaveFailures.Inc(backend, signInWriteFailed) }
 
 // SignInState sets marotte_signin_state: 1 for state, one of signInStates, and 0 for the others.
 func SignInState(state string) {
@@ -338,6 +344,27 @@ func RetentionRemoved(kind, reason string, n int) {
 // UnownedSessionFrame counts one session frame no chat, step or sub-agent owned.
 func UnownedSessionFrame() { unownedSessionFrames.Inc() }
 
+// ErrorLogged counts one line at ERROR by its event name, "other" for one without.
+func ErrorLogged(event string) { errorsLogged.Inc(event) }
+
+// ConditionRead says what is wrong with marotte itself, and the ids that each subject of its codes has.
+type ConditionRead = func(context.Context) ([]health.Condition, map[string][]string, error)
+
+// ReadConditions names who says it, at each scrape and so from memory.
+func ReadConditions(read ConditionRead) { conditionRead.Store(&read) }
+
+func conditionsNow(ctx context.Context) (active []health.Condition, ids map[string][]string, err error) {
+	if read := conditionRead.Load(); read != nil {
+		return (*read)(ctx)
+	}
+	return nil, nil, nil
+}
+
+// noGoodBackup says that c means that the last night has no good backup.
+func noGoodBackup(c health.Condition) bool {
+	return c.Code != backup.CondOldStay && slices.Contains(backup.ConditionCodes().Names(), c.Code)
+}
+
 // RetentionRemovalFailed counts n failed removals; n of 0 or less counts nothing.
 func RetentionRemovalFailed(n int) {
 	if n > 0 {
@@ -369,9 +396,6 @@ func RetentionSignalParseFailed(n int) {
 		retentionSignalParseFailures.Add(int64(n))
 	}
 }
-
-// ReadChatBackup makes failing what marotte_chat_backup_failing says: that the last night has no good backup.
-func ReadChatBackup(failing func() bool) { chatBackupRead.Store(&failing) }
 
 func flag(on bool) float64 {
 	if on {
