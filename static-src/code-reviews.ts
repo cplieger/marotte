@@ -107,10 +107,6 @@ export async function refreshReviews(): Promise<boolean> {
     case "failed":
       state = { kind: "failed" };
       break;
-    default: {
-      const exhaustive: never = res;
-      return exhaustive;
-    }
   }
   paint();
   // A list read follows Refresh, a reconnect or a change, any of which can follow a missed code_review_changed: the
@@ -142,10 +138,6 @@ function statusBody(): HTMLElement | null {
     }
     case "ready":
       return state.rows.length === 0 ? message("No code reviews yet.") : null;
-    default: {
-      const exhaustive: never = state;
-      return exhaustive;
-    }
   }
 }
 

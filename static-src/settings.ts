@@ -1389,7 +1389,7 @@ function paintMemory(s: EffectiveSettings): void {
   if (memory === null) {
     return;
   }
-  memoryRow.server = s.memory ?? null;
+  memoryRow.server = s.memory;
   // A mode from a newer kiro-cli leaves the control as it is rather than selecting nothing.
   const choice = memoryAsShown();
   syncReadWriteOption(memory, choice?.mode);
