@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/bridge"
@@ -128,5 +129,31 @@ func TestEngineLane_AnUnownedSessionFrameIsCounted(t *testing.T) {
 	h.engineFrame(src.current(), &marotte.RPCResponse{Method: marotte.MethodRequestPermission, ID: &id, Params: params})
 	if got := testsupport.MetricValue(t, "marotte_unowned_session_frames_total") - before; got < 2 {
 		t.Errorf("unowned session frames counted = %v, want the notification and the request", got)
+	}
+}
+
+// kiro-cli sends a closed session's last update after the close, which is no fault of anything; a frame for a session
+// marotte never held still is one. Serial: it swaps slog's default.
+func TestEngineLane_ALastFrameOfAClosedSessionIsNoWarning(t *testing.T) {
+	h, _, _ := newTestHub(t)
+	t.Cleanup(func() { shutdownHub(t, h) })
+	engine := fakeSourceOf(t, h).current()
+	engine.closed = "sess_closed"
+	for session, want := range map[marotte.SessionID]string{"sess_closed": "DEBUG", "sess_unlearned": "WARN"} {
+		t.Run(want, func(t *testing.T) {
+			logs := captureLogs(t)
+			h.engineFrame(engine, &marotte.RPCResponse{Method: marotte.MethodSessionUpdate, Params: mustJSON(t, map[string]any{
+				"sessionId": session, "update": map[string]any{"sessionUpdate": "session_info_update"},
+			})})
+			line := ""
+			for l := range strings.SplitSeq(logs.String(), "\n") {
+				if strings.Contains(l, "dropped a frame for a session") {
+					line = l
+				}
+			}
+			if !strings.Contains(line, `"level":"`+want+`"`) || !strings.Contains(line, string(session)) {
+				t.Errorf("logged %q, want %s naming %s", line, want, session)
+			}
+		})
 	}
 }

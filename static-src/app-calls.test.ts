@@ -128,6 +128,7 @@ describe("appCallRows", () => {
       filed(5, "e", { status: "error" }),
       filed(6, "f", { status: "cancelled" }),
       filed(7, "g", { status: "refused" }),
+      filed(8, "h", { status: "error", result_bytes: 9437184, limit_bytes: 8388608 }),
     ]);
     expect(r.root.hidden).toBe(false);
     expect(texts(r.root)).toEqual([
@@ -138,6 +139,7 @@ describe("appCallRows", () => {
       "refreshfailed",
       "refreshcancelled",
       "refreshrefused by the engine",
+      "refreshfailed: the result of 9.0 MB is over the limit of 8.0 MB",
     ]);
     for (const li of r.root.querySelectorAll("li")) {
       expect(li.title).toBe("Ran from the app; the model did not see it");

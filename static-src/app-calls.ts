@@ -2,6 +2,7 @@
 // (turn, tool_call_id), and the live `asking` and `running` state the server broadcasts but never persists.
 
 import { effect, el, signal, touch, type Signal } from "@cplieger/reactive";
+import { formatSize } from "./files-shared.js";
 import { get, messagesVersionOf } from "./store.js";
 import { payloadOf } from "./turns.js";
 import type { Entry } from "./types.js";
@@ -172,6 +173,9 @@ export function appCallRows(card: {
     const label = (r: EntryAppCall): string => {
       const shown =
         r.status === "started" && r.call_id !== undefined ? now.get(r.call_id) : undefined;
+      if (shown === undefined && r.limit_bytes !== undefined) {
+        return `failed: the result of ${formatSize(r.result_bytes ?? 0)} is over the limit of ${formatSize(r.limit_bytes)}`;
+      }
       return shown === undefined
         ? statusLabel(r.status, r.decided_by)
         : statusLabel(shown.status, undefined);

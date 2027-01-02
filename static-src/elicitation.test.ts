@@ -294,7 +294,7 @@ describe("every card offers MCP's three answers on separate controls", () => {
 });
 
 // MCP 2025-11-25 Security Considerations: the client MUST show which server requests the input.
-describe("the card names the asking server", () => {
+describe("the card names the asking server and tool", () => {
   const github = { server_name: "github", tool_name: "create_issue" };
 
   it.each([
@@ -303,9 +303,19 @@ describe("the card names the asking server", () => {
   ] as const)("on %s", (_, p) => {
     const card = mount(p, vi.fn<Submit>());
     expect(card.querySelector(".elicitation-origin")?.textContent).toBe(
-      "from github MCP integration",
+      "from github MCP integration, tool create_issue",
     );
     expect(card.querySelector(".elicitation-origin-server")?.textContent).toBe("github");
+  });
+
+  it("names the Power whose server asks", () => {
+    const card = mount(
+      { ...oneField({ type: "string" }), mcp_tool: { ...github, power_name: "forge" } },
+      vi.fn<Submit>(),
+    );
+    expect(card.querySelector(".elicitation-origin")?.textContent).toBe(
+      "from github MCP integration of the forge Power, tool create_issue",
+    );
   });
 
   it("states no origin when the server sent none", () => {

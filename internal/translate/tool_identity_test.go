@@ -170,8 +170,8 @@ func TestMCPCallIdentity(t *testing.T) {
 		want          *marotte.MCPToolIdentity
 	}{
 		"a mounted tool":                    {"probe", "@probe/echo_text", &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "echo_text"}},
-		"a Power route":                     {"srv", "@pw/srv/do_thing", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing"}},
-		"a Power named like its server":     {"srv", "@srv/srv/do_thing", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing"}},
+		"a Power route":                     {"srv", "@pw/srv/do_thing", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing", PowerName: "pw"}},
+		"a Power named like its server":     {"srv", "@srv/srv/do_thing", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing", PowerName: "srv"}},
 		"a tool name with a slash":          {"probe", "@probe/a/b", &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "a/b"}},
 		"a tool name holding /server/":      {"probe", "@probe/a/probe/b", &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "a/probe/b"}},
 		"no server name":                    {"", "@probe/echo_text", nil},
@@ -244,7 +244,7 @@ func TestEnvelopeIdentity(t *testing.T) {
 		"an inherited name, older prefix":   {`{"tool_id":"builtin::constructor"}`, "", nil},
 		"an MCP tool":                       {`{"tool_id":"tool::mailbox::reply_message"}`, "", &marotte.MCPToolIdentity{ServerName: "mailbox", ToolName: "reply_message"}},
 		"an MCP tool named like a built-in": {`{"tool_id":"tool::probe::run_workflow"}`, "", &marotte.MCPToolIdentity{ServerName: "probe", ToolName: "run_workflow"}},
-		"a Power member":                    {`{"tool_id":"power::pw::tool::srv::do_thing"}`, "", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing"}},
+		"a Power member":                    {`{"tool_id":"power::pw::tool::srv::do_thing"}`, "", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing", PowerName: "pw"}},
 		"a plugin member":                   {`{"tool_id":"plugin::pl::tool::srv::do_thing"}`, "", &marotte.MCPToolIdentity{ServerName: "srv", ToolName: "do_thing"}},
 		"a Power member naming a built-in":  {`{"tool_id":"power::pw::tool::run_workflow"}`, "", nil},
 		"a Power overview":                  {`{"tool_id":"power::pw::overview"}`, "", nil},

@@ -162,10 +162,12 @@ type fakeEngine struct {
 	watched  chan struct{}
 	notifCh  chan marotte.Notification
 	sessions []engineSession
-	exit     bridge.ExitInfo
-	files    []string
-	ms       int
-	gen      uint64
+	// closed is the one session Closed knows.
+	closed marotte.SessionID
+	exit   bridge.ExitInfo
+	files  []string
+	ms     int
+	gen    uint64
 	// contentCollection is the value initialize carried.
 	contentCollection marotte.ContentCollection
 	seq               uint64
@@ -463,6 +465,8 @@ func (e *fakeEngine) RefreshContentCollection(ctx context.Context) (marotte.Cont
 }
 
 func (*fakeEngine) KASLogDir() string { return "" }
+
+func (e *fakeEngine) Closed(id marotte.SessionID) bool { return id != "" && id == e.closed }
 
 // StallAware stands in for bridge.Engine's: the budget expires at d unless Stalled reads true then, and is
 // checked again every d while it does. Expiry reports context.DeadlineExceeded, as the real one does.

@@ -1872,6 +1872,8 @@ export interface EntryAppCall {
   status?: AppCallStatus;
   arguments_preview?: unknown;
   result_bytes?: number;
+  /** LimitBytes is set when the result, ResultBytes long, was over it and never reached the view. */
+  limit_bytes?: number;
   more?: number;
   /** CancelSent is set once the view's call was cancelled and the engine told; Status is what followed. */
   cancel_sent?: boolean;
@@ -2816,6 +2818,8 @@ export interface GovernanceGateway {
   key_updated_by?: string;
   key_updated_at?: string;
   key_stored: boolean;
+  /** KeyRejected is the gateway's refusal of the stored key, until the gateway accepts one or another is stored. */
+  key_rejected?: boolean;
 }
 
 /** GovernanceLock is one setting someone other than the user pins. */
@@ -3612,6 +3616,8 @@ export interface MCPStatusResponse {
 export interface MCPToolIdentity {
   server_name: string;
   tool_name: string;
+  /** PowerName is the installed Power whose server the tool call reached through that Power. */
+  power_name?: string;
 }
 
 /** Match is one chat that matched, with the evidence for showing it. */

@@ -1493,6 +1493,7 @@ const arbModel = fc.letrec<{
       status: arbAppCallStatus,
       arguments_preview: fc.jsonValue(),
       result_bytes: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
+      limit_bytes: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       more: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
       cancel_sent: fc.boolean(),
     },
@@ -2102,6 +2103,7 @@ const arbModel = fc.letrec<{
       key_updated_by: fc.string({ unit: "binary" }),
       key_updated_at: fc.string({ unit: "binary" }),
       key_stored: fc.boolean(),
+      key_rejected: fc.boolean(),
     },
     { requiredKeys: ["state", "url", "key_stored"] },
   ),
@@ -2632,6 +2634,7 @@ const arbModel = fc.letrec<{
     {
       server_name: fc.string({ unit: "binary" }),
       tool_name: fc.string({ unit: "binary" }),
+      power_name: fc.string({ unit: "binary" }),
     },
     { requiredKeys: ["server_name", "tool_name"] },
   ),

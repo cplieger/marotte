@@ -352,7 +352,8 @@ function gatewayKeyText(gw: GovernanceGateway): string {
     return "Not stored";
   }
   const by = gw.key_updated_by === "admin" ? "Stored by your administrator" : "Stored by you";
-  return gw.key_updated_at === undefined ? by : `${by}, ${gatewayDate(gw.key_updated_at)}`;
+  const stored = gw.key_updated_at === undefined ? by : `${by}, ${gatewayDate(gw.key_updated_at)}`;
+  return gw.key_rejected === true ? `Rejected by the gateway, replace it. ${stored}` : stored;
 }
 
 /** The gateway's state and its key, with a masked field to store, replace or remove the key. A new state from the
@@ -372,7 +373,13 @@ function gatewayBlock(gw: GovernanceGateway): HTMLElement[] {
     el("dt", {}, "Gateway"),
     el("dd", {}, el("code", {}, gw.url)),
     el("dt", {}, "Key"),
-    el("dd", { className: gw.key_stored ? "governance-on" : "governance-off" }, gatewayKeyText(gw)),
+    el(
+      "dd",
+      {
+        className: gw.key_stored && gw.key_rejected !== true ? "governance-on" : "governance-off",
+      },
+      gatewayKeyText(gw),
+    ),
   );
   const input = el("input", {
     type: "password",
