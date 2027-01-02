@@ -17,10 +17,15 @@ const BackupDir = "backups"
 // appName begins the name of each backup, and is the program's name in what the command store says.
 const appName = "marotte"
 
-// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself.
+// BackupConfig describes the backups of the store in configDir for the command store, which opens it itself. Its KeyGone
+// says so as well of a marotte that has never sealed anything, but nobody uses one without a sign-in.
 func BackupConfig(configDir, version string, setup ...sqlitestore.Part) backup.Config {
 	return backup.Config{
 		Store: storeConfig(configDir, version, setup), App: appName, Dir: filepath.Join(configDir, BackupDir),
+		KeyGone: func() bool {
+			_, err := readKey(context.Background(), filepath.Join(configDir, keyPath))
+			return err != nil
+		},
 	}
 }
 

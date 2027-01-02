@@ -124,6 +124,32 @@ func storeCommand(t *testing.T, configDir string, args ...string) string {
 	return out.String()
 }
 
+// The running marotte alone still has a key whose file went away, so no command may send anybody to stop it.
+func TestStoreCommand_NeverStopsAMarotteThatAloneHasTheKey(t *testing.T) {
+	configDir := mkdir(t, t.TempDir(), "config")
+	t.Setenv(configDirVar, configDir)
+	db, _ := openChatsOf(t, configDir)
+	if _, err := db.Keys().Sealer(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	says := func() string {
+		var errs strings.Builder
+		if code := RunStore(t.Context(), []string{"check"}, io.Discard, &errs); code == 0 {
+			t.Error("store check beside a running marotte = 0, want a refusal")
+		}
+		return errs.String()
+	}
+	if text := says(); !strings.Contains(text, "Stop it first") {
+		t.Errorf("with the key file in its place it says %q", text)
+	}
+	if err := os.Remove(db.Keys().Path()); err != nil {
+		t.Fatal(err)
+	}
+	if text := says(); !strings.Contains(text, "Do not stop it") {
+		t.Errorf("without the key file it says %q", text)
+	}
+}
+
 // A backup brings back every chat and what each Bot remembers, a search finds the words again, and store back leads to
 // the state before.
 func TestStoreCommand_BringsABackupBack(t *testing.T) {
