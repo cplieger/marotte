@@ -44,7 +44,7 @@ require (
 	github.com/cplieger/go/sqlitestore v1.0.0-dev.77
 	github.com/cplieger/go/sse/v3 v3.0.0-dev.58
 	github.com/cplieger/go/ssrf/v2 v2.0.0-dev.33
-	github.com/cplieger/go/storewire v1.0.0-dev.41
+	github.com/cplieger/go/storewire v1.0.0-dev.43
 	github.com/cplieger/go/wiregen/v3 v3.0.0-dev.116
 	github.com/cplieger/go/yamlenv v1.2.0-dev.3
 	github.com/cplieger/toolbelt/v3 v3.16.0-dev.256

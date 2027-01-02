@@ -62,9 +62,6 @@ marotte_retention_removed_total{kind="run",reason="delete"} 0
 marotte_retention_removed_total{kind="step_session",reason="age"} 0
 marotte_retention_removed_total{kind="step_session",reason="cost"} 0
 marotte_retention_removed_total{kind="step_session",reason="delete"} 0
-# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
-# TYPE marotte_errors_logged_total counter
-marotte_errors_logged_total{event="other"} 0
 # HELP marotte_retention_removal_failures_total Run, step-session and leftover removals that failed, so their files stay on disk.
 # TYPE marotte_retention_removal_failures_total counter
 marotte_retention_removal_failures_total 0
@@ -142,6 +139,9 @@ marotte_condition{code="key_file_missing",id=""} 0
 marotte_condition{code="key_file_older",id=""} 0
 marotte_condition{code="key_file_unusable",id=""} 0
 marotte_condition{code="settings_unconfirmed",id=""} 0
+# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
+# TYPE marotte_errors_logged_total counter
+marotte_errors_logged_total{event="other"} 0
 == recorded ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -209,9 +209,6 @@ marotte_retention_removed_total{kind="run",reason="delete"} 0
 marotte_retention_removed_total{kind="step_session",reason="age"} 0
 marotte_retention_removed_total{kind="step_session",reason="cost"} 0
 marotte_retention_removed_total{kind="step_session",reason="delete"} 5
-# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
-# TYPE marotte_errors_logged_total counter
-marotte_errors_logged_total{event="other"} 0
 # HELP marotte_retention_removal_failures_total Run, step-session and leftover removals that failed, so their files stay on disk.
 # TYPE marotte_retention_removal_failures_total counter
 marotte_retention_removal_failures_total 1
@@ -295,6 +292,9 @@ marotte_condition{code="key_file_missing",id=""} 0
 marotte_condition{code="key_file_older",id=""} 0
 marotte_condition{code="key_file_unusable",id=""} 0
 marotte_condition{code="settings_unconfirmed",id=""} 0
+# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
+# TYPE marotte_errors_logged_total counter
+marotte_errors_logged_total{event="other"} 0
 == limit unknown ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -362,9 +362,6 @@ marotte_retention_removed_total{kind="run",reason="delete"} 0
 marotte_retention_removed_total{kind="step_session",reason="age"} 0
 marotte_retention_removed_total{kind="step_session",reason="cost"} 0
 marotte_retention_removed_total{kind="step_session",reason="delete"} 5
-# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
-# TYPE marotte_errors_logged_total counter
-marotte_errors_logged_total{event="other"} 0
 # HELP marotte_retention_removal_failures_total Run, step-session and leftover removals that failed, so their files stay on disk.
 # TYPE marotte_retention_removal_failures_total counter
 marotte_retention_removal_failures_total 1
@@ -445,6 +442,9 @@ marotte_condition{code="key_file_missing",id=""} 0
 marotte_condition{code="key_file_older",id=""} 0
 marotte_condition{code="key_file_unusable",id=""} 0
 marotte_condition{code="settings_unconfirmed",id=""} 0
+# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
+# TYPE marotte_errors_logged_total counter
+marotte_errors_logged_total{event="other"} 0
 == gone ==
 Content-Type: text/plain; version=0.0.4; charset=utf-8
 # HELP marotte_engine_exits_total Agent engine exits, by the cause the exit line names.
@@ -512,9 +512,6 @@ marotte_retention_removed_total{kind="run",reason="delete"} 0
 marotte_retention_removed_total{kind="step_session",reason="age"} 0
 marotte_retention_removed_total{kind="step_session",reason="cost"} 0
 marotte_retention_removed_total{kind="step_session",reason="delete"} 5
-# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
-# TYPE marotte_errors_logged_total counter
-marotte_errors_logged_total{event="other"} 0
 # HELP marotte_retention_removal_failures_total Run, step-session and leftover removals that failed, so their files stay on disk.
 # TYPE marotte_retention_removal_failures_total counter
 marotte_retention_removal_failures_total 1
@@ -592,3 +589,6 @@ marotte_condition{code="key_file_missing",id=""} 0
 marotte_condition{code="key_file_older",id=""} 0
 marotte_condition{code="key_file_unusable",id=""} 0
 marotte_condition{code="settings_unconfirmed",id=""} 0
+# HELP marotte_errors_logged_total Lines the app logged at ERROR, by the name of the line.
+# TYPE marotte_errors_logged_total counter
+marotte_errors_logged_total{event="other"} 0
