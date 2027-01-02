@@ -543,12 +543,25 @@ func (s *Server) servedHandler(cspPolicy string, idem *idempotencyCache) http.Ha
 	return httpserver.Chain(s.routes(), s.middlewareStack(cspPolicy, idem)...)
 }
 
+// pathParts are the parts of marotte's routes, such as {id}. Each is an id or a name that somebody looks for in the log:
+// the routes that carry a credential are those of WithTemplatePathsUnder.
+var pathParts = []string{"alias", "id", "job", "name", "op", "session", "turn"}
+
+// readableParts lets the values of pathParts stand in the access log.
+func readableParts() []httpserver.LogOption {
+	all := make([]httpserver.LogOption, 0, len(pathParts))
+	for _, part := range pathParts {
+		all = append(all, httpserver.WithPathValue(part, func(string) bool { return true }))
+	}
+	return all
+}
+
 // middlewareStack returns the middleware wrapping the route mux, OUTERMOST FIRST: access log,
 // /api headers, recovery, security (CSP + ALLOWED_HOSTS + canonical path + CSRF), notify-token
 // confinement, Fetch Metadata, the no-engine-wait read mark, compression, dedup. A method so the ORDER, a security property, is assertable without a port.
 func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []httpserver.Middleware {
 	return []httpserver.Middleware{
-		httpserver.Logging(
+		httpserver.Logging(append(readableParts(),
 			// Skipped by path, or the long-lived stream logs one open-forever line.
 			httpserver.WithSkipPaths("/api/events"),
 			// The shell PTY is silenced by RESPONSE, not path, so every handshake refusal keeps its line.
@@ -560,7 +573,7 @@ func (s *Server) middlewareStack(cspPolicy string, idem *idempotencyCache) []htt
 			// A preview path, an app view path and a mount's routes each carry a credential, so they log as the route
 			// template.
 			httpserver.WithTemplatePathsUnder(preview.PathPrefix, marotte.McpAppPathPrefix, marotte.McpAppMountPathPrefix),
-		),
+		)...),
 		// OUTSIDE every gate, so each gate's refusal carries it too.
 		s.apiHeaders,
 		httpserver.Recoverer(httpserver.WithRecoverResponder(httpreply.Refuse)),
