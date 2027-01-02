@@ -1,6 +1,6 @@
 # marotte
 
-***marotte*** /ma.ʁɔt/ *n. f. 1. The sceptre of a court jester: a short staff with a small carved fool's head in cap and bells. 2. A pet idea that somebody keeps coming back to.*
+**_marotte_** /ma.ʁɔt/ _n. f. 1. The sceptre of a court jester: a short staff with a small carved fool's head in cap and bells. 2. A pet idea that somebody keeps coming back to._
 
 [![Image Size](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/marotte/badges/size.json)](https://github.com/cplieger/marotte/pkgs/container/marotte) ![Platforms](https://img.shields.io/badge/platforms-amd64%20%7C%20arm64-blue) ![base: Debian](https://img.shields.io/badge/base-Debian-A81D33?logo=debian) [![Mutation](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/cplieger/marotte/badges/mutation.json)](https://github.com/cplieger/marotte/issues?q=label%3Agremlins-tracker) [![SBOM](https://img.shields.io/badge/SBOM-SPDX-1D4ED8)](https://github.com/cplieger/marotte/releases)
 
