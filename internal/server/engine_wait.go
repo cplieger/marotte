@@ -12,7 +12,10 @@ import (
 func readsWithoutEngineWait(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && isAPIPath(r.URL.Path) {
-			r = r.WithContext(marotte.WithoutEngineWait(r.Context()))
+			marked := r.WithContext(marotte.WithoutEngineWait(r.Context()))
+			defer func() { r.Pattern = marked.Pattern }() // the access log writes the route (readableParts)
+			next.ServeHTTP(w, marked)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
