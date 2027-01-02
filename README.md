@@ -87,7 +87,7 @@ Settings in the compose `environment:` block are read at start, so recreate the 
 | --- | --- | --- |
 | `LISTEN_ADDR` | Address the server listens on, as `host:port`. The host may be empty, `0.0.0.0` or `::`, which listen on every address, or `localhost` or a loopback address such as `127.0.0.1` or `::1` (without a `%zone`, and not `127.255.255.255`); any other host stops startup, because the healthcheck and the in-container API reach the server on loopback. Change it on a host-network install (`network_mode: host`) when another service on the host holds port 9847; `ports:` does not apply there. On the default network, change the host side of `ports:` instead. A value without a port number from 1 to 65535 stops startup. | `:9847` |
 | `ALLOWED_HOSTS` | Hostnames you open marotte at, comma-separated. An IP address and `localhost` need no entry. Any other hostname gets `403`, also while this is unset. | _(unset: IP addresses and `localhost` only)_ |
-| `TRUSTED_PROXIES` | Addresses of your reverse proxy, one per entry, so the logs record the real client address. | _(unset)_ |
+| `TRUSTED_PROXIES` | Addresses or networks of your reverse proxy, comma-separated, so the logs record the real client address. | _(unset)_ |
 
 Every setting, with what each one checks, is in [Configuration](docs/configuration.md).
 
@@ -143,6 +143,7 @@ marotte serves Prometheus metrics at `/metrics` on port 9847 (or the port `LISTE
 
 - [Features](docs/features.md) describes every part of the page, knowledge bases included.
 - [Configuration](docs/configuration.md) lists every setting and what it checks.
+- [Bot files](docs/bot-file.md) describes the file that carries a Bot to another marotte.
 - [Security](docs/hardening.md) covers a read-only root, tool installs, MCP app views, the image and the kiro-cli install.
 - [Monitoring and alerts](docs/monitoring.md) covers metrics and alerts.
 - [How marotte works](docs/how-it-works.md) explains syncing across devices, the agent engine, and how kiro-cli is installed and repaired.
