@@ -15,7 +15,9 @@ var levelVar = new(slog.LevelVar)
 
 // Install wires the shared LevelVar into slog's default logger, at Info; call once at startup, before any slog call that
 // matters.
-func Install() { levelVar = slogx.Setup(slogx.Options{Cause: httpclient.CauseWord}) }
+func Install() {
+	levelVar, _ = slogx.Setup(slogx.Options{Format: slogx.Text, Cause: httpclient.CauseWord})
+}
 
 // Debug reports whether the active log level is debug.
 func Debug() bool { return levelVar.Level() <= slog.LevelDebug }

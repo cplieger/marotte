@@ -136,7 +136,7 @@ func TestDetect_TheTokenIsNeverLogged(t *testing.T) {
 	for _, host := range []string{"found.test", "empty.test", "nobody.test"} {
 		h.do(t, http.MethodPost, detectPath, detectRequest("https://"+host, ""))
 	}
-	if !logs.Contains("forgeapi request") {
+	if !logs.Contains("forgeapi.request.ended") {
 		t.Fatalf("captured messages %q hold no per-request line, so the check below reads nothing", logs.Messages())
 	}
 	if out := rendered(t, logs); bytes.Contains(out, []byte(detectToken)) {
