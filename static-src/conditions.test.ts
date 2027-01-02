@@ -100,7 +100,7 @@ it("says what helps against each reason", async () => {
     return shown().map(([, text]) => text);
   };
   const damaged = /The file is damaged\. Stop marotte and bring a backup back\.$/;
-  const newer = /Start that version again\. A backup does not help\.$/;
+  const newer = /Start that version again, or stop marotte and run its command store back, which/;
   const other = /Look in the container's log for the reason, and restart/;
   const is = (re: RegExp): unknown => expect.stringMatching(re);
   expect(await texts("damaged")).toEqual([is(damaged)]);

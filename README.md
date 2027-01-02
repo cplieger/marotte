@@ -13,7 +13,7 @@ marotte puts Kiro in your browser as a self-hosted agentic IDE. Chat with the Ki
 
 ## ⚠️ Alpha software
 
-marotte is in alpha. Any update can change how it works, or how chats and settings are stored, without converting yours. Pin an image tag from the [releases](https://github.com/cplieger/marotte/releases) instead of `latest`, and read the release notes before you upgrade.
+marotte is in alpha. Any update can change how it works, or how chats and settings are stored, without converting yours. Pin an image tag from the [releases](https://github.com/cplieger/marotte/releases) instead of `latest`, and read the release notes before you upgrade. [Going back to the version before](docs/configuration.md#going-back-to-the-version-before) is possible for up to 30 days.
 
 ## What it does
 
@@ -38,7 +38,7 @@ marotte is free software under the AGPL-3.0-or-later license.
 
 ## Quick start
 
-The image is on GitHub Container Registry and on Docker Hub as `cplieger/marotte`, for `amd64` and `arm64`. This is the [`compose.yaml`](compose.yaml) in this repository.
+The image is on GitHub Container Registry and on Docker Hub as `cplieger/marotte`, for `amd64` and `arm64`. Save the [`compose.yaml`](compose.yaml) of this repository on your server, for example in `/opt/appdata/marotte`, and run the commands below in that folder.
 
 ```yaml
 services:
@@ -119,9 +119,10 @@ marotte sends no telemetry. kiro-cli's own telemetry is on by default, as in kir
 
 ## Troubleshooting
 
-Docker checks `/healthz` every 30 seconds. The container shows healthy once marotte is up and kiro-cli is installed and working, and the first start gets five minutes for the download. While it shows unhealthy the page still works and only chats wait. Docker does not restart a container because it is unhealthy, and its health status notifies nobody: point an uptime prober at `/healthz` to hear about it, as [Monitoring and alerts](docs/monitoring.md#knowing-the-app-is-alive) describes.
+Docker checks `/healthz` every 30 seconds. The container shows healthy once marotte is up and kiro-cli is installed and working, and the first start gets five minutes for the download. While it shows unhealthy the page still works and only chats wait. Open `http://<server>:9847/healthz` to read the reasons. Docker does not restart a container because it is unhealthy, and its health status notifies nobody: point an uptime prober at `/healthz` to hear about it, as [Monitoring and alerts](docs/monitoring.md#knowing-the-app-is-alive) describes.
 
 - The container restarts in a loop with `failed to create required directories`. The host folders are missing or belong to another user. Repeat steps 1 and 2 of the quick start.
+- After an update no agent starts, or every chat fails. When a line below the title bar says "Nobody has confirmed marotte's settings since an update or a restore", press **Look at them**, and then **These are right**. [Confirming the settings](docs/configuration.md#confirming-the-settings) explains it. A notice at the top of **Settings** names the variables in your `compose.yaml` that do nothing any more, such as `KIRO_API_KEY`, and [where their values go now](docs/configuration.md#what-was-a-variable-before).
 - Health stays at `kiro-cli install retrying` or `kiro-cli unavailable`. The download failed. marotte tries four times, then waits for a container restart.
 - The logs warn that another account can write to `/config` or the tools folder. marotte starts all the same and changes no rights, because who may use your storage is your decision. What the container runs is installed there, so take the write access away on the host when you do not know that account.
 - Health shows `store_unreadable`, and a banner on the page says which database did not open. The container log gives the reason, for example a full disk, a network filesystem or a file that is damaged. marotte deletes nothing meanwhile. Repair the cause, then restart the container.

@@ -51,7 +51,7 @@ const HELPS: ReadonlyMap<string, string> = new Map([
   ],
   [
     "newer",
-    "A newer version of marotte wrote the file. Start that version again. A backup does not help.",
+    "A newer version of marotte wrote the file. Start that version again, or stop marotte and run its command store back, which sets aside what was written since the update.",
   ],
   ["full", "The disk is full. Make room, then restart the container. A backup does not help."],
   [

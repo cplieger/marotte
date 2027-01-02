@@ -49,7 +49,7 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 | `store_saves_failing` | For two minutes or more the disk has taken no save, as when it is full or read-only. |
 | `store_unreadable` | The database of the chats, or the one with the settings and sign-ins, did not open, or it alone is missing. The banner on the page names it and says what helps, and the container log says why. |
 | `backup_failed`, `backup_folder_gone` | The last [backup](configuration.md#backups-of-the-chats) could not be written. marotte tries again every 15 minutes. |
-| `key_file_missing` | The [key file](configuration.md#the-key-file) is gone while something encrypted with it is saved. |
+| `key_file_missing` | marotte has started without its [key file](configuration.md#the-key-file) while something encrypted with it is saved. |
 | `key_file_foreign` | The key file is that of another installation. |
 | `key_file_older` | The key file is one from before a later key, which is missing. The banner names its day. |
 | `key_file_unusable` | marotte cannot use the key file that lies there, or cannot make one. The banner says why and what helps. |
@@ -63,7 +63,7 @@ On every start, marotte runs the installed kiro-cli to confirm it is the expecte
 
 Attempts wait 30 seconds, then double each time up to 10 minutes. The page shows a banner for a kiro-cli reason, and only chats wait. It also shows one over a [key file](configuration.md#the-key-file) that is missing, the wrong one, an old one or of no use, and one when a database cannot be opened. Without that of the chats it shows no chat, none can start and nothing is deleted, while settings, files and the terminal go on working. Starting up or shutting down shows no banner. When a start takes more than three seconds, as after an update that changes the database of the chats, every address answers `503` with a page that says so and loads again by itself. `sign-in required` shows no banner of its own: the sign-in banner described in [Kiro account](features.md#kiro-account) follows the sign-in itself, including an outage of Kiro's sign-in service, which never makes `/healthz` unhealthy.
 
-While a database or the key file is away, full or of no use, a call that needs it answers `503` with the same code, or with `store_full` on a full disk, a sentence that says what helps, and `Retry-After`. A program may send the call again. Nothing was saved then, and only with `store_end_unknown` nobody knows.
+While a database or the key file is away, full or of no use, a call that needs it answers `503` with the same code, or with `store_full` on a full disk, a sentence that says what helps, and `Retry-After`. A program may send the call again. Nothing was saved then, and only with `store_end_unknown` nobody knows. On a full disk you can still read your chats. Once there is room again, marotte goes on by itself within half a minute. Only a database that did not open at the start needs a restart.
 
 The page also shows a banner for what does not turn the health check red: a damaged database, a disk with little room left, and a key file that went away while marotte runs, also when another file lies in its place. In that last case do not restart marotte. It still has the key, so put your copy of the file back first. What another service does, and a setting that is wrong, never turn the health check red, except for the sign-in to Kiro.
 
