@@ -145,7 +145,7 @@ func TestStoreCommand_NeverStopsAMarotteThatAloneHasTheKey(t *testing.T) {
 	if err := os.Remove(db.Keys().Path()); err != nil {
 		t.Fatal(err)
 	}
-	if text := says(); !strings.Contains(text, "Do not stop it") {
+	if text := says(); !strings.Contains(text, "a stop would lose it") {
 		t.Errorf("without the key file it says %q", text)
 	}
 }
