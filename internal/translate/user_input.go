@@ -71,11 +71,12 @@ type wireUserInputSubOption struct {
 }
 
 type wireUserInputOption struct {
-	Title           string                   `json:"title"`
-	Description     string                   `json:"description"`
-	SubOptionsLabel string                   `json:"subOptionsLabel"`
-	SubOptions      []wireUserInputSubOption `json:"subOptions"`
-	Recommended     bool                     `json:"recommended"`
+	Title                string                   `json:"title"`
+	Description          string                   `json:"description"`
+	SubOptionsLabel      string                   `json:"subOptionsLabel"`
+	SubOptions           []wireUserInputSubOption `json:"subOptions"`
+	RecommendationReason string                   `json:"recommendationReason"`
+	Recommended          bool                     `json:"recommended"`
 }
 
 // Bounds on what a userInput question may put on screen: a long list pushes the composer
@@ -104,11 +105,12 @@ func sanitizeUserInputOptions(in []wireUserInputOption) []marotte.UserInputOptio
 		}
 		seen[title] = struct{}{}
 		options = append(options, marotte.UserInputOption{
-			Title:           title,
-			Description:     displayText(o.Description),
-			SubOptionsLabel: displayText(o.SubOptionsLabel),
-			SubOptions:      sanitizeUserInputSubOptions(o.SubOptions),
-			Recommended:     o.Recommended,
+			Title:                title,
+			Description:          displayText(o.Description),
+			SubOptionsLabel:      displayText(o.SubOptionsLabel),
+			SubOptions:           sanitizeUserInputSubOptions(o.SubOptions),
+			RecommendationReason: displayText(o.RecommendationReason),
+			Recommended:          o.Recommended,
 		})
 		if len(options) == maxUserInputOptions {
 			break

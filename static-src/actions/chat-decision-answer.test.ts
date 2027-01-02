@@ -184,3 +184,14 @@ describe("answering an ask: the four outcomes", () => {
     expect(outcome.status === "error" ? outcome.error.code : "").toBe("always_rule_not_saved");
   });
 });
+
+it("sends a note beside the choice it belongs to, and no note for an answer without one", async () => {
+  mockSend.mockResolvedValue({ ok: true, data: null } as never);
+  const choice = { chatID: "c1", requestID: 7, action: "answered", answer: "Fast" } as const;
+  await respondUserInput.dispatch({ ...choice, note: "only the parser" });
+  await respondUserInput.dispatch(choice);
+  expect(mockSend.mock.calls.map((c) => (c[0] as { payload: unknown }).payload)).toEqual([
+    { request_id: 7, action: "answered", answer: "Fast", note: "only the parser" },
+    { request_id: 7, action: "answered", answer: "Fast" },
+  ]);
+});

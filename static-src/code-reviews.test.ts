@@ -1,4 +1,4 @@
-// Git > Reviews: the list, its off state while the switch is off, the refetch on code_review_changed, and a row
+// Git > Reviews: the list, its line while the switch is off, the refetch on code_review_changed, and a row
 // opening to its review.
 
 import { vi, describe, it, expect, beforeEach, afterEach } from "vitest";
@@ -9,7 +9,6 @@ interface Reply {
   status: number;
   data: unknown;
   error: string;
-  code?: string;
 }
 
 let listReply: Reply;
@@ -40,9 +39,10 @@ vi.mock("./api-client.js", async (importOriginal) => ({
   }),
 }));
 
-import { codeReviewHost } from "./code-review-card.js";
 import { initReviewsTab, refreshReviews } from "./code-reviews.js";
 import { dispatch } from "./bus.js";
+import { shownSettingsSignal } from "./persist.js";
+import { settingsPayload } from "./__test-helpers__/settings.js";
 
 const A = "rev-aaaaaaaaaaaaaaaaaaaaaaaa";
 const B = "rev-bbbbbbbbbbbbbbbbbbbbbbbb";
@@ -100,17 +100,24 @@ describe("the Code reviews list", () => {
     await Promise.all(kept);
   });
 
-  it("says Kiro reviewer is off while the switch is off", async () => {
-    const kept: (PromiseLike<unknown> | undefined)[] = [];
-    listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
-    kept.push(refreshReviews());
-    await vi.waitFor(() => {
-      expect(panel.textContent).toContain(
-        "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to see your reviews here.",
-      );
-    });
-    expect(rows()).toEqual([]);
-    await Promise.all(kept);
+  it("says Kiro reviewer is off while the switch is off, above the reviews there are", async () => {
+    const off = (): string => panel.querySelector(".code-reviews-off")?.textContent ?? "";
+    const words =
+      "Kiro reviewer is off. Turn it on in Settings, Agent capabilities, to have changes reviewed.";
+    shownSettingsSignal.value = settingsPayload({ code_review_enabled: false });
+    listReply = listOf();
+    await refreshReviews();
+    expect(panel.textContent).toBe(`${words}No code reviews yet.`);
+    listReply = listOf(A);
+    await refreshReviews();
+    expect(panel.firstElementChild?.textContent).toBe(words);
+    expect(rows()).toEqual([A]);
+    shownSettingsSignal.value = settingsPayload({ code_review_enabled: true });
+    expect(off()).toBe("");
+    shownSettingsSignal.value = settingsPayload({ code_review_enabled: false });
+    expect(off()).toBe(words);
+    shownSettingsSignal.value = null;
+    expect(off()).toBe("");
   });
 
   it("reads the list again when a review changes", async () => {
@@ -180,20 +187,6 @@ describe("the Code reviews list", () => {
       );
     });
     expect(rows()).toEqual([A, B]);
-  });
-
-  it("reads every review card on the page again when the switch turns back on", async () => {
-    listReply = { ok: false, status: 409, data: null, error: "off", code: "code_review_off" };
-    await refreshReviews();
-    const card = codeReviewHost(B);
-    document.body.append(card);
-    paths.length = 0;
-    listReply = listOf(A);
-    await refreshReviews();
-    await vi.waitFor(() => {
-      expect(paths).toContain(`/api/code-reviews/${B}`);
-    });
-    card.remove();
   });
 
   // No code_review_changed arrives: a missed event, then Refresh or the reconnect's read.

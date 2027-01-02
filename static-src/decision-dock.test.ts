@@ -1113,6 +1113,17 @@ describe("words typed into the agent's question", () => {
     expect(submit).toHaveBeenCalledExactlyOnceWith("answered", "the one we have");
   });
 
+  it("go with the choice they are a note to, and are not given back once the agent has them", async () => {
+    const submit = vi.fn(() => Promise.resolve<AnswerOutcome>("answered"));
+    ask("Which database?", submit);
+    box().value = "the one we have";
+    clickButton("Postgres");
+    expect(submit).toHaveBeenCalledExactlyOnceWith("answered", "Postgres", "the one we have");
+    await Promise.resolve();
+    collapseSettledDecision("c1", "user_input", 7, "user");
+    expect(mockGiveBack).not.toHaveBeenCalled();
+  });
+
   it("stay through a gap in the stream that offers the question again, in the same card", () => {
     ask();
     box().value = "the one we have";

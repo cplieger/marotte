@@ -518,3 +518,33 @@ func TestProjection_RunSubagentSessionCardIsADelegate(t *testing.T) {
 		t.Errorf("settled card's delegate = %q, want child-1", settled.AgentSubtaskID)
 	}
 }
+
+// A sub-agent session's fallback reaches its own log, and the chat's turn in the child's lane, where its card reads it.
+func TestHandleSubagentInfoUpdate_ModelFallbackReachesTheChildsLogAndItsCard(t *testing.T) {
+	h, tr := newElicitationHarness()
+	h.deps.parent = "sess-parent"
+	ctx := t.Context()
+	tr.HandleAssistantChunk(ctx, "c1", mustJSON(t, map[string]any{
+		"content": map[string]any{"type": "text", "text": "delegating"},
+	}), false, FrameAttribution{})
+	tr.HandleJobUpdate(ctx, "c1", subagentJobMsg(t, "sess-parent", "child-1", "running"))
+	child := childAttr("child-1")
+	tr.HandleSubagentInfoUpdate(ctx, "c1", infoUpdate(t, map[string]any{"kind": "turn_start", "turnStart": true}), child)
+	tr.HandleSubagentInfoUpdate(ctx, "c1", infoUpdate(t, map[string]any{
+		"kind": "model_fallback", "from": "a", "to": "b", "scope": "session", "trigger": "refusal",
+	}), child)
+
+	childTurn, open := tr.subagentLogs.SubagentOpenTurn("c1", "child-1")
+	if !open {
+		t.Fatal("the child has no open turn")
+	}
+	want := []marotte.EntryModelFallback{{From: "a", To: "b", Scope: "session", Trigger: "refusal"}}
+	for lane, entries := range map[string][]marotte.Entry{
+		"": h.deps.turns.entriesOf(childTurn), "child-1": h.deps.chatEntries("c1"),
+	} {
+		got := slices.DeleteFunc(slices.Clone(entries), func(e marotte.Entry) bool { return e.Kind != marotte.EntryKindModelFallback })
+		if !slices.Equal(modelFallbacksOf(t, got), want) || got[0].Lane != lane {
+			t.Errorf("model_fallback = %+v, want the one in lane %q", got, lane)
+		}
+	}
+}

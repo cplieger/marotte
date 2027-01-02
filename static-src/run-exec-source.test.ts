@@ -21,7 +21,7 @@ import { flatten, workNodes, counters, miniBar, type ExecNode } from "./exec-vie
 import extendedLoopRaw from "./testdata/run-extended-loop.json?raw";
 import stepEndCasesRaw from "../internal/agent/testdata/step_end_cases.json?raw";
 import { makeRunState } from "./__test-helpers__/model.js";
-import type { RunNode, RunState } from "./run-store.js";
+import type { RunNode, RunState, StepModelSwitches } from "./run-store.js";
 import type { RunAsks } from "./run-asks.js";
 import type { RunStepEnd } from "./wire/types.gen.js";
 
@@ -400,6 +400,25 @@ describe("runToExec decides work by kind and fills an unexpanded container from 
     expect(fact(bare)).toBe("m-x, not offered; ran on the agent default");
     expect(fell?.subtitle).toContain("fell back from m-x");
     expect(bare?.subtitle).toContain("fell back from m-x");
+  });
+
+  it("names the model that took over a step and the one before it, in the facts and in the row", () => {
+    const state = stateWith({
+      nodeId: "wf_1",
+      type: "sequence",
+      status: "running",
+      children: [step("code", "running", { modelId: "m-a" })],
+    });
+    const memo = {};
+    const fold = (switches?: StepModelSwitches): ExecNode | undefined =>
+      runToExec(state, undefined, NO_ASKS, "", new Map(), memo, switches).nodes[0];
+    const model = (n: ExecNode | undefined) => n?.facts?.find((f) => f.label === "Model")?.value;
+    const before = fold();
+    expect(model(before)).toBe("m-a");
+    const after = fold(new Map([[before?.path ?? "", { from: "m-a", to: "m-b" }]]));
+    expect(model(after)).toBe("m-b, fell back from m-a");
+    expect(after?.subtitle).toBe("m-b \u00b7 fell back from m-a");
+    expect(fold(new Map())?.subtitle).toBe("m-a");
   });
 
   it("never counts a childless container as a step, plan or no plan", () => {

@@ -8305,6 +8305,10 @@ export const decodeUserInputOption: Decoder<UserInputOption> = (v) => {
     if ($v !== undefined && $v !== null) out.sub_options = own(o, "sub_options") === null ? [] : decodeArray(own(o, "sub_options"), decodeUserInputSubOption, "$.user_input_option.sub_options");
   }
   {
+    const $v = own(o, "recommendation_reason");
+    if ($v !== undefined && $v !== null) out.recommendation_reason = reqStr(o, "recommendation_reason", "$.user_input_option");
+  }
+  {
     const $v = own(o, "recommended");
     if ($v !== undefined && $v !== null) out.recommended = reqBool(o, "recommended", "$.user_input_option");
   }

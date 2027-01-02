@@ -1970,7 +1970,7 @@ export interface EntryModeSwitched {
  * turn or was unavailable. A non-empty Reason marks a decline; KAS's notice for a retry carries To
  * and Scope and no Reason, and ModelFallbackScopeSession means To now serves the session. Every
  * string is KAS's open vocabulary, display-sanitized. Subagent is set only in an entry an earlier
- * build recorded: the translator now drops a sub-agent's fallback, and readers hide such an entry.
+ * build recorded, which readers hide: a sub-agent's fallback is now filed in that sub-agent's lane.
  */
 export interface EntryModelFallback {
   from: string;
@@ -7116,6 +7116,8 @@ export interface UserInputOption {
   description?: string;
   sub_options_label?: string;
   sub_options?: UserInputSubOption[];
+  /** RecommendationReason is the agent's one line on why it recommends the option. */
+  recommendation_reason?: string;
   recommended?: boolean;
 }
 

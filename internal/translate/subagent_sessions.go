@@ -151,8 +151,8 @@ func jobEndConclusion(state marotte.BackgroundJobState) marotte.TurnConclusion {
 
 // HandleSubagentInfoUpdate is a child's session_info_update: a withdrawal first, whatever else the frame says, then
 // the child's asks and answers, kiro-cli taking a redirect, its turn bracket, hooks and metering, each on the child's
-// own turn. Nothing reaches
-// the parent chat's record or turn except the credits, which the chat is billed for.
+// own turn. Nothing reaches the parent chat's record or turn except the credits, which the chat is billed for, and a
+// model fallback, which the child's card shows.
 func (t *Translator) HandleSubagentInfoUpdate(ctx context.Context, chatID marotte.ChatID, raw json.RawMessage, attr FrameAttribution) {
 	var u sessionInfoUpdate
 	if json.Unmarshal(raw, &u) != nil {
@@ -192,6 +192,8 @@ func (t *Translator) HandleSubagentInfoUpdate(ctx context.Context, chatID marott
 			turn.Meter(credits, k.ElapsedTime)
 		}
 		t.metering.AccumulateSpend(ctx, chatID, credits)
+	case isModelFallbackKind(k.Kind):
+		t.childModelFallback(ctx, chatID, session, k)
 	}
 }
 

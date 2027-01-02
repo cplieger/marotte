@@ -246,9 +246,11 @@ const (
 // RequestID echoes the user_input_needed event. Answer is the answer TEXT
 // (kiro-cli's contract is a plain string): an option's title, "Title [Sub1,
 // Sub2]" for sub-options, or the typed text. Required when Action is "answered".
+// Note is what the user typed beside a chosen option.
 type UserInputResponseCommand struct {
 	Action    string `json:"action"`
 	Answer    string `json:"answer,omitempty"`
+	Note      string `json:"note,omitempty"`
 	RequestID int64  `json:"request_id"`
 }
 

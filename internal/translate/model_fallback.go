@@ -50,11 +50,10 @@ func (k *modelFallbackFields) subtask() string {
 
 // modelFallbackPayload is the decode door for both fallback kinds, shared by the live and replay
 // paths so the two payloads are byte-identical. It reports false for a frame the transcript does
-// not show, as the TUI drops it: a sub-agent's fallback, which never moves the chat's model, and a
-// promotion with no target or a trigger other than a refusal. A promotion reads as a session-wide
-// fallback.
+// not show: a sub-agent's that names no sub-agent, and a promotion with no target or a trigger other
+// than a refusal. A promotion reads as a session-wide fallback.
 func modelFallbackPayload(kind string, k *modelFallbackFields) (marotte.EntryModelFallback, bool) {
-	if k.ofSubagent() {
+	if k.ofSubagent() && k.subtask() == "" {
 		return marotte.EntryModelFallback{}, false
 	}
 	p := marotte.EntryModelFallback{
@@ -79,10 +78,45 @@ func (t *Translator) handleModelFallback(ctx context.Context, chatID marotte.Cha
 		slog.Debug("model fallback notice not shown", "chat_id", chatID, "kind", k.Kind)
 		return
 	}
+	if lane := k.subtask(); lane != "" {
+		t.subagentFallback(ctx, chatID, lane, &p)
+		return
+	}
 	t.appendLaneless(ctx, chatID, marotte.EntryKindModelFallback, "", p,
 		func(ctx context.Context, turn *turnlog.Turn) ([]turnlog.Sealed, error) {
-			return turn.ModelFallback(ctx, &p)
+			return turn.ModelFallback(ctx, "", &p)
 		})
+}
+
+// subagentFallback files a sub-agent's fallback in its lane of the chat's open turn, where its card reads it; with no
+// turn open there is no place for it. It never moves the chat's model.
+func (t *Translator) subagentFallback(ctx context.Context, chatID marotte.ChatID, lane string, p *marotte.EntryModelFallback) {
+	if turn, ok := t.turns.OwnTurn(chatID); ok {
+		t.fileModelFallback(ctx, chatScope(chatID), turn, lane, p)
+	}
+}
+
+func (t *Translator) fileModelFallback(ctx context.Context, sc entryScope, turn *turnlog.Turn, lane string, p *marotte.EntryModelFallback) {
+	sealed, err := turn.ModelFallback(ctx, lane, p)
+	t.publishSealed(ctx, sc, sealed)
+	if err != nil {
+		appendFailed(sc, string(marotte.EntryKindModelFallback), err)
+	}
+}
+
+// childModelFallback files a sub-agent session's fallback in the child's own log, and for its card in the chat's turn.
+func (t *Translator) childModelFallback(ctx context.Context, chatID marotte.ChatID, session string, k *sessionInfoKiroBlock) {
+	p, ok := modelFallbackPayload(k.Kind, &k.modelFallbackFields)
+	if !ok {
+		return
+	}
+	lane := k.subtask()
+	if turn, open := t.subagentLogs.SubagentOpenTurn(chatID, session); open {
+		t.fileModelFallback(ctx, subagentScope(chatID, session), turn, lane, &p)
+	}
+	if lane == "" {
+		t.subagentFallback(ctx, chatID, session, &p)
+	}
 }
 
 // stepModelFallback files a step's model_fallback in the step's run turn and reports whether the
@@ -101,11 +135,6 @@ func (t *Translator) stepModelFallback(ctx context.Context, chatID marotte.ChatI
 			"workflow_id", attr.RunID, "node_path", attr.NodePath)
 		return true
 	}
-	sc := runScope(attr.RunID)
-	sealed, err := turn.ModelFallback(ctx, &p)
-	t.publishSealed(ctx, sc, sealed)
-	if err != nil {
-		appendFailed(sc, string(marotte.EntryKindModelFallback), err)
-	}
+	t.fileModelFallback(ctx, runScope(attr.RunID), turn, k.subtask(), &p)
 	return true
 }

@@ -11,6 +11,7 @@ import {
   openRunEntry,
   openRunTurn,
   runStepHoles,
+  runStepSwitches,
   runStepTurns,
 } from "./run-store.js";
 
@@ -92,5 +93,56 @@ describe("a step's view of the run log", () => {
     ).toBe(1);
     expect(runStepHoles(WF, A)).toEqual(["ta"]);
     expect(runStepHoles(WF, B)).toEqual([]);
+  });
+});
+
+describe("the model switch in force on a step", () => {
+  const fallback = (turn: string, seq: number, payload: object, lane = ""): Entry => ({
+    id: `${turn}-${String(seq)}`,
+    turn,
+    lane,
+    kind: "model_fallback",
+    seq,
+    ts: 0,
+    payload: { trigger: "refusal", ...payload },
+  });
+  const held = (path: string): unknown => runStepSwitches(WF).get(path);
+
+  it("is the step's newest applied one, never a decline, a retry or its sub-agent's", () => {
+    openRunTurn(WF, turnOpen("ta", A, 1));
+    expect(held(A)).toBeUndefined();
+    appendRunEntry(WF, fallback("ta", 1, { from: "a", to: "b", scope: "session" }));
+    appendRunEntry(WF, fallback("ta", 2, { from: "b", to: "c", scope: "session" }));
+    appendRunEntry(WF, fallback("ta", 3, { from: "c", reason: "noServedTarget" }));
+    appendRunEntry(WF, fallback("ta", 4, { from: "c", to: "c" }));
+    appendRunEntry(WF, fallback("ta", 5, { from: "x", to: "y" }, "sub-1"));
+    expect(held(A)).toEqual({ from: "b", to: "c" });
+    expect(held(B)).toBeUndefined();
+  });
+
+  it("outlives its turn only when it holds for the session", () => {
+    openRunTurn(WF, turnOpen("ta", A, 1));
+    openRunTurn(WF, turnOpen("tb", B, 2));
+    appendRunEntry(WF, fallback("ta", 1, { from: "a", to: "b", scope: "session" }));
+    appendRunEntry(WF, fallback("tb", 1, { from: "a", to: "b", scope: "turn" }));
+    openRunTurn(WF, turnOpen("ta2", A, 3));
+    openRunTurn(WF, turnOpen("tb2", B, 4));
+    expect(held(A)).toEqual({ from: "a", to: "b" });
+    expect(held(B)).toBeUndefined();
+  });
+
+  it("wakes its reader when it moves and not for a step's text", () => {
+    openRunTurn(WF, turnOpen("ta", A, 1));
+    let passes = 0;
+    const stop = effect(() => {
+      runStepSwitches(WF);
+      passes++;
+    });
+    passes = 0;
+    appendRunEntry(WF, text("ta", 1));
+    expect(passes).toBe(0);
+    appendRunEntry(WF, fallback("ta", 2, { from: "a", to: "b" }));
+    expect(passes).toBe(1);
+    stop();
   });
 });

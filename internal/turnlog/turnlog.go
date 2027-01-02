@@ -857,10 +857,14 @@ func (t *Turn) ModelRouted(ctx context.Context, p marotte.EntryModelRouted) ([]S
 	return t.laneless(ctx, marotte.EntryKindModelRouted, t.mintID(), p)
 }
 
-// ModelFallback appends KAS's in-turn model fallback notice at its position in the turn.
-func (t *Turn) ModelFallback(ctx context.Context, p *marotte.EntryModelFallback) ([]Sealed, error) {
+// ModelFallback appends KAS's in-turn model fallback notice at its position in the turn: a sub-agent's in its lane,
+// which it alone seals, the turn's own ("") in none.
+func (t *Turn) ModelFallback(ctx context.Context, lane string, p *marotte.EntryModelFallback) ([]Sealed, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if lane != "" {
+		return t.laned(ctx, lane, marotte.EntryKindModelFallback, t.mintID(), *p, nil)
+	}
 	return t.laneless(ctx, marotte.EntryKindModelFallback, t.mintID(), *p)
 }
 

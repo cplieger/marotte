@@ -2,7 +2,7 @@
 // tail, and that ONE delta repaints ONE card. The binding half uses the real store.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { bindSubagentTail, TAIL_LINES } from "./subagent-tail.js";
+import { bindSubagentTail, delegateModelSwitch, TAIL_LINES } from "./subagent-tail.js";
 import { makeToolCall } from "./__test-helpers__/model.js";
 import {
   appendEntry,
@@ -341,5 +341,36 @@ describe("bindSubagentTail repaints one card", () => {
     await Promise.resolve();
 
     expect(paint).not.toHaveBeenCalled();
+  });
+});
+
+describe("a delegate whose model fell back", () => {
+  const fell = (seq: number, p: object, lane?: string): Entry =>
+    sealed(seq, "model_fallback", { trigger: "refusal", ...p }, lane);
+
+  it("is named from its own lane: the newest applied move, never a decline or a retry", () => {
+    seed([
+      text(1, "working", SUB),
+      fell(2, { from: "a", to: "b" }, SUB),
+      fell(3, { from: "b", to: "c" }, SUB),
+      fell(4, { from: "c", reason: "noServedTarget" }, SUB),
+      fell(5, { from: "x", to: "y" }),
+      text(6, "working too", OTHER),
+    ]);
+    expect(delegateModelSwitch(CHAT, SUB)).toBe("Model: c, fell back from b");
+    expect(delegateModelSwitch(CHAT, OTHER)).toBe("");
+    expect(delegateModelSwitch("gone", SUB)).toBe("");
+  });
+
+  it("reaches a bound card when the move arrives, with no new line of output", () => {
+    seed([text(1, "working", SUB)]);
+    const paint = vi.fn();
+    const dispose = bindSubagentTail(CHAT, SUB, paint);
+    appendEntry(CHAT, fell(2, { from: "a", to: "b" }, SUB));
+    dispose();
+    expect(paint.mock.calls).toEqual([
+      [["working"], ""],
+      [["working"], "Model: b, fell back from a"],
+    ]);
   });
 });

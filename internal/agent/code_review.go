@@ -27,14 +27,8 @@ const codeReviewCallTimeout = 45 * time.Second
 // codeReviewIDRe is KAS's own review id check.
 var codeReviewIDRe = regexp.MustCompile(`^rev-[0-9a-f]{24}$`)
 
-// The data.reason values of KAS's CodeReviewMethodError that marotte answers apart from the rest.
-const (
-	codeReviewNotEnabledReason = "CODE_REVIEW_NOT_ENABLED"
-	codeReviewNotFoundReason   = "NOT_FOUND"
-)
-
-// codeReviewOffCode marks the answer the client shows as the switch's off state.
-const codeReviewOffCode = "code_review_off"
+// codeReviewNotFoundReason is the data.reason of KAS's CodeReviewMethodError that marotte answers apart from the rest.
+const codeReviewNotFoundReason = "NOT_FOUND"
 
 // kasCodeReviewSummary is one list row as KAS projects it; counts passes through as sent.
 type kasCodeReviewSummary struct {
@@ -207,24 +201,19 @@ func codeReviewRefusal(err error) (reason, message string) {
 	return data.Reason, rpc.Message
 }
 
-// writeCodeReviewErr answers the switch being off with 409 code_review_off, a review KAS cannot find with 404, any
-// other KAS refusal with KAS's text as 400, and anything else, an answer marotte could not read included, with 502.
+// writeCodeReviewErr answers a review KAS cannot find with 404, any other KAS refusal with KAS's text as 400, and
+// anything else, an answer marotte could not read included, with 502.
 func writeCodeReviewErr(w http.ResponseWriter, err error) {
 	if _, ok := errors.AsType[*marotte.RPCError](err); ok && !marotte.ReplyUnread(err) {
 		reason, message := codeReviewRefusal(err)
 		if reason == "" {
 			message = rpcerr.Text(err)
 		}
-		switch reason {
-		case codeReviewNotEnabledReason:
-			httpserver.WriteJSONStatus(w, http.StatusConflict, httpreply.ErrorJSONWithCode(
-				"Kiro reviewer is off. Turn it on in Settings, Agent capabilities.", codeReviewOffCode,
-			))
-		case codeReviewNotFoundReason:
+		if reason == codeReviewNotFoundReason {
 			httpreply.NotFound(w, message)
-		default:
-			httpreply.BadRequest(w, message)
+			return
 		}
+		httpreply.BadRequest(w, message)
 		return
 	}
 	slog.Warn("code review request failed", "error", err)

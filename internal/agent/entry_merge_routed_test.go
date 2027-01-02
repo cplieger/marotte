@@ -110,3 +110,23 @@ func TestMergeEntries_ModelFallbackPairsByOrdinal(t *testing.T) {
 		t.Errorf("changed = true, want false: every notice pairs with the record's:\n%s", dumpMerged(merged))
 	}
 }
+
+// A sub-agent's fallback pairs within its lane: the child's, which no replay holds, never stands in for the
+// chat's own the record missed.
+func TestMergeEntries_ModelFallbackPairsWithinItsLane(t *testing.T) {
+	t.Parallel()
+	laned := fallbackRow("T1:e1")
+	laned.lane = "child-1"
+	record := []recordTurn{recTurn(t, "T1",
+		openRow("T1", 1, nil), textRow("S", "", "first"), laned,
+		liveClose("T1:e2", marotte.TurnOutcomeCompleted, "end_turn"),
+	)}
+	projected := []translate.ProjectedTurn{projTurn(t, "P1",
+		openRow("P1", 0, nil), textRow("S", "", "first"), fallbackRow("m7"),
+		closeRow("P1:e1", marotte.EntryTurnClose{Outcome: marotte.TurnOutcomeCompleted, StopReasonRaw: "end_turn"}),
+	)}
+	merged, changed := mergeEntries(record, projected, "sid-1")
+	if got := countKind(merged[0], marotte.EntryKindModelFallback); got != 2 || !changed {
+		t.Errorf("merged turn holds %d model_fallback (changed %v), want the child's and the replay's:\n%s", got, changed, dumpMerged(merged))
+	}
+}

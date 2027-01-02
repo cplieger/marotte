@@ -158,11 +158,17 @@ onSSE("user_input_needed", (chatID, p) => {
     runID: p.run_id ?? "",
     requestID: p.request_id,
     payload: p,
-    submit: (action, answer) =>
+    submit: (action, answer, note) =>
       outcomeOf(
         respondUserInput.dispatch(
           action === "answered" && answer !== undefined
-            ? { chatID, requestID: p.request_id, action, answer }
+            ? {
+                chatID,
+                requestID: p.request_id,
+                action,
+                answer,
+                ...(note === undefined ? {} : { note }),
+              }
             : { chatID, requestID: p.request_id, action },
         ),
       ),
