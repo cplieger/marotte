@@ -432,10 +432,6 @@ function statusBody(): HTMLElement {
     }
     case "ready":
       return el("div");
-    default: {
-      const exhaustive: never = state;
-      return exhaustive;
-    }
   }
 }
 
@@ -1010,10 +1006,6 @@ function buildDetail(m: MemoryRecord): HTMLElement {
     }
     case "ready":
       return entryDetail(editing ? editForm(m, d.content) : viewBody(m, d.content));
-    default: {
-      const exhaustive: never = d;
-      return exhaustive;
-    }
   }
 }
 

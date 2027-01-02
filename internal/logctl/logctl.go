@@ -17,7 +17,7 @@ var levelVar = new(slog.LevelVar)
 // Install wires the shared LevelVar into slog's default logger, at Info, and counts each line at ERROR; call once at
 // startup, before any slog call that matters.
 func Install() {
-	levelVar = slogx.Setup(slogx.Options{Cause: httpclient.CauseWord, Errors: obs.ErrorLogged})
+	levelVar, _ = slogx.Setup(slogx.Options{Format: slogx.Text, Cause: httpclient.CauseWord, Errors: obs.ErrorLogged})
 }
 
 // Debug reports whether the active log level is debug.

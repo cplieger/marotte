@@ -151,10 +151,6 @@ function buildForm(tab: NewDocTab, hooks: FormHooks): NewDocForm {
       return specForm(hooks);
     case "hooks":
       return hookForm(hooks);
-    default: {
-      const exhaustive: never = tab;
-      return exhaustive;
-    }
   }
 }
 

@@ -144,10 +144,6 @@ async function paintHost(host: HTMLElement, id: string): Promise<void> {
         el("div", { className: "code-review-status" }, `Couldn't load review ${id}.`),
       );
       return;
-    default: {
-      const exhaustive: never = res;
-      return exhaustive;
-    }
   }
 }
 
