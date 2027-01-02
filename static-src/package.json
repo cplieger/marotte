@@ -19,6 +19,7 @@
     "typecheck:sw": "tsc -project tsconfig.sw.json",
     "lint:eslint": "eslint .",
     "lint:prettier": "prettier --check .",
+    "lint:css": "stylelint \"**/*.css\" --config ../.stylelintrc.json --config-basedir .",
     "lint:fix": "eslint . --fix && prettier --write .",
     "lint:knip": "knip",
     "capture:closed-row": "node scripts/capture-closed-row.ts"
