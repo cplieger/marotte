@@ -314,11 +314,13 @@ When you set **Days kept** to fewer days, or turn **Keep forever** off, marotte 
 
 ## Moving marotte to another server
 
-Your chats, settings and sign-ins move along with the folders. On the old server, stop marotte with `docker compose stop marotte`. Copy `compose.yaml` and the three host folders it names to the new server, whole and with their owner, for example with `rsync -a` as root. Then run `docker compose up -d` there. Leave the old marotte stopped, or the rules of your Bots run twice.
+Your chats, settings and sign-ins move along with the folders. When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte. Then, on the old server, run `docker compose stop marotte`. Copy `compose.yaml`, its `.env` when you have one, and every host folder it names to the new server, whole and with their owner, for example with `rsync -a` as root. Then run `docker compose up -d` there. Leave the old marotte stopped, or the rules of your Bots run twice.
 
 ## Going back to the version before
 
-An update can change the form of the two databases, and an older version cannot open the new form. Before such an update marotte puts the databases of then aside, for 30 days or until the disk needs the room. To go back to them, write the older tag in `compose.yaml` and run:
+An update can change the form of the two databases, and an older version cannot open the new form. Before such an update marotte puts the databases of then aside, for 30 days or until the disk needs the room. To be able to go back, keep what an older version left in `/config`, and its lines in `compose.yaml`, until you are sure that you stay.
+
+When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte. Then write the older tag in `compose.yaml` and run:
 
 ```sh
 docker compose stop marotte
@@ -346,15 +348,15 @@ Its chats stay. The settings, the forge accounts and the spec phases you approve
 
 ## Backups of the chats
 
-Every night marotte saves the database of the chats to `/config/backups`, at 2:00 or the hour you choose under **Time of the backup** on the **General** tab in **Settings**, in your [time zone](#time-zone). A changed hour counts within an hour. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, turn notifications on again in each browser, and [confirm the settings](#confirming-the-settings). Neither holds the [key file](#the-key-file), the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those while marotte runs, let your own backup program copy `/config` without its folder `sqlite-live`, and your projects. For a complete copy, stop marotte first, as for [a move](#moving-marotte-to-another-server). To keep the backups on another disk or a network share, mount a folder there with a line such as `- "/mnt/backups/marotte:/config/backups"` under `volumes:`. Give it to the user marotte runs as, and copy the backups you have into it first.
+Every night marotte saves the database of the chats to `/config/backups`, at 2:00 or the hour you choose under **Time of the backup** on the **General** tab in **Settings**, in your [time zone](#time-zone). A changed hour counts within an hour. A backup holds all chats, their sub-agents, the workflow runs with their logs, the open tabs and the notes of the Bots. A second, small one beside it holds marotte's settings, the forge accounts and the spec phases you approved. No sign-in and no secret is in it, so after a restore of that one you sign in again to Kiro, each forge account and each MCP server, turn notifications on again in each browser, and [confirm the settings](#confirming-the-settings). Neither holds the [key file](#the-key-file), the tools list, the MCP server list, the files kiro-cli keeps itself or your projects. To save those while marotte runs, let your own backup program copy `/config` without its folder `sqlite-live`, and your projects. For a complete copy, stop marotte first, as for [a move](#moving-marotte-to-another-server). To keep the backups on another disk or a network share, mount a folder there with a line such as `- "/mnt/backups/marotte:/config/backups"` under `volumes:`. Give the folder to the user marotte runs as, copy the backups you have into it, and then run `docker compose up -d`.
 
 marotte keeps the last two nights of the chats, or as many as you set under **Backups that stay**, and at least the last seven of the small one. A night without a change takes the place of the night before, so five backups are five nights in which something changed. When you set fewer, marotte first says how many backups that deletes, and deletes none for a day. The hour and the numbers belong to this installation: only the page can change them, and no backup brings them along. While a backup is made, `/config` needs free room for two more copies of the database. When there is less, marotte makes no backup. A banner on the page says so until one succeeds, **Settings** shows it on the **General** tab in **Backup of the chats**, and the log says why. The switch there turns the nightly backup off.
 
 A chat you delete stays in the backups made before, until newer ones have taken their place. Backups made with the command `store backup` have a number of their own, also two at the start. Until you have [confirmed the settings](#confirming-the-settings), and for a day after, a new one takes no old one away.
 
-Before you bring an older backup back, and while marotte still runs, turn on **Keep forever** in **Settings**, under **Chat and run retention**. Otherwise the chats and workflow runs that ended longer ago than **Days kept** are deleted again soon after the start. Look at what came back, and then set the days as you want them.
+Before you bring an older backup back, and while marotte still runs, turn on **Keep forever** in **Settings**, under **Chat and run retention**. Otherwise the chats and workflow runs that ended longer ago than **Days kept** are deleted again soon after the start. Look at what came back, and then set the days as you want them. A backup of the settings brings the **Days kept** of its time along, so look at them before you press **These are right**.
 
-To bring a backup back, stop marotte first:
+To bring a backup back, stop marotte first. When a banner says that the key file went away, [put it back](#the-key-file) before you stop marotte.
 
 ```sh
 docker compose stop marotte
@@ -378,7 +380,7 @@ Look first whether the disk with `/config/sqlite-live` is mounted. When it was n
 - **From a backup.** Stop marotte, find the newest backup of each of the two databases with `docker compose run --rm marotte store backups`, and bring both back in one command, `docker compose run --rm marotte store restore <name> <name>`. Then start marotte. One that you leave out, or that has no backup, starts empty.
 - **Start fresh.** Press the button. marotte starts again by itself with no chats, no settings and no sign-ins. The backups stay, so you can still bring one back later. When the disk was mounted in the meantime, marotte changes nothing and asks you to restart it.
 
-When only one of the two files is missing, the health check says `store_unreadable`, and a banner on the page names the file. Put it back in its place and restart marotte, or stop marotte and bring it back from its backup. To go on without it, stop marotte and run `docker compose run --rm marotte store reset chats` for an empty list of chats, or `store reset marotte` for the settings as they come with marotte.
+When only one of the two files is missing, the health check says `store_unreadable`, and a banner on the page names the file. The banner also says what helps. Put that same file back in its place and restart marotte, or stop marotte and bring it back from its backup. Never put an older copy beside a log that is still there, such as `chats.db-wal`: the log can hold your newest changes and fits only its own file. To go on without it, stop marotte and run `docker compose run --rm marotte store reset chats` for an empty list of chats, or `store reset marotte` for the settings as they come with marotte.
 
 ## The key file
 
