@@ -286,12 +286,16 @@ describe("the coarse-pointer tiers, measured at real viewport sizes", () => {
 // A phone's card is about 330px wide.
 describe("the model line on a narrow card", () => {
   it.each([
-    "Category: auto-balanced",
-    "Category: auto-balanced \u00b7 Model: claude-sonnet-5, fell back from claude-opus-5-6",
-  ])("keeps the name whole and itself inside the head: %s", (detail) => {
+    ["context-gatherer", "Category: auto-balanced"],
+    ["release-notes-writer-two", "fast"],
+    [
+      "context-gatherer",
+      "Category: auto-balanced \u00b7 Model: claude-sonnet-5, fell back from claude-opus-5-6",
+    ],
+  ])("keeps the name whole and itself inside the head: %s, %s", (agent, detail) => {
     const narrow = document.createElement("div");
     narrow.style.inlineSize = "330px";
-    const sa = buildSubagentCard("context-gatherer", "in_progress", {
+    const sa = buildSubagentCard(agent, "in_progress", {
       open: { href: "/chat/c-1/subagent/s", open: () => undefined },
     });
     sa.setDetail(detail);

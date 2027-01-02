@@ -1039,26 +1039,22 @@ a.subagent-header {
 .subagent-name {
   color: var(--c-accent);
   font-weight: var(--fw-medium);
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-
-  &:has(+ .subagent-detail:not(:empty)) {
-    flex: 1 0 auto;
-    max-inline-size: 60%;
-  }
 }
 
-/* The requested model category, and the model a fallback moved to. It wraps rather than take the name's
-   place on a narrow card. `:empty` takes it out of the flex line, or the header's gap would still be
-   charged for a card with none. */
+/* The requested model category, and the model a fallback moved to. On a narrow card it wraps, down to its
+   longest word, before the name gives up a letter: a share of half a pixel already draws an ellipsis.
+   `:empty` takes it out of the flex line, or the header's gap would still be charged for a card with none. */
 .subagent-detail {
-  min-inline-size: 0;
+  flex-shrink: 99999;
+  max-inline-size: 60%;
   color: var(--c-text-secondary);
   font-size: var(--fs-sm);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: end;
 
   &:empty {

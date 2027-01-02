@@ -11,8 +11,13 @@ import type { UserInputNeededPayload, UserInputOption } from "./types.js";
 type UserInputAction = "answered" | "dismissed";
 type SubmitFn = (action: UserInputAction, answer?: string, note?: string) => void;
 
-/** Answers with a choice, and with what the box holds as its note. */
-type PickFn = (answer: string) => void;
+interface AnswerEditor {
+  readonly send: HTMLButtonElement;
+  /** Answers with a choice, and with what the box holds as its note. */
+  readonly pick: (answer: string) => void;
+  /** Says what the box takes: beside a choice's details a note alone, since Send is not there. */
+  readonly noteOnly: (on: boolean) => void;
+}
 
 /** KAS cuts a longer note. */
 const NOTE_MAX = 4000;
@@ -37,9 +42,9 @@ export function buildUserInputCard(
   const editorEl = el("div", { className: "dock-ask-editor" });
   const actions = askActions();
   const options = payload.options ?? [];
-  const { send, pick } = answerEditor(editorEl, actions, options.length > 0, onSubmit);
+  const editor = answerEditor(editorEl, actions, options.length > 0, onSubmit);
 
-  renderOptionsStage(optionsEl, actions, options, send, pick, onSubmit);
+  renderOptionsStage(optionsEl, actions, options, editor, onSubmit);
 
   return el("div", { className: "dock-card dock-user-input" }, body, optionsEl, editorEl, actions);
 }
@@ -49,25 +54,26 @@ function renderOptionsStage(
   optionsEl: HTMLElement,
   actions: HTMLElement,
   options: readonly UserInputOption[],
-  send: HTMLButtonElement,
-  pick: PickFn,
+  editor: AnswerEditor,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
+  editor.noteOnly(false);
 
   for (const opt of options) {
     optionsEl.appendChild(
       optionCard(opt, () => {
         if ((opt.sub_options ?? []).length > 0) {
-          renderSubOptionsStage(optionsEl, actions, opt, options, send, pick, submit);
+          renderSubOptionsStage(optionsEl, actions, opt, options, editor, submit);
+          optionsEl.querySelector("input")?.focus();
         } else {
-          pick(opt.title);
+          editor.pick(opt.title);
         }
       }),
     );
   }
 
-  actions.replaceChildren(send, dismissButton(submit));
+  actions.replaceChildren(editor.send, dismissButton(submit));
 }
 
 /** One selectable answer card: title + badge, the line why it is recommended, and the description. */
@@ -112,11 +118,11 @@ function renderSubOptionsStage(
   actions: HTMLElement,
   opt: UserInputOption,
   all: readonly UserInputOption[],
-  send: HTMLButtonElement,
-  pick: PickFn,
+  editor: AnswerEditor,
   submit: SubmitFn,
 ): void {
   optionsEl.replaceChildren();
+  editor.noteOnly(true);
 
   optionsEl.appendChild(
     el("div", { className: "user-input-sub-label" }, opt.sub_options_label ?? opt.title),
@@ -146,7 +152,7 @@ function renderSubOptionsStage(
   ) as HTMLButtonElement;
   confirm.addEventListener("click", () => {
     const picked = boxes.filter((b) => b.box.checked).map((b) => b.title);
-    pick(`${opt.title} [${picked.join(", ")}]`);
+    editor.pick(`${opt.title} [${picked.join(", ")}]`);
   });
   const back = el(
     "button",
@@ -154,7 +160,8 @@ function renderSubOptionsStage(
     "Back",
   ) as HTMLButtonElement;
   back.addEventListener("click", () => {
-    renderOptionsStage(optionsEl, actions, all, send, pick, submit);
+    renderOptionsStage(optionsEl, actions, all, editor, submit);
+    optionsEl.querySelectorAll("button")[all.indexOf(opt)]?.focus();
   });
   actions.replaceChildren(confirm, back, dismissButton(submit));
 }
@@ -166,12 +173,18 @@ function answerEditor(
   actions: HTMLElement,
   hasOptions: boolean,
   submit: SubmitFn,
-): { send: HTMLButtonElement; pick: PickFn } {
+): AnswerEditor {
   const input = askEditor({
     rows: hasOptions ? "1" : "3",
-    placeholder: hasOptions ? "Your answer, or a note\u2026" : "Type your answer\u2026",
-    label: hasOptions ? "Your own answer, or a note to your choice" : "Your answer",
+    placeholder: "Type your answer\u2026",
+    label: "Your answer",
   });
+  const noteOnly = (on: boolean): void => {
+    if (hasOptions) {
+      input.placeholder = on ? "A note to your choice\u2026" : "Your answer, or a note\u2026";
+      input.ariaLabel = on ? "A note to your choice" : "Your own answer, or a note to your choice";
+    }
+  };
   const send = el(
     "button",
     { type: "button", className: "btn-small confirm-allow" },
@@ -186,7 +199,7 @@ function answerEditor(
     }
   });
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       actions.querySelector("button")?.click();
     }
@@ -206,7 +219,7 @@ function answerEditor(
       submit("answered", answer, note);
     }
   };
-  return { send, pick };
+  return { send, pick, noteOnly };
 }
 
 function dismissButton(submit: SubmitFn): HTMLButtonElement {

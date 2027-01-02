@@ -125,10 +125,24 @@ describe("buildUserInputCard", () => {
     card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
     expect(box(card)).toBe(typed);
     expect(typed.checkVisibility()).toBe(true);
+    expect([typed.ariaLabel, typed.placeholder]).toEqual([
+      "A note to your choice",
+      "A note to your choice\u2026",
+    ]);
+    expect(document.activeElement).toBe(card.querySelector("input[type=checkbox]"));
     press(card, "Back");
     expect(box(card).value).toBe("only the parser");
+    expect(typed.ariaLabel).toBe("Your own answer, or a note to your choice");
+    expect(document.activeElement).toBe(card.querySelector(".user-input-option"));
     card.querySelector<HTMLButtonElement>(".user-input-option")?.click();
-    typed.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    const enter = (isComposing: boolean): void => {
+      typed.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing }),
+      );
+    };
+    enter(true);
+    expect(onSubmit).not.toHaveBeenCalled();
+    enter(false);
     expect(onSubmit.mock.calls).toEqual([["answered", "Thorough [Tests]", "only the parser"]]);
   });
 

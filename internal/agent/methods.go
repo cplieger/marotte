@@ -126,9 +126,9 @@ const (
 	methodKiroMemorySyncStatus    = "_kiro/memory/syncStatus"
 )
 
-// KAS code review verbs; list and get answer whether the connection's codeReview setting is on or off. list {nextToken?} → {reviews[], nextToken?} is connection-wide; get {reviewId} →
-// {review, iteration, findings[]}. changed is A→C, {sessionId, reviewId, status, iteration, ...}, sent when one
-// session's review moves.
+// KAS code review verbs; list and get answer whether the connection's codeReview setting is on or off. list
+// {nextToken?} → {reviews[], nextToken?} is connection-wide; get {reviewId} → {review, iteration, findings[]}. changed
+// is A→C, {sessionId, reviewId, status, iteration, ...}, sent when one session's review moves.
 const (
 	methodKiroCodeReviewList    = "_kiro/codeReview/list"
 	methodKiroCodeReviewGet     = "_kiro/codeReview/get"
