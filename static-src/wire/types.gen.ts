@@ -1113,6 +1113,8 @@ export interface Condition {
   id: string;
   /** Level is "problem" or "warning". */
   level: string;
+  /** Reason is a word for why, where the code has several: a file of the store that did not open, a key file of no use. */
+  reason?: string;
   /** Since is in unix ms. */
   since: number;
 }

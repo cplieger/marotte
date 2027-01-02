@@ -14,6 +14,7 @@ interface One {
   code: string;
   id?: string;
   level?: string;
+  reason?: string;
 }
 let standing: One[] = [];
 let asked = 0;
@@ -74,6 +75,31 @@ it("says each code once, for all that have it", async () => {
   expect(all[2]?.[1]).toContain("damage in marotte's database with the chats.");
   expect(all[4]?.[1]).toContain("the folder of the tools");
   expect(all[5]?.[1]).toContain("/made-up/marotte.key");
+});
+
+it("says what helps against the reason that the databases share", async () => {
+  const text = async (...reasons: string[]): Promise<string> => {
+    vi.clearAllMocks();
+    standing = reasons.map((reason, i) => ({
+      code: "store_unreadable",
+      id: ["chats", "marotte"][i] ?? "",
+      reason,
+    }));
+    await checkConditions();
+    return shown()[0]?.[1] ?? "";
+  };
+  expect(await text("damaged")).toContain(
+    "The file is damaged. Stop marotte and bring a backup back.",
+  );
+  expect(await text("newer", "newer")).toContain(
+    "Start that version again. A backup does not help.",
+  );
+  expect(await text("damaged", "newer")).toContain(
+    "Look in the container's log for the reason, and restart",
+  );
+  expect(await text("of_tomorrow")).toContain(
+    "Look in the container's log for the reason, and restart",
+  );
 });
 
 it("leaves to others what they say, and has words for a code it does not know", async () => {

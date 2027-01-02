@@ -14,6 +14,7 @@ import (
 
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
+	"github.com/cplieger/go/sqlitestore/backup"
 	"github.com/cplieger/go/sqlitestore/storetest"
 	"github.com/cplieger/marotte/internal/conditions"
 )
@@ -36,6 +37,9 @@ func standing(t *testing.T, d *DB) (all, unasked []string) {
 			}
 			if c.ID != "" {
 				name += " " + c.ID
+			}
+			if why, ok := c.Facts.Text("reason"); ok {
+				name += " " + why
 			}
 			all = append(all, name)
 		}
@@ -136,18 +140,19 @@ func TestConditions(t *testing.T) {
 		want(t, d, sqlitestore.CondLost+"! "+ChatsFile, sqlitestore.CondLost+"! "+setupFile)
 	})
 
-	const shutChats, shutSetup = conditions.Unreadable + "! " + ChatsFile, conditions.Unreadable + "! " + setupFile
+	const shutChats, shutSetup = sqlitestore.CondUnreadable + "! " + ChatsFile, sqlitestore.CondUnreadable + "! " + setupFile
+	both := func(why string) []string { return []string{shutChats + why, shutSetup + why} }
 	for name, tc := range map[string]struct {
 		hurt func(live string) error
 		want []string
 	}{
-		"one file missing at the start": {func(live string) error { return os.Remove(filepath.Join(live, setupFile+".db")) }, []string{shutSetup}},
+		"one file missing at the start": {func(live string) error { return os.Remove(filepath.Join(live, setupFile+".db")) }, []string{shutSetup + " missing"}},
 		"one file damaged at the start": {func(live string) error {
 			return os.WriteFile(filepath.Join(live, ChatsFile+".db"), bytes.Repeat([]byte("no database "), 400), 0o600)
-		}, []string{shutChats}},
+		}, []string{shutChats + " damaged"}},
 		"no folder behind a link": {func(live string) error {
 			return errors.Join(os.Rename(live, live+"-away"), os.Symlink(live+"-nowhere", live))
-		}, []string{shutChats, shutSetup}},
+		}, both(" other")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -158,7 +163,7 @@ func TestConditions(t *testing.T) {
 			d := openAny(t, dir)
 			want(t, d, tc.want...)
 			_, unasked := standing(t, d)
-			if slices.Contains(tc.want, shutSetup) {
+			if d.Setup().Err() != nil {
 				_, more, _ := d.Setup().Unconfirmed(t.Context())
 				unasked = append(unasked, more...)
 			}
@@ -180,11 +185,11 @@ func TestConditions(t *testing.T) {
 		if err := d.PutHead(t.Context(), "c-1", 1, []byte(`{}`)); !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("PutHead = %v, want ErrUnavailable", err)
 		}
-		want(t, d, shutChats, shutSetup)
+		want(t, d, both(" missing")...)
 		if err := os.Rename(away, live); err != nil {
 			t.Fatal(err)
 		}
-		want(t, d, shutChats, shutSetup)
+		want(t, d, both(" missing")...)
 	})
 
 	// What is known goes by the code alone, so a code that one file leaves open would keep the other's.
@@ -259,11 +264,22 @@ func TestConditions(t *testing.T) {
 			t.Fatal(err)
 		}
 		put(t, d, `insert into ones(a, b) values('made-up', 'made-up')`)
+		backups, err := d.Backups(nil, d.Keys().ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made, err := backups.Run(t.Context(), backup.ByHand, "")
+		if err != nil || len(made) != 2 {
+			t.Fatalf("Run = %d backups, %v", len(made), err)
+		}
 		path, aside := filepath.Join(dir, keyPath), filepath.Join(t.TempDir(), "key")
 		if err := os.Rename(path, aside); err != nil {
 			t.Fatal(err)
 		}
 		want(t, d, health.KeyFileGone().Name)
+		if err := backups.Ask(t.Context(), backup.Choice{Names: []string{made[0].Name}}); !errors.Is(err, backup.ErrKeyGone) {
+			t.Errorf("a restore while marotte alone has the key = %v, want ErrKeyGone", err)
+		}
 		for name, key := range map[string][]byte{"another key": moved(t, sealedStore(t)), "no key": []byte("rubbish")} {
 			t.Log(name)
 			replaceKey(t, dir, key)
@@ -293,7 +309,7 @@ func TestConditions(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _ = d.Keys().Sealer(t.Context())
-		want(t, d, health.KeyFileUnusable().Name)
+		want(t, d, health.KeyFileUnusable().Name+" damaged")
 		if err := os.Rename(aside, path); err != nil {
 			t.Fatal(err)
 		}

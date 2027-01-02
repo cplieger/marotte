@@ -54,6 +54,7 @@ func (d *DB) Backups(before func(context.Context) error, keyID func() string) (*
 	c := BackupConfig(filepath.Dir(d.cfg.Dir), d.cfg.Version)
 	c.Store = d.cfg
 	c.Before, c.KeyID = before, keyID
+	c.KeyGone = func() bool { return !d.keys.goneSince(context.Background()).IsZero() }
 	c.Open = func() *sqlitestore.Set {
 		d.mu.RLock()
 		defer d.mu.RUnlock()

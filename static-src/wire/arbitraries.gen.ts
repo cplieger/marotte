@@ -1094,6 +1094,7 @@ const arbModel = fc.letrec<{
       code: fc.string({ unit: "binary" }),
       id: fc.string({ unit: "binary" }),
       level: fc.string({ unit: "binary" }),
+      reason: fc.string({ unit: "binary" }),
       since: fc.integer({ min: -9007199254740991, max: 9007199254740991 }),
     },
     { requiredKeys: ["code", "id", "level", "since"] },

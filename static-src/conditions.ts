@@ -33,10 +33,42 @@ const NAMES: ReadonlyMap<string, string> = new Map([
   ["uploads", "the folder of the uploads"],
 ]);
 
-/** What each code says. `what` names all that have it, and `base` is the database or the databases with that. */
-const WORDS: Readonly<Record<string, (what: string, base: string) => string>> = {
-  store_unreadable: (what, base) =>
-    `marotte cannot open its ${base}, so it runs without ${what}, and no chat can start. It deleted nothing. Look in the container's log for the reason. Restart the container once it is repaired, or bring a backup back.`,
+/** What helps when a database does not open, by the reason. The log says it for the others. */
+const HELPS: ReadonlyMap<string, string> = new Map([
+  ["damaged", "The file is damaged. Stop marotte and bring a backup back."],
+  [
+    "missing",
+    "The file is not there. Put it back in its place and restart the container, or stop marotte and bring a backup back.",
+  ],
+  [
+    "log_alone",
+    "The file is gone, and the log beside it can hold your newest changes. Put that same file back in its place. An older copy does not fit the log.",
+  ],
+  [
+    "log_missing",
+    "The log beside the file is missing, and it can hold your newest changes. Put that same log back in its place, or stop marotte and bring a backup back.",
+  ],
+  [
+    "newer",
+    "A newer version of marotte wrote the file. Start that version again. A backup does not help.",
+  ],
+  ["full", "The disk is full. Make room, then restart the container. A backup does not help."],
+  [
+    "read_only",
+    "The disk or the folder is read-only. Make it writable, then restart the container.",
+  ],
+  ["next_start", "Restart the container."],
+  [
+    "no_access",
+    "marotte may not read the file. Give it to marotte's user, then restart the container.",
+  ],
+]);
+
+/** What each code says. `what` names all that have it, `base` is the database or the databases with that, and `why`
+ *  the reason they share. */
+const WORDS: Readonly<Record<string, (what: string, base: string, why: string) => string>> = {
+  store_unreadable: (what, base, why) =>
+    `marotte cannot open its ${base}, so it runs without ${what}, and no chat can start. It deleted nothing. ${HELPS.get(why) ?? "Look in the container's log for the reason, and restart the container once it is repaired."}`,
   store_end_unknown: (what) =>
     `Nobody knows whether marotte's last save of ${what} arrived, so it saves nothing more there. Restart marotte.`,
   store_gone: (_, base) =>
@@ -59,16 +91,21 @@ const WORDS: Readonly<Record<string, (what: string, base: string) => string>> = 
 
 const list = new Intl.ListFormat("en-US", { type: "conjunction" });
 
-async function textOf(code: string, ids: readonly string[]): Promise<string> {
+async function textOf(code: string, all: readonly Condition[]): Promise<string> {
   const words = WORDS[code];
   if (words === undefined) {
     return `Something is wrong with marotte that this page has no words for (${code}). marotte's log says more.`;
   }
   if (code === "key_file_gone") {
-    return words((await apiGetTyped("/api/key-file", decodeKeyFile))?.path ?? "its place", "");
+    return words((await apiGetTyped("/api/key-file", decodeKeyFile))?.path ?? "its place", "", "");
   }
-  const what = list.format(ids.map((id) => NAMES.get(id) ?? id));
-  return words(what, `${ids.length > 1 ? "databases" : "database"} with ${what}`);
+  const what = list.format(all.map((c) => NAMES.get(c.id) ?? c.id));
+  const why = all[0]?.reason ?? "";
+  return words(
+    what,
+    `${all.length > 1 ? "databases" : "database"} with ${what}`,
+    all.every((c) => c.reason === why) ? why : "",
+  );
 }
 
 let shown: string[] = [];
@@ -91,10 +128,7 @@ export async function checkConditions(): Promise<void> {
   const banners = await Promise.all(
     [...by].map(async ([code, all]) => ({
       code,
-      text: await textOf(
-        code,
-        all.map((c) => c.id),
-      ),
+      text: await textOf(code, all),
       warns: all.every((c) => c.level === "warning"),
     })),
   );

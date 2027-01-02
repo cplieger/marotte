@@ -3,8 +3,8 @@ package store
 import (
 	"errors"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
-	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
@@ -24,13 +24,14 @@ var refusals = []struct {
 	{sqlitestore.ErrLost, sqlitestore.CondLost},
 	{sqlitestore.ErrGone, sqlitestore.CondGone},
 	{sqlitestore.ErrUnknown, sqlitestore.CondUnknown},
-	{sqlitestore.ErrFull, sqlitestore.CondFailing},
-	{ErrUnavailable, conditions.Unreadable},
-	{ErrNoSetup, conditions.Unreadable},
+	{sqlitestore.ErrFull, string(httpwire.CodeStoreFull)},
+	{ErrUnavailable, sqlitestore.CondUnreadable},
+	{ErrNoSetup, sqlitestore.CondUnreadable},
 }
 
 // Refusal is the code of an error that says nothing against the request: the store or the key file is away, and the same
-// request can pass later. The codes are those of what is wrong with marotte (internal/conditions).
+// request can pass later. The codes are those of what is wrong with marotte (internal/conditions), and httpwire's for a
+// full disk.
 func Refusal(err error) (code string, is bool) {
 	if key, ok := errors.AsType[*keyRefusedError](err); ok {
 		return string(key.fault), true

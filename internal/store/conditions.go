@@ -4,44 +4,36 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/cplieger/go/core/sealed"
 	"github.com/cplieger/go/health/v2"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/go/storewire/settingsapi"
-	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/marotte"
 )
 
 // Conditions are what is wrong with the files. Why one is not open, the log has had before (take).
 func (d *DB) Conditions(ctx context.Context) (wrong []health.Condition, unasked []string, why error) {
-	var open []File // asked below, without the lock: a disk that hangs would hold up everybody
 	d.mu.RLock()
+	set := d.set
 	for _, f := range d.files() {
-		db := f.db
-		if errors.Is(f.why, sqlitestore.ErrLost) {
-			db, _ = d.set.DB(f.name) // it is open all the same, and says itself that it is lost
+		if f.db != nil || errors.Is(f.why, sqlitestore.ErrLost) || set != nil && !isOpen(set, f.name) {
+			continue // the set says it
 		}
-		if db == nil {
-			wrong = append(wrong, health.Condition{
-				Code: conditions.Unreadable, ID: f.name, Level: health.LevelProblem, Since: f.since.UTC().Truncate(time.Second), Unhealthy: true,
-			})
-			continue
-		}
-		open = append(open, File{db: db, name: f.name})
+		wrong = append(wrong, sqlitestore.Unreadable(f.name, f.since, f.cause))
 	}
-	d.mu.RUnlock()
-	for i := range open {
-		f := &open[i]
-		state, err := f.db.State(ctx)
-		if err = errors.Join(err, state.Why); err != nil {
-			why = errors.Join(why, fmt.Errorf("%s: %w", f.name, err))
-		}
-		wrong, unasked = append(wrong, state.Conditions...), append(unasked, state.Unasked...)
+	d.mu.RUnlock() // a disk that hangs would hold up everybody
+	if set == nil {
+		return wrong, nil, nil
 	}
-	return wrong, unasked, why
+	all, unasked, why := set.Conditions(ctx)
+	return append(wrong, all...), unasked, why
+}
+
+func isOpen(set *sqlitestore.Set, file string) bool {
+	_, err := set.DB(file)
+	return err == nil
 }
 
 // Files are their names, which are the ids of Conditions.

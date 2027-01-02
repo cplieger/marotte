@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cplieger/go/httpwire"
 	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/store"
@@ -17,7 +18,7 @@ import (
 func TestServerError_TellsDataThatIsAway(t *testing.T) {
 	for code, err := range map[string]error{
 		sqlitestore.CondLost: fmt.Errorf("%w: %w", store.ErrNoSetup, sqlitestore.ErrLost), sqlitestore.CondGone: sqlitestore.ErrGone,
-		sqlitestore.CondUnknown: sqlitestore.ErrUnknown, sqlitestore.CondFailing: sqlitestore.ErrFull, conditions.Unreadable: store.ErrUnavailable,
+		sqlitestore.CondUnknown: sqlitestore.ErrUnknown, string(httpwire.CodeStoreFull): sqlitestore.ErrFull, sqlitestore.CondUnreadable: store.ErrUnavailable,
 	} {
 		rec := httptest.NewRecorder()
 		ServerError(rec, "the chat could not be saved", fmt.Errorf("save: %w", err))

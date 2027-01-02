@@ -348,8 +348,8 @@ groups:
           summary: "marotte cannot open one of its databases"
           description: >
             marotte runs without what it holds, and no chat can start. It deletes
-            nothing. Its log says why. Bring a backup back, or restart marotte once
-            the cause is gone. The label id names the database.
+            nothing. Its log says why, and its page what helps. Restart marotte
+            once the cause is gone. The label id names the database.
 
       - alert: MarotteDatabaseGone
         expr: marotte_condition{code="store_gone"} == 1

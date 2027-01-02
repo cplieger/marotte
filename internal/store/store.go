@@ -57,7 +57,8 @@ type File struct {
 	// db is nil while the file is not open, and why then says why.
 	db  *sqlitestore.DB
 	why error
-	// since is when it was found shut.
+	// cause is what the library said of it, and since when it was found shut.
+	cause error
 	since time.Time
 	// word is the one the last save had when the file was opened again (reopen).
 	word string
@@ -148,6 +149,7 @@ func (f *File) take(set *sqlitestore.Set, err error) {
 	if err == nil {
 		f.db, err = set.DB(f.name)
 	}
+	f.cause = err
 	if err != nil {
 		f.since = cmp.Or(was, time.Now())
 		f.why = fmt.Errorf("%w: %v", f.shut, err)
@@ -283,7 +285,7 @@ func (d *DB) closeFiles(ctx context.Context) error {
 	if err == nil {
 		d.set = nil
 		for _, f := range d.files() {
-			f.db, f.why, f.since = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed), time.Now()
+			f.db, f.why, f.cause, f.since = nil, fmt.Errorf("%w: %v", f.shut, sqlitestore.ErrClosed), sqlitestore.ErrClosed, time.Now()
 		}
 	}
 	return err

@@ -1098,6 +1098,10 @@ export const decodeCondition: Decoder<Condition> = (v) => {
     level: reqStr(o, "level", "$.condition"),
     since: checkRange(reqNum(o, "since", "$.condition"), -9007199254740991, 9007199254740991, "$.condition.since"),
   };
+  {
+    const $v = own(o, "reason");
+    if ($v !== undefined && $v !== null) out.reason = reqStr(o, "reason", "$.condition");
+  }
   return out;
 };
 
