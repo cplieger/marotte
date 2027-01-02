@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cplieger/marotte/internal/ownedfile"
+	"github.com/cplieger/marotte/internal/settings"
 	"github.com/cplieger/marotte/internal/steering"
 	"github.com/cplieger/marotte/internal/testsupport"
 	"github.com/cplieger/marotte/internal/testsupport/testhome"
@@ -85,7 +86,7 @@ func TestWireToolsEngine_StartsOverABrokenManifestAndGoesOnAfterItsRepair(t *tes
 			writeConfig(t, manifest, tc.doc)
 			logs := captureDefaultLogger(t)
 
-			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, "", testRuntime(t), nil)
+			tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, ownCatalog, testRuntime(t), nil)
 			if err != nil {
 				t.Fatalf("a tools.json with a mistake stopped the boot: %v", err)
 			}
@@ -140,7 +141,7 @@ func TestWireToolsEngineBootsOverAnUnreadableManifest(t *testing.T) {
 	}
 	captureDefaultLogger(t)
 
-	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, "", testRuntime(t), nil)
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, ownCatalog, testRuntime(t), nil)
 	if err != nil {
 		t.Fatalf("an unreadable tools.json stopped the boot: %v", err)
 	}
@@ -439,7 +440,7 @@ func TestWireToolsEngine_StaysDownOverAnUnusableToolsFolder(t *testing.T) {
 	captureDefaultLogger(t)
 	cfg := &Config{ConfigDir: configDir, Tools: paths.tools}
 
-	tools, err := wireToolsEngine(cfg, "", testRuntime(t), nil)
+	tools, err := wireToolsEngine(cfg, ownCatalog, testRuntime(t), nil)
 	if err != nil {
 		t.Fatalf("an unusable tools folder stopped the boot: %v", err)
 	}
@@ -908,4 +909,50 @@ func TestToolsSlotReplace_ARefusedSaveSaysWhyWithoutQuotingIt(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ownCatalog is the address of a marotte in which nobody set one.
+func ownCatalog() string { return "" }
+
+func TestSettledRuntime_ANewCatalogAddressReachesTheRunningEngine(t *testing.T) {
+	testhome.SetVar(t, "HOME", t.TempDir())
+	configDir, toolsDir := fitTree(t)
+	captureDefaultLogger(t)
+	const saved = "https://catalog.invalid/c.json"
+	address := ""
+	h := testRuntime(t)
+	tools, err := wireToolsEngine(&Config{ConfigDir: configDir, Tools: toolsRoot{dir: toolsDir}}, func() string { return address }, h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tools.close)
+	engine, err := tools.live()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fetches := func() int {
+		active, waiting, recent := engine.Jobs()
+		n := 0
+		for _, j := range append(append(waiting, recent...), active) {
+			if j != nil && j.Kind == toolbelt.JobKindCatalogRefresh {
+				n++
+			}
+		}
+		return n
+	}
+	told := settledRuntime{Runtime: h, tools: tools}
+	atStart := fetches()
+
+	address = saved
+	told.SettingsWritten(t.Context(), []string{settings.KeyBrowseRoots})
+	if got := engine.CatalogInfo().URL; got != defaultCatalogURL || fetches() != atStart {
+		t.Errorf("another setting moved the catalog to %q, %d fetches", got, fetches())
+	}
+	told.SettingsWritten(t.Context(), []string{settings.KeyToolCatalogURL})
+	if got := engine.CatalogInfo().URL; got != saved || fetches() != atStart+1 {
+		t.Errorf("after the save the engine asks %q with %d fetches, want %q with %d", got, fetches(), saved, atStart+1)
+	}
+
+	tools.close()
+	told.SettingsWritten(t.Context(), []string{settings.KeyToolCatalogURL}) // a closed slot has no engine to tell
 }

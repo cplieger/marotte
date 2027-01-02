@@ -232,7 +232,7 @@ type SecuritySettings struct {
 	BridgeEnv []string `json:"bridge_env"`
 	// ACPArgs are more flags for `kiro-cli acp`, separated by spaces.
 	ACPArgs string `json:"acp_args"`
-	// ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own. It applies when marotte restarts.
+	// ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own.
 	ToolCatalogURL string `json:"tool_catalog_url"`
 	// SupervisedDefault starts a new chat with its review gate on.
 	SupervisedDefault bool `json:"supervised_default"`
@@ -258,8 +258,6 @@ type EffectiveSettings struct {
 	// AdditionalDirectoriesRefused maps each AdditionalDirectories entry that
 	// settings.AgentDirs.Assess refuses at this GET to its reason; an entry absent from it is granted.
 	AdditionalDirectoriesRefused map[string]string `json:"additional_directories_refused"`
-	// ToolCatalogURLPending: marotte has started with another ToolCatalogURL than the saved one.
-	ToolCatalogURLPending bool `json:"tool_catalog_url_pending"`
 	// RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself.
 	RejectedValues map[string]string `json:"rejected_values"`
 	// TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone.

@@ -230,7 +230,6 @@ func (s *Server) effectiveSettings() marotte.EffectiveSettings {
 	e := s.settings.Effective()
 	fillKiroDefaults(&e, s.kiroDefaults)
 	_, _, e.AdditionalDirectoriesRefused = settings.AgentDirs{Workspace: s.workDir, Config: s.configDir}.Assess(e.AdditionalDirectories)
-	e.ToolCatalogURLPending = e.ToolCatalogURL != s.toolCatalogURL
 	return e
 }
 

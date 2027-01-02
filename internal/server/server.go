@@ -74,8 +74,6 @@ type Server struct {
 	kiroVersion func() string
 	// moved are the environment variables that do nothing any more and are still set.
 	moved []marotte.MovedVariable
-	// toolCatalogURL is the address of the settings that the tools engine was made with.
-	toolCatalogURL string
 	// kiroDocs memoizes the .kiro inventory; a pointer so the zero Server needs no init.
 	kiroDocs *docsCache
 	tools    toolsSource
@@ -283,9 +281,6 @@ func WithSettings(st *settings.Store) Option { return func(s *Server) { s.settin
 
 // WithSettingsCalls serves the calls of settings.Store.Handler.
 func WithSettingsCalls(h http.Handler) Option { return func(s *Server) { s.settingsCalls = h } }
-
-// WithToolCatalogURL says with which address of the settings the tools engine was made.
-func WithToolCatalogURL(url string) Option { return func(s *Server) { s.toolCatalogURL = url } }
 
 // WithMovedVariables names the environment variables that do nothing any more and are still set.
 func WithMovedVariables(v []marotte.MovedVariable) Option { return func(s *Server) { s.moved = v } }

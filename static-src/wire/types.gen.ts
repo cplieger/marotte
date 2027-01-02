@@ -1453,8 +1453,6 @@ export interface EffectiveSettings {
    * settings.AgentDirs.Assess refuses at this GET to its reason; an entry absent from it is granted.
    */
   additional_directories_refused: { [key: string]: string };
-  /** ToolCatalogURLPending: marotte has started with another ToolCatalogURL than the saved one. */
-  tool_catalog_url_pending: boolean;
   /** RejectedValues maps each of RejectedKeys to why its stored value was refused, never the value itself. */
   rejected_values: { [key: string]: string };
   /** TimeZone is what the nightly backup and the Bots' rules go by, "" for ServerTimeZone. */
@@ -1585,7 +1583,7 @@ export interface EffectiveSettings {
   bridge_env: string[];
   /** ACPArgs are more flags for `kiro-cli acp`, separated by spaces. */
   acp_args: string;
-  /** ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own. It applies when marotte restarts. */
+  /** ToolCatalogURL is where the catalog of tools comes from, "" for marotte's own. */
   tool_catalog_url: string;
   /** SupervisedDefault starts a new chat with its review gate on. */
   supervised_default: boolean;

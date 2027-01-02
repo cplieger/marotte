@@ -357,8 +357,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	stopConditions := runBackground(own.watch(appCtx, loopConditions), "what is wrong with marotte", watch.Run)
 	stopBackups := runBackground(own.watch(appCtx, loopBackup), "nightly backup of the chats", backups.run)
 
-	catalogURL := set.Now().ToolCatalogURL
-	tools, err := wireToolsEngine(cfg, catalogURL, h, newToolsGitHub(forgesManager.GitHub))
+	tools, err := wireToolsEngine(cfg, func() string { return set.Now().ToolCatalogURL }, h, newToolsGitHub(forgesManager.GitHub))
 	if err != nil {
 		return nil, err
 	}
@@ -402,9 +401,10 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 	chat.WithOpenTurns(h.OpenTurns)(chatStore)
 	chat.WithTakenDraft(h.TakenDraft)(chatStore)
 	chat.WithHookStatusShown(h.Config().HookStatusShown)(chatStore)
+	told := settledRuntime{Runtime: h, tools: tools}
 	set.OnReadAgain(func(ctx context.Context, changed []string) {
 		asked(ctx, db) // the start could not say it
-		h.SettingsWritten(ctx, changed)
+		told.SettingsWritten(ctx, changed)
 	})
 	runsThatGo := h.RunsThatGo
 	if !removes {
@@ -425,7 +425,7 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 
 	srv := server.New(
 		server.WithSteering(steer),
-		server.WithAgent(h),
+		server.WithAgent(told),
 		server.WithChats(chatStore),
 		server.WithGit(gitHandler),
 		server.WithFiles(fileHandler),
@@ -455,7 +455,6 @@ func Build(ctx context.Context, cfg *Config, staticFS fs.FS) (*App, error) {
 		server.WithKiroCLI(kiro.cliPath, kiro.env, envAllow),
 		server.WithKiroVersion(kiro.version),
 		server.WithMovedVariables(movedStillSet()),
-		server.WithToolCatalogURL(catalogURL),
 		server.WithKiroReady(kiro.ready),
 		server.WithKiroRescan(kiro.rescan),
 		server.WithConditions(func() []health.Condition { return own.now(watch) }, slices.Concat(watch.Checks(), own.checks())),
@@ -921,16 +920,32 @@ func forgeSnapshot(m *forges.Manager) steering.ForgeSnapshot {
 
 // wireToolsEngine starts the tools engine in its slot. An error is a failure the boot stops on;
 // a survivable one leaves the slot down with its reason.
-func wireToolsEngine(cfg *Config, catalogURL string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
+func wireToolsEngine(cfg *Config, catalogURL func() string, h *agent.Runtime, github toolbelt.ForgeReader) (*toolsSlot, error) {
 	tools := newToolsSlot(filepath.Join(cfg.ConfigDir, toolsManifestName), func() (*toolbelt.Engine, error) {
-		return buildToolsEngine(cfg, catalogURL, h, github)
+		return buildToolsEngine(cfg, catalogURL(), h, github)
 	})
+	tools.follow = func(e *toolbelt.Engine) error {
+		return e.SetRefresh(cmp.Or(catalogURL(), defaultCatalogURL), cfg.ToolCatalogRefresh)
+	}
 	toolsDir, _ := cfg.Tools.use()
 	tools.labels = folderLabels{{toolsDirVar, toolsDir}, {configDirVar, cfg.ConfigDir}}
 	if err := tools.start(); err != nil {
 		return nil, err
 	}
 	return tools, nil
+}
+
+// settledRuntime lets the tools engine hear of a save of the settings too.
+type settledRuntime struct {
+	*agent.Runtime
+	tools *toolsSlot
+}
+
+func (r settledRuntime) SettingsWritten(ctx context.Context, keys []string) {
+	r.Runtime.SettingsWritten(ctx, keys)
+	if slices.Contains(keys, settings.KeyToolCatalogURL) {
+		r.tools.catalogMoved()
+	}
 }
 
 // bakedCommands are commands the Dockerfile's runtime stage installs; the engine reports which of

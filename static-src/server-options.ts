@@ -39,7 +39,6 @@ const boxes: readonly Box[] = [
 
 /** Paints every box but the one the reader is in. */
 export function paintServerOptions(s: EffectiveSettings): void {
-  maybeEl("tool-catalog-url-pending")?.classList.toggle("hidden", !s.tool_catalog_url_pending);
   for (const box of boxes) {
     const input = maybeEl<HTMLInputElement>(box.inputID);
     if (input !== null && input !== document.activeElement) {

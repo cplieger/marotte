@@ -31,7 +31,7 @@ These variables do nothing any more. Their work is done by a setting on the page
 | `MAROTTE_BROWSE_ROOTS` | **Folders in the file browser** on the **Permissions** tab, separated by commas | at once |
 | `MAROTTE_ALLOW_BRIDGE_ENV` | **Variables that pass through** on the **Permissions** tab. `KIRO_API_KEY` does not go there | at once for git and ssh, after the agent engine restarts for kiro-cli |
 | `MAROTTE_KIRO_ACP_ARGS` | **Flags for kiro-cli** on the **Permissions** tab | after the agent engine restarts |
-| `MAROTTE_TOOL_CATALOG_URL` | **Address of the tool catalog** on the **Tools** tab | after marotte restarts |
+| `MAROTTE_TOOL_CATALOG_URL` | **Address of the tool catalog** on the **Tools** tab | at once |
 | `VAPID_SUBJECT` | **Contact address** under **Notifications** on the **General** tab | with the next notification |
 | `KIRO_API_KEY` | **Use an API key** in the account menu | after the agent engine restarts |
 

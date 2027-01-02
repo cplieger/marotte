@@ -1448,7 +1448,6 @@ export const decodeEffectiveSettings: Decoder<EffectiveSettings> = (v) => {
     kiro_defaults: own(o, "kiro_defaults") === null ? {} : decodeRecord(own(o, "kiro_defaults"), decodeKiroDefault, "$.effective_settings.kiro_defaults"),
     memory: own(o, "memory") === null ? null : decodeDeviceMemory(reqRaw(o, "memory", "$.effective_settings")),
     additional_directories_refused: own(o, "additional_directories_refused") === null ? {} : decodeRecord(own(o, "additional_directories_refused"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.additional_directories_refused"),
-    tool_catalog_url_pending: reqBool(o, "tool_catalog_url_pending", "$.effective_settings"),
     rejected_values: own(o, "rejected_values") === null ? {} : decodeRecord(own(o, "rejected_values"), (v) => { if (typeof v !== "string") throw new globalThis.TypeError("expected string"); return v as string; }, "$.effective_settings.rejected_values"),
     time_zone: reqStr(o, "time_zone", "$.effective_settings"),
     backup_hour: checkRange(reqNum(o, "backup_hour", "$.effective_settings"), -9007199254740991, 9007199254740991, "$.effective_settings.backup_hour"),

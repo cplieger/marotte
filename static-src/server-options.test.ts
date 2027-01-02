@@ -26,8 +26,7 @@ beforeAll(() => {
   host = document.createElement("div");
   host.innerHTML =
     ids.map((id) => `<input id="${id}">`).join("") +
-    '<p id="acp-args-left-out" class="hidden"></p>' +
-    '<p id="tool-catalog-url-pending" class="hidden"></p>';
+    '<p id="acp-args-left-out" class="hidden"></p>';
   document.body.append(host);
   initServerOptions();
 });
@@ -67,14 +66,6 @@ describe("the boxes that were environment variables", () => {
     await vi.waitFor(() => {
       expect(box("browse-roots").value).toBe("/data, /srv");
     });
-  });
-
-  it("says when marotte runs on another address of the tool catalog than the saved one", () => {
-    const line = maybeEl("tool-catalog-url-pending");
-    paintServerOptions(settingsPayload({ tool_catalog_url_pending: true }));
-    expect(line?.classList.contains("hidden")).toBe(false);
-    paintServerOptions(settingsPayload());
-    expect(line?.classList.contains("hidden")).toBe(true);
   });
 
   it("says when the engine runs without the flags", () => {

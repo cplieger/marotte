@@ -181,7 +181,7 @@ var ruleCases = map[string]struct {
 	"browse_roots":           {good: []string{`["/tmp"]`, `[]`}, bad: []string{`"/tmp"`}, sentence: " must be a list of folder paths"},
 	"bridge_env":             {good: []string{`["A_TOKEN", "b"]`, `[]`}, bad: []string{`"A_TOKEN"`}, sentence: " must be a list of names of variables"},
 	"acp_args":               {good: []string{`"-v --future x"`, `""`}, bad: []string{`"-v\n-x"`, `["-v"]`}, sentence: " must be flags on one line"},
-	"tool_catalog_url":       {good: []string{`"https://example.com/c.json"`, `""`}, bad: []string{`"http://example.com/c.json"`, `"https:///x"`, `"https://me:secret@example.com/"`, `1`}, sentence: " must be an address that begins with https://"},
+	"tool_catalog_url":       {good: []string{`"https://example.com/c.json"`, `""`}, bad: []string{`"http://example.com/c.json"`, `"https:///x"`, `"https://me:secret@example.com/"`, `"https://example.com:8443/c.json"`, `"https://192.0.2.1/c.json"`, `"https://127.0.0.1/c.json"`, `1`}, sentence: " must be an https address on the internet, without a port, a name or a password in it"},
 	"vapid_subject":          {good: []string{`"mailto:me@example.com"`, `"https://example.com"`, `""`}, bad: []string{`"me@example.com"`, `"mailto:me"`, `"http://example.com"`}, sentence: " must be an email address after mailto:, or an address that begins with https://"},
 	"security_profile":       {good: []string{`"custom"`}, bad: []string{`1`}, sentence: noSuchValue},
 }

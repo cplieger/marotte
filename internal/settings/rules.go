@@ -20,6 +20,7 @@ import (
 	"github.com/cplieger/marotte/internal/marotte"
 	"github.com/cplieger/marotte/internal/memlimit"
 	"github.com/cplieger/marotte/internal/nodeopts"
+	"github.com/cplieger/toolbelt/v3"
 )
 
 // The values of KeySpecPlanning: KAS's own specPlan workflow vocabulary, plus off.
@@ -152,8 +153,8 @@ var rules = map[string]rule{
 	KeyBrowseRoots:    checkBrowseRoots,
 	KeyBridgeEnv:      checkEnvNames,
 	KeyACPArgs:        checkACPArgs,
-	KeyToolCatalogURL: takes("must be an address that begins with https://", isAddress("https")),
-	keyVapidSubject:   takes("must be an email address after mailto:, or an address that begins with https://", isAddress("https", "mailto")),
+	KeyToolCatalogURL: takes("must be an https address on the internet, without a port, a name or a password in it", isCatalogAddress),
+	keyVapidSubject:   takes("must be an email address after mailto:, or an address that begins with https://", isContact),
 }
 
 // patchRules take the place of rules for a patch, where a stored value has another answer: the heap depends on this
@@ -222,15 +223,21 @@ func checkPatterns(key string, raw json.RawMessage) error {
 	return nil
 }
 
-// isAddress takes "" too, which is marotte's own.
-func isAddress(schemes ...string) func(string) bool {
-	return func(v string) bool {
-		if v == "" {
-			return true
-		}
-		u, err := url.Parse(v)
-		return err == nil && slices.Contains(schemes, u.Scheme) && u.User == nil && (u.Host != "" || u.Scheme == "mailto" && strings.Contains(u.Opaque, "@"))
+// isCatalogAddress takes "" too, which is the project on GitHub. A password in an address is refused, since each program
+// with a key may read the settings.
+func isCatalogAddress(v string) bool {
+	u, err := url.Parse(v)
+	return v == "" || err == nil && u.User == nil && toolbelt.CheckCatalogURL(v) == nil
+}
+
+// isContact takes "" too, which is marotte's own.
+func isContact(v string) bool {
+	if v == "" {
+		return true
 	}
+	u, err := url.Parse(v)
+	return err == nil && u.User == nil &&
+		(u.Scheme == "https" && u.Host != "" || u.Scheme == "mailto" && strings.Contains(u.Opaque, "@"))
 }
 
 // checkBrowseRoots judges what the disk has no say in; the file browser judges each folder again when it opens it.
