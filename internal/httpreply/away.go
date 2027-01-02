@@ -10,6 +10,7 @@ import (
 
 	"github.com/cplieger/go/httpserver/v3"
 	"github.com/cplieger/go/httpwire"
+	"github.com/cplieger/go/sqlitestore"
 	"github.com/cplieger/marotte/internal/conditions"
 	"github.com/cplieger/marotte/internal/store"
 )
@@ -17,9 +18,10 @@ import (
 // awayRetrySeconds is how often marotte looks for a store or a key file that is back.
 const awayRetrySeconds = "10"
 
-// ownWords are for a code that conditions.Detail has no sentence for.
+// ownWords are for an answer that conditions.Detail has no sentence for, or one about a longer time.
 var ownWords = map[string]string{
 	string(httpwire.CodeStoreFull): "The disk takes nothing more. Look at its free space.",
+	sqlitestore.CondFailing:        "The disk takes no change. Look whether it is failing or can only be read.",
 }
 
 // Away reports whether err only says that marotte's data or its key file is away, full or shut, with the code of that and

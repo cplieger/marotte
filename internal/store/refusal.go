@@ -25,6 +25,7 @@ var refusals = []struct {
 	{sqlitestore.ErrGone, sqlitestore.CondGone},
 	{sqlitestore.ErrUnknown, sqlitestore.CondUnknown},
 	{sqlitestore.ErrFull, string(httpwire.CodeStoreFull)},
+	{sqlitestore.ErrDisk, sqlitestore.CondFailing},
 	{ErrUnavailable, sqlitestore.CondUnreadable},
 	{ErrNoSetup, sqlitestore.CondUnreadable},
 }
