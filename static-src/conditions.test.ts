@@ -1,3 +1,4 @@
+import { join } from "@cplieger/keyenc";
 import { beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./banner-stack.js", async (importOriginal) => ({
@@ -48,7 +49,7 @@ beforeEach(() => {
 
 it("says each code once, for all that have it", async () => {
   standing = [
-    { code: "store_unreadable", id: "chats" },
+    { code: "store_unreadable", id: "chats", reason: "full" },
     { code: "store_gone", id: "chats" },
     { code: "store_gone", id: "marotte" },
     { code: "store_damaged", id: "chats" },
@@ -59,7 +60,7 @@ it("says each code once, for all that have it", async () => {
   await checkConditions();
   const all = shown();
   expect(all.map(([code, , level, dismissible]) => [code, level, dismissible])).toEqual([
-    ["store_unreadable", "error", false],
+    [join("store_unreadable", "full"), "error", false],
     ["store_gone", "error", false],
     ["store_damaged", "error", false],
     ["store_disk_low", "warning", true],
@@ -75,10 +76,20 @@ it("says each code once, for all that have it", async () => {
   expect(all[2]?.[1]).toContain("damage in marotte's database with the chats.");
   expect(all[4]?.[1]).toContain("the folder of the tools");
   expect(all[5]?.[1]).toContain("/made-up/marotte.key");
+  // While only the running marotte has the key, nobody is sent to stop it first.
+  const first = "But put the key file back before you stop or restart marotte";
+  expect(all.map(([, text]) => text.includes(first))).toEqual([
+    true,
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
 });
 
-it("says what helps against the reason that the databases share", async () => {
-  const text = async (...reasons: string[]): Promise<string> => {
+it("says what helps against each reason", async () => {
+  const texts = async (...reasons: string[]): Promise<string[]> => {
     vi.clearAllMocks();
     standing = reasons.map((reason, i) => ({
       code: "store_unreadable",
@@ -86,20 +97,16 @@ it("says what helps against the reason that the databases share", async () => {
       reason,
     }));
     await checkConditions();
-    return shown()[0]?.[1] ?? "";
+    return shown().map(([, text]) => text);
   };
-  expect(await text("damaged")).toContain(
-    "The file is damaged. Stop marotte and bring a backup back.",
-  );
-  expect(await text("newer", "newer")).toContain(
-    "Start that version again. A backup does not help.",
-  );
-  expect(await text("damaged", "newer")).toContain(
-    "Look in the container's log for the reason, and restart",
-  );
-  expect(await text("of_tomorrow")).toContain(
-    "Look in the container's log for the reason, and restart",
-  );
+  const damaged = /The file is damaged\. Stop marotte and bring a backup back\.$/;
+  const newer = /Start that version again\. A backup does not help\.$/;
+  const other = /Look in the container's log for the reason, and restart/;
+  const is = (re: RegExp): unknown => expect.stringMatching(re);
+  expect(await texts("damaged")).toEqual([is(damaged)]);
+  expect(await texts("newer", "newer")).toEqual([is(newer)]);
+  expect(await texts("damaged", "newer")).toEqual([is(damaged), is(newer)]);
+  expect(await texts("of_tomorrow")).toEqual([is(other)]);
 });
 
 it("leaves to others what they say, and has words for a code it does not know", async () => {

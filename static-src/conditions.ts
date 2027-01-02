@@ -1,6 +1,7 @@
 // The banners over what is wrong with marotte itself: its databases, the folders it writes in and its key file. What is
 // said elsewhere on the page has no banner here.
 
+import { join as joinKey } from "@cplieger/keyenc";
 import { apiGetTyped } from "./api-client.js";
 import { clearBannerCodes, GLOBAL_BANNER, showBanner } from "./banner-stack.js";
 import { BUS_RECONCILE, onBus, onSSE } from "./bus.js";
@@ -64,8 +65,8 @@ const HELPS: ReadonlyMap<string, string> = new Map([
   ],
 ]);
 
-/** What each code says. `what` names all that have it, `base` is the database or the databases with that, and `why`
- *  the reason they share. */
+/** What each code says. `what` names all that have it for the reason `why`, and `base` is the database or the databases
+ *  with that. */
 const WORDS: Readonly<Record<string, (what: string, base: string, why: string) => string>> = {
   store_unreadable: (what, base, why) =>
     `marotte cannot open its ${base}, so it runs without ${what}, and no chat can start. It deleted nothing. ${HELPS.get(why) ?? "Look in the container's log for the reason, and restart the container once it is repaired."}`,
@@ -91,7 +92,12 @@ const WORDS: Readonly<Record<string, (what: string, base: string, why: string) =
 
 const list = new Intl.ListFormat("en-US", { type: "conjunction" });
 
-async function textOf(code: string, all: readonly Condition[]): Promise<string> {
+/** The last sentence of each other banner while only the running marotte has the key. */
+const KEY_FIRST =
+  "But put the key file back before you stop or restart marotte, or no saved sign-in opens any more.";
+
+async function textOf(all: readonly [Condition, ...Condition[]]): Promise<string> {
+  const { code, reason = "" } = all[0];
   const words = WORDS[code];
   if (words === undefined) {
     return `Something is wrong with marotte that this page has no words for (${code}). marotte's log says more.`;
@@ -100,12 +106,7 @@ async function textOf(code: string, all: readonly Condition[]): Promise<string> 
     return words((await apiGetTyped("/api/key-file", decodeKeyFile))?.path ?? "its place", "", "");
   }
   const what = list.format(all.map((c) => NAMES.get(c.id) ?? c.id));
-  const why = all[0]?.reason ?? "";
-  return words(
-    what,
-    `${all.length > 1 ? "databases" : "database"} with ${what}`,
-    all.every((c) => c.reason === why) ? why : "",
-  );
+  return words(what, `${all.length > 1 ? "databases" : "database"} with ${what}`, reason);
 }
 
 let shown: string[] = [];
@@ -119,16 +120,25 @@ export async function checkConditions(): Promise<void> {
   if (answer === null) {
     return; // the line of the connection says it
   }
-  const by = new Map<string, Condition[]>();
+  const keyAway = answer.conditions.some((c) => c.code === "key_file_gone");
+  const by = new Map<string, [Condition, ...Condition[]]>();
   for (const c of answer.conditions) {
-    if (!SAID_ELSEWHERE.has(c.code)) {
-      by.set(c.code, [...(by.get(c.code) ?? []), c]);
+    if (SAID_ELSEWHERE.has(c.code)) {
+      continue;
+    }
+    const banner = c.reason === undefined ? c.code : joinKey(c.code, c.reason);
+    const same = by.get(banner);
+    if (same === undefined) {
+      by.set(banner, [c]);
+    } else {
+      same.push(c);
     }
   }
   const banners = await Promise.all(
-    [...by].map(async ([code, all]) => ({
-      code,
-      text: await textOf(code, all),
+    [...by].map(async ([banner, all]) => ({
+      banner,
+      text:
+        (await textOf(all)) + (keyAway && all[0].code !== "key_file_gone" ? ` ${KEY_FIRST}` : ""),
       warns: all.every((c) => c.level === "warning"),
     })),
   );
@@ -137,11 +147,11 @@ export async function checkConditions(): Promise<void> {
   }
   clearBannerCodes(
     GLOBAL_BANNER,
-    shown.filter((code) => !by.has(code)),
+    shown.filter((banner) => !by.has(banner)),
   );
   shown = [...by.keys()];
-  for (const { code, text, warns } of banners) {
-    showBanner(GLOBAL_BANNER, code, text, warns ? "warning" : "error", warns);
+  for (const { banner, text, warns } of banners) {
+    showBanner(GLOBAL_BANNER, banner, text, warns ? "warning" : "error", warns);
   }
 }
 
