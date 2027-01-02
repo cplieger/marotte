@@ -40,14 +40,19 @@ func (rt *Runtime) attachEngineLane(h engineHandle, gen uint64) {
 	})
 }
 
-// unownedSessionFrame counts a session frame nothing owns and names its session once per run of them.
-func (rt *Runtime) unownedSessionFrame(msg *marotte.RPCResponse) {
+// unownedSessionFrame counts a session frame nothing owns and names its session once per run of them: at Debug for a
+// session marotte closed itself, whose last frames kiro-cli can send after the close.
+func (rt *Runtime) unownedSessionFrame(h engineHandle, msg *marotte.RPCResponse) {
 	obs.UnownedSessionFrame()
 	sid := sessionIDOfParams(msg.Params)
 	if rt.unowned.swap(sid) == sid {
 		return
 	}
-	slog.Warn("engine: dropped a frame for a session no chat, step or sub-agent owns",
+	level := slog.LevelWarn
+	if h.Closed(sid) {
+		level = slog.LevelDebug
+	}
+	slog.Log(rt.lifecycle.shutdownCtx, level, "engine: dropped a frame for a session no chat, step or sub-agent owns",
 		"method", logsafe.Field(msg.Method), "session_id", logsafe.Field(string(sid)))
 }
 
@@ -437,7 +442,7 @@ func (rt *Runtime) answerUnknownSession(origin acpResponder, msg *marotte.RPCRes
 // engineNotification dispatches a notification no session lane took: workspace state, agent load errors, knowledge
 // indexing, a step replay's frames, and the lifecycle and step frames of a run whose owner is not resident. h is the
 // engine that sent it.
-func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) {
+func (rt *Runtime) engineNotification(h engineHandle, msg *marotte.RPCResponse) {
 	ctx, cancel := rt.lifecycle.derivedContext()
 	defer cancel()
 	if rt.dispatchWorkspace(ctx, "", h, msg) {
@@ -463,7 +468,7 @@ func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) 
 		}
 		return
 	case marotte.MethodSessionUpdate:
-		rt.engineSessionUpdate(ctx, msg)
+		rt.engineSessionUpdate(ctx, h, msg)
 		return
 	}
 	if strings.HasPrefix(msg.Method, workflowMethodPrefix) {
@@ -482,7 +487,7 @@ func (rt *Runtime) engineNotification(h acpResponder, msg *marotte.RPCResponse) 
 
 // engineSessionUpdate takes a step's session/update: a replay frame to its transcript read, a live one to its run's
 // record when the run's owner is not resident.
-func (rt *Runtime) engineSessionUpdate(ctx context.Context, msg *marotte.RPCResponse) {
+func (rt *Runtime) engineSessionUpdate(ctx context.Context, h engineHandle, msg *marotte.RPCResponse) {
 	env, base, ok := translate.DecodeSessionUpdate(msg.Params)
 	if !ok {
 		return
@@ -499,7 +504,7 @@ func (rt *Runtime) engineSessionUpdate(ctx context.Context, msg *marotte.RPCResp
 		return
 	}
 	if _, child := rt.router.childParent(sid); !child {
-		rt.unownedSessionFrame(msg)
+		rt.unownedSessionFrame(h, msg)
 	}
 }
 

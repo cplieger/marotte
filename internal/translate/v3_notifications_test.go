@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/cplieger/marotte/internal/marotte"
@@ -556,5 +557,48 @@ func TestV3MCPStatusDecodesSkills(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servers = %+v, want %+v", got, want)
+	}
+}
+
+// Each Entra code KAS explains (kiro-cli 3.14.0, entraSignInGuidance) gets marotte's own sentence on every kind of row
+// that can carry it, and the description around the code, which can quote a token, reaches none.
+func TestMCPStatus_AnEntraRefusalSaysWhatToRepair(t *testing.T) {
+	remedies := map[string]string{
+		"AADSTS9010010": "oauthScopes", "AADSTS90009": "separate client application", "AADSTS65001": "consent",
+		"AADSTS9002327": "Mobile and desktop applications", "AADSTS7000218": "Allow public client flows",
+	}
+	rows := map[string]struct {
+		fields map[string]any
+		state  MCPReportState
+		secret bool
+	}{
+		"a plain failure":                 {state: MCPReportFailed},
+		"after a browser sign-in":         {fields: map[string]any{"authorizationUrl": "https://login.example/authorize?state=x"}, state: MCPReportNeedsAuth},
+		"a client refused for its secret": {fields: map[string]any{"errorCode": "client_secret_required"}, state: MCPReportFailed, secret: true},
+		"a refusal of the access token":   {fields: map[string]any{"failedAuthorization": true}, state: MCPReportFailed},
+	}
+	for code, remedy := range remedies {
+		for name, row := range rows {
+			t.Run(code+" on "+name, func(t *testing.T) {
+				server := map[string]any{
+					"name": "notes", "status": "failed", "authType": "oauth",
+					"errorMessage": "invalid_request: " + code + ": request CANARY was refused. Trace ID: 1. Kiro's own guidance.",
+				}
+				maps.Copy(server, row.fields)
+				got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{server}}).Servers
+				if len(got) != 1 || got[0].State != row.state || got[0].ClientSecretRequired != row.secret {
+					t.Fatalf("servers = %+v, want state %v, client secret %v", got, row.state, row.secret)
+				}
+				if e := got[0].Error; !strings.Contains(e, remedy) || !strings.Contains(e, code) || strings.Contains(e, "CANARY") {
+					t.Errorf("error = %q, want marotte's sentence with %q and %s", e, remedy, code)
+				}
+			})
+		}
+	}
+	got := recordedFrame(t, map[string]any{"sessionId": "s1", "servers": []map[string]any{
+		{"name": "notes", "status": "failed", "errorMessage": "AADSTS50058: CANARY"},
+	}}).Servers
+	if want := unshown(failedReason, "AADSTS50058: CANARY"); len(got) != 1 || got[0].Error != want {
+		t.Errorf("a code marotte has no sentence for = %+v, want %q", got, want)
 	}
 }

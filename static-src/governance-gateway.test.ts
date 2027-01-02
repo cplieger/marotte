@@ -135,6 +135,18 @@ describe("the gateway block", () => {
     expect(section.textContent).not.toContain("Remove key");
   });
 
+  it("says the gateway rejected the stored key until kiro-cli reports it no longer", () => {
+    const key = (): HTMLElement | undefined =>
+      [...section.querySelectorAll("dd")].find((d) => d.textContent.includes("Stored by"));
+    const stored = { ...grace, state: "enforced", key_stored: true };
+    govern({ ...stored, key_rejected: true });
+    expect(key()?.textContent).toBe("Rejected by the gateway, replace it. Stored by you");
+    expect(key()?.className).toBe("governance-off");
+    govern(stored);
+    expect(key()?.textContent).toBe("Stored by you");
+    expect(key()?.className).toBe("governance-on");
+  });
+
   it("says a key change no engine was running to take reached nothing", async () => {
     const sentence = "The agent engine is not running. Try again once it is back.";
     vi.stubGlobal("fetch", (url: unknown): Promise<Response> =>

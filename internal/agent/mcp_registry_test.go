@@ -97,6 +97,19 @@ func snapshotNames(h *Runtime) []string {
 	return names
 }
 
+// A server waiting for sign-in shows why the last one failed until a sign-in marotte itself saw refused says otherwise.
+func TestMCPRegistry_AWaitingServerKeepsItsReportsReason(t *testing.T) {
+	h := newHubWithMCPConfig(t, nil)
+	waiting := oauthMCP("notes")
+	waiting.Error = "grant the client consent"
+	reportMCP(t, h, "s1", waiting)
+
+	got := h.mcpRegistry.snapshot()
+	if len(got) != 1 || got[0].State != mcpStateOAuth || got[0].Error != waiting.Error {
+		t.Errorf("rows = %+v, want notes waiting with %q", got, waiting.Error)
+	}
+}
+
 func TestMCPRegistry_AConnectedServerPopulatesTheSnapshot(t *testing.T) {
 	t.Parallel()
 	h := newHubWithMCPConfig(t, nil)

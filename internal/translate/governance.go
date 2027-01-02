@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 
 	"github.com/cplieger/marotte/internal/marotte"
+	"github.com/cplieger/marotte/internal/rpcerr"
 )
 
 type v3GovernanceState struct {
@@ -18,7 +19,8 @@ type v3GovernanceState struct {
 	IsEnterprise   bool                 `json:"isEnterprise"`
 }
 
-// v3GovernanceGateway mirrors KAS's governanceGateway(): url, enforcedDate and key are absent while disabled.
+// v3GovernanceGateway mirrors KAS's governanceGateway(): url, enforcedDate and key are absent while disabled, blocked
+// while a call could go out.
 type v3GovernanceGateway struct {
 	State        string `json:"state"`
 	URL          string `json:"url"`
@@ -28,6 +30,9 @@ type v3GovernanceGateway struct {
 		UpdatedAt string `json:"updatedAt"`
 		Stored    bool   `json:"stored"`
 	} `json:"key"`
+	Blocked struct {
+		ErrorType string `json:"errorType"`
+	} `json:"blocked"`
 }
 
 // payload is nil unless a grace or enforced gateway names a URL.
@@ -38,6 +43,7 @@ func (g *v3GovernanceGateway) payload() *marotte.GovernanceGateway {
 	return &marotte.GovernanceGateway{
 		State: g.State, URL: g.URL, EnforcedDate: g.EnforcedDate,
 		KeyStored: g.Key.Stored, KeyUpdatedBy: g.Key.UpdatedBy, KeyUpdatedAt: g.Key.UpdatedAt,
+		KeyRejected: rpcerr.GatewayKeyRejected(g.Blocked.ErrorType),
 	}
 }
 

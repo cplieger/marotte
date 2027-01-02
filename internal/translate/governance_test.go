@@ -78,6 +78,28 @@ func TestDecodeGovernanceState_Gateway(t *testing.T) {
 			t.Errorf("gateway = %+v", g)
 		}
 	})
+	t.Run("a stored key the gateway rejected", func(t *testing.T) {
+		stored := map[string]any{"stored": true, "updatedBy": "user"}
+		g := decode(t, map[string]any{
+			"state": "enforced", "url": "https://gw.example.com", "key": stored,
+			"blocked": map[string]any{"errorType": "GatewayKeyRejectedError"},
+		})
+		if g == nil || !g.KeyStored || !g.KeyRejected {
+			t.Errorf("gateway = %+v, want a stored, rejected key", g)
+		}
+		if g = decode(t, map[string]any{"state": "enforced", "url": "https://gw.example.com", "key": stored}); g == nil || g.KeyRejected {
+			t.Errorf("gateway = %+v, want no rejection once KAS reports none", g)
+		}
+	})
+	t.Run("another block is no rejection", func(t *testing.T) {
+		g := decode(t, map[string]any{
+			"state": "enforced", "url": "https://gw.example.com", "key": map[string]any{"stored": false},
+			"blocked": map[string]any{"errorType": "GatewayKeyMissingError"},
+		})
+		if g == nil || g.KeyRejected {
+			t.Errorf("gateway = %+v, want no rejection for a missing key", g)
+		}
+	})
 	t.Run("disabled is no gateway", func(t *testing.T) {
 		if g := decode(t, map[string]any{"state": "disabled"}); g != nil {
 			t.Errorf("gateway = %+v, want nil", g)
